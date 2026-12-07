@@ -2,8 +2,8 @@
 // are unreachable from the agent environment. Markers prove this script
 // ran; BuildAdapter reports the root failure as a GitHub Actions
 // annotation. Kotlin compiler errors are additionally read from the
-// per-project error logs KGP flushes by default
-// (<dir>/.gradle/kotlin/errors/errors-*.log, see GradleCompileTaskProvider).
+// error logs KGP flushes by default (<rootDir>/.kotlin/errors/
+// errors-*.log — projectKotlinPersistentDir defaults to ".kotlin").
 println("::warning title=settings-phase::diagnostics active")
 
 pluginManagement {
@@ -67,19 +67,22 @@ gradle.addBuildListener(object : org.gradle.BuildAdapter() {
         }
         walk(root, 0)
 
-        // Kotlin compiler diagnostics flushed by KGP on failure.
+        // Kotlin compiler diagnostics flushed by KGP on failure
+        // (projectKotlinPersistentDir defaults to <rootDir>/.kotlin).
         for (projectName in listOf("", "design", "app", "benchmark")) {
-            val dir = if (projectName.isEmpty()) {
-                java.io.File(repoDir, ".gradle/kotlin/errors")
-            } else {
-                java.io.File(repoDir, "$projectName/.gradle/kotlin/errors")
-            }
-            val logs = dir.listFiles { f -> f.isFile && f.name.startsWith("errors-") }
-                ?.sortedByDescending { it.lastModified() }
-                ?: continue
-            for (logFile in logs.take(3)) {
-                parts.add("=== kotlin errors: ${logFile.absolutePath} ===")
-                parts.add(runCatching { logFile.readText() }.getOrDefault("(unreadable)"))
+            for (parent in listOf(".kotlin", ".gradle/kotlin")) {
+                val dir = if (projectName.isEmpty()) {
+                    java.io.File(repoDir, "$parent/errors")
+                } else {
+                    java.io.File(repoDir, "$projectName/$parent/errors")
+                }
+                val logs = dir.listFiles { f -> f.isFile && f.name.startsWith("errors-") }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?: continue
+                for (logFile in logs.take(3)) {
+                    parts.add("=== kotlin errors: ${logFile.absolutePath} ===")
+                    parts.add(runCatching { logFile.readText() }.getOrDefault("(unreadable)"))
+                }
             }
         }
 
