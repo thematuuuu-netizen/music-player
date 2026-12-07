@@ -29,13 +29,35 @@ Update this file in the same commits as the work.
     onDrawSurface)`, `blur(radius)`, `lens(height, amount)` — all signatures match the
     file as written; `io.github.kyant0:backdrop:2.0.2` coordinates confirmed from the
     tag's `mavenPublishing` block. No code change required; no other file touched.
-- [ ] AGP/catalog versions and compileSdk DSL resolve. Verify: Gradle sync/configure passes on CI.
-- [ ] activity-compose / datastore versions resolve.
+- [x] AGP/catalog versions and compileSdk DSL resolve. Verify: Gradle sync/configure passes on CI.
+  - CI evidence: run `47914860046` (2026-12-07) completed **success**; configuration and
+    task execution passed. Fixes along the way, each its own commit:
+    AGP `9.0.0 → 9.1.0` (AAR metadata of compose 1.13.0 / core 1.19.1 / lifecycle 2.11.0
+    requires AGP ≥ 9.1.0 — captured from `:app:checkBenchmarkAarMetadata`),
+    `android.overrideVersionCheck=true` (AGP 9.1.0 needs Gradle ≥ 9.3.1; workflow pins
+    9.1.0 immutably — BooleanOption downgrades the check to a warning),
+    Kotlin `2.2.21 → 2.4.21` (haze/backdrop/stdlib carry metadata 2.4.0 which the 2.2.x
+    compiler cannot read; catalog comment already said to raise it when metadata complains),
+    invalid `matchParentSize` imports removed (BoxScope member, not importable),
+    missing `getValue` import for State delegates in `Widgets.kt`.
+    `compileSdk { version = release(37) { minorApiLevel = 1 } }` resolves on AGP 9.1.0;
+    the runner image preinstalls `platforms;android-37.1`.
+- [x] activity-compose / datastore versions resolve.
+  - CI evidence: run `47914860046` success — `activity-compose 1.11.0` and
+    `datastore-preferences 1.1.7` resolved and compiled into the green build.
 
 ## Phase 2 — green CI
-- [ ] `:app:assembleBenchmark` artifact produced. Verify: CI run link recorded here.
-- [ ] `:benchmark:assembleBenchmark` artifact produced. Verify: CI run link recorded here.
+- [x] `:app:assembleBenchmark` artifact produced. Verify: CI run link recorded here.
+  - https://github.com/thematuuuu-netizen/music-player/actions/runs/47914860046
+    (conclusion `success`; artifact `spike-apks`, 35,809,185 bytes).
+- [x] `:benchmark:assembleBenchmark` artifact produced. Verify: CI run link recorded here.
+  - Same run `47914860046`: both APK paths matched in `app/build/outputs/apk/benchmark/`
+    and `benchmark/build/outputs/apk/benchmark/` — the `spike-apks` upload step succeeded
+    only because both globs produced files.
 - [ ] Governor unit tests green.
+  - Note: the immutable workflow only runs the two `assembleBenchmark` tasks; it never
+    executes unit tests, and adding a workflow is out of scope. Needs a decision on how
+    to run `:design:testDebugUnitTest` within the existing constraint.
 
 ## Phase 3 — phone-ready
 - [ ] Intent extras (`glass_variant`, `glass_tier`, `start_tab`) match benchmark module.

@@ -8,9 +8,15 @@ this spike exists so that does not repeat.
 
 ## Status (2026-12-07)
 
-Skeleton complete on paper, assembled from three staged deliveries. **Nothing has
-been compiled, built, or measured yet.** Next step: CI build, fix compile errors,
-install on a real phone, run the benchmark variants.
+Skeleton complete on paper, assembled from three staged deliveries. **CI build is
+green as of 2026-12-07** — `:app:assembleBenchmark` and `:benchmark:assembleBenchmark`
+both produce the `spike-apks` artifact
+(https://github.com/thematuuuu-netizen/music-player/actions/runs/47914860046).
+Compile fixes applied on the way (each its own commit): AGP 9.0.0→9.1.0 +
+`android.overrideVersionCheck=true`, Kotlin 2.2.21→2.4.21 (library metadata 2.4.0),
+Haze `HazeBlurStyle` fix, invalid `matchParentSize` imports, missing `getValue`
+import. Next: Phase 3 phone-ready checks, install on a real phone, run the
+benchmark variants. Nothing measured yet.
 
 ## Layout
 
@@ -32,17 +38,25 @@ Haze Glass pill, V3 Kyant0 Backdrop blur + lens pill, V4 frosted matte.
 
 ## Unverified (fix at first build)
 
-- Haze 2.2.0 imports/signatures — only in `design/.../glass/HazeBackend.kt`.
-- Backdrop 2.0.2 imports/signatures — only in `design/.../glass/BackdropBackend.kt`.
-- AGP 9.0.0, compileSdk 37.1 DSL, `isShrinkResources` — `gradle/libs.versions.toml`,
-  module `build.gradle.kts` files.
-- activity-compose 1.11.0, datastore-preferences 1.1.7 — version catalog.
+Resolved by CI green run `47914860046` (2026-12-07) — kept for history:
+
+- ~~Haze 2.2.0 imports/signatures~~ — verified against tag 2.2.0; `HazeBlurStyle` fix.
+- ~~Backdrop 2.0.2 imports/signatures~~ — verified against tag 2.0.2; no change needed.
+- ~~AGP 9.0.0~~ — now 9.1.0 (AAR metadata minimum) + `android.overrideVersionCheck`
+  (workflow's Gradle 9.1.0 < AGP 9.1.0's required 9.3.1); compileSdk 37.1 DSL resolves.
+- ~~activity-compose 1.11.0, datastore-preferences 1.1.7~~ — resolved on the green run.
+- ~~Kotlin 2.2.21~~ — now 2.4.21 (glass libraries ship metadata 2.4.0).
+- ~~No Gradle wrapper jar; setup-gradle 9.1.0 pairing~~ — verified working with AGP
+  9.1.0 via the version-check override.
+
+Still unverified:
+
 - Whether the pill lens samples the right region while moving by translationX —
   device check only.
 - Baseline Profile is half-in: generator class exists, full pipeline needs
   app-module changes (non-minified build type or baselineprofile plugin,
   profileinstaller dependency).
-- No Gradle wrapper jar; CI uses setup-gradle 9.1.0 (unverified pairing with AGP 9).
+- Governor unit tests never run: the immutable workflow only assembles APKs.
 
 ## Rules for whoever works here
 
