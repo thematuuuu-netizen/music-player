@@ -17,7 +17,12 @@ Update this file in the same commits as the work.
     `docs/agent-skills/EXTERNAL-SKILLS.md` present from the merged main.
 
 ## Phase 1 — compile
-- [ ] Haze 2.2.0 signatures verified against tagged source, fixed in `HazeBackend.kt` only.
+- [x] Haze 2.2.0 signatures verified against tagged source, fixed in `HazeBackend.kt` only.
+  - Cloned `chrisbanes/haze` tag `2.2.0` (commit `d90493dd…`); checked `hazeSource`,
+    `HazeInput.Backdrop`, `HazePerformanceMode.Default`, `hazeBlur`, `hazeGlass`,
+    `HazeBlurStyle`. Only mismatch: `HazeStyle(blurRadius, noiseFactor)` does not exist
+    in 2.2.0 — replaced with `HazeBlurStyle { blurRadius(...); noiseFactor(0f) }`.
+    No other file touched.
 - [ ] Backdrop 2.0.2 signatures verified against tagged source, fixed in `BackdropBackend.kt` only.
 - [ ] AGP/catalog versions and compileSdk DSL resolve. Verify: Gradle sync/configure passes on CI.
 - [ ] activity-compose / datastore versions resolve.

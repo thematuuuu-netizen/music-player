@@ -6,11 +6,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-// ⚠ پکیج‌های زیر تأییدنشده‌اند (فقط حدس از Haze 1.x/2.x). سازگاری با سورس 2.2.0 را بررسی کن.
+// امضاها با سورس tag 2.2.0 از chrisbanes/haze تطبیق داده شده‌اند (2026-12-07):
+// HazeStyle در 2.2.0 وجود ندارد؛ HazeBlurStyle (DSL بلوک) جایگزین آن است.
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
@@ -36,7 +37,11 @@ internal class HazeBackend(
         return Modifier
             .hazeBlur(
                 input = HazeInput.Backdrop(state),
-                style = HazeStyle(blurRadius = spec.blurRadius, noiseFactor = 0f),
+                // سبک باید remember/hoist شود؛ caller با remember(backend, spec) نگه می‌دارد.
+                style = HazeBlurStyle {
+                    blurRadius(spec.blurRadius)
+                    noiseFactor(0f)
+                },
                 performanceMode = HazePerformanceMode.Default,
                 expandLayerBounds = true,
             )
