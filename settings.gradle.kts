@@ -7,7 +7,7 @@
 //   2. BuildAdapter.buildFinished — the root exception chain as a
 //      GitHub Actions annotation (::error:: lines become annotations,
 //      readable via the check-runs API).
-println("::warning title=settings-phase::diagnostics active")
+// Both channels are silent on success — green runs get no annotations.
 
 pluginManagement {
     repositories {
@@ -55,7 +55,6 @@ try {
     }
     manager.setListener(listener)
     attachedListener = listener
-    println("::warning title=log-bus::listener attached")
 } catch (t: Throwable) {
     println("::warning title=log-bus::attach failed: " + t.javaClass.name + ": " + t.message)
 }
@@ -141,5 +140,3 @@ gradle.addBuildListener(object : org.gradle.BuildAdapter() {
         println("::error title=Gradle build failed::$escaped")
     }
 })
-
-println("::warning title=settings-end::listener registered")
