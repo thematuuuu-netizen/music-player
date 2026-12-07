@@ -1,6 +1,7 @@
-// CI diagnostics (temporary): markers prove this script compiled and ran;
-// the bf line proves buildFinished fires and shows the failure class.
-println("::warning title=settings-phase::probe2 running")
+// CI diagnostics (temporary): probe 3 — does the Gradle Flow API work
+// from this script without import statements? Markers prove compilation;
+// the flow line proves the action fired and reports the failure class.
+println("::warning title=settings-phase::probe3 running")
 
 pluginManagement {
     repositories {
@@ -25,8 +26,24 @@ listOf("app", "benchmark")
     .filter { file(it).isDirectory }
     .forEach { include(":$it") }
 
-gradle.buildFinished { r ->
-    println("::warning title=bf::failure=" + (r.failure?.javaClass?.name ?: "none"))
+abstract class ProbeFlow : org.gradle.api.flow.FlowAction<ProbeFlow.Params> {
+    interface Params : org.gradle.api.flow.FlowParameters {
+        val info: org.gradle.api.provider.Property<String>
+    }
+
+    override fun execute(parameters: Params) {
+        println("::warning title=flow-fired::" + (parameters.info.orNull ?: "no-info"))
+    }
 }
 
-println("::warning title=settings-end::registered")
+org.gradle.kotlin.dsl.support.serviceOf<org.gradle.api.flow.FlowScope>()
+    .always(ProbeFlow::class.java) { spec ->
+        spec.parameters.info.set(
+            org.gradle.kotlin.dsl.support.serviceOf<org.gradle.api.flow.FlowProviders>()
+                .buildWorkResult.map { r ->
+                    "failure=" + r.failure.map { f -> f.javaClass.name }.orElse("none")
+                }
+        )
+    }
+
+println("::warning title=settings-end::flow registered")
