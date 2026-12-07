@@ -69,7 +69,7 @@ gradle.addBuildListener(object : org.gradle.BuildAdapter() {
             }
         }
         walk(root, 0)
-        val detail = parts.joinToString(" | ").take(2800)
+        val detail = parts.joinToString(" | ").take(20000)
 
         val escaped = detail
             .replace("%", "%25")
