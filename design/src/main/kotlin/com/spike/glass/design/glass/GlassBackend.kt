@@ -6,14 +6,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -35,7 +40,30 @@ data class PillSpec(
     val fill: Color,
     val edge: Color,
     val blurRadius: Dp,  // فقط برای pillActive
-)
+    /**
+     * Lens lift progress: 0 = resting pill, 1 = fully lifted clear lens.
+     * Read inside the backend's effect chain (no recomposition per frame).
+     * liquidum: `physics.liftProgress` / `clear` (physics.dart).
+     */
+    val lift: State<Float> = RestLift,
+    /**
+     * Pre-rendered tab content in the **selected** style (the liquidum
+     * content atlas), recorded once in row coordinates. Drawn inside the
+     * lens so it warps with the glass; at rest it draws over the fill.
+     */
+    val atlas: GraphicsLayer? = null,
+    /**
+     * The atlas's origin relative to the pill's top-left corner, in pixels.
+     * Read in the draw phase (moves with the lens; no recomposition).
+     */
+    val atlasOffset: State<Offset> = RestAtlasOffset,
+) {
+    companion object {
+        /** Never written; default read for callers without a lens. */
+        val RestLift: State<Float> = mutableFloatStateOf(0f)
+        val RestAtlasOffset: State<Offset> = mutableStateOf(Offset.Zero)
+    }
+}
 
 /**
  * قرارداد مشترک. هیچ تایپی از Haze/Backdrop از اینجا بیرون نمی‌آید.
@@ -57,6 +85,13 @@ interface GlassBackend {
 
     /** قرص حین لمس/درگ/انتقال با لنز؛ null یعنی این بک‌اند لنز ندارد یا API < 33. */
     fun pillActive(spec: PillSpec): Modifier?
+
+    /**
+     * True when [pillActive] draws [PillSpec.atlas] itself (inside the
+     * effect layer, so the lens warps it). Backends that don't must let the
+     * caller draw the atlas as a child over the active pill.
+     */
+    val pillRendersAtlas: Boolean get() = false
 }
 
 /**

@@ -19,6 +19,9 @@ fun rememberGlassBackend(variant: GlassVariant): GlassBackend = when (variant) {
     }
     GlassVariant.V3 -> {
         val backdrop = rememberLayerBackdrop { drawContent() }
-        remember(backdrop) { BackdropBackend(backdrop) }
+        // Pass 2's shared capture: the dock's frosted output, recorded once
+        // per frame by dockSurface and read by the lens pill.
+        val dockExport = rememberLayerBackdrop()
+        remember(backdrop, dockExport) { BackdropBackend(backdrop, dockExport) }
     }
 }
