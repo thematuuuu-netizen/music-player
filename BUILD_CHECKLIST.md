@@ -7,11 +7,14 @@ Update this file in the same commits as the work.
 - [x] Repo/branch/HEAD receipt written here. Verify: exact branch + HEAD SHA recorded.
   - Repo: `thematuuuu-netizen/music-player`
   - Branch: `arena/5f186ed5-music-player` (session branch, no push to any other branch)
-  - HEAD at gate: `a5f74065177aded1d4e4ced693a9d8abeac0b2d1` — matches required
-    `main` HEAD exactly; tree was clean before this edit.
+  - Base `main` HEAD (prompt v2, live-verified 2026-12-07):
+    `75318cd2805d3a4125e42b00094e886030fdbae5` — merged into the session branch
+    (merge commit `25b6b4b0da066a7bb896ddafc4e0bae1bcd3e9ba`); tree matches this main.
+  - Prior gate receipt (prompt v1 base `a5f7406…`) superseded by this one.
 - [x] Tree matches README layout. Verify: `:design`, `:app`, `:benchmark` present.
   - `design/`, `app/`, `benchmark/` all present with sources; root `build.gradle.kts`,
-    `settings.gradle.kts`, `gradle/libs.versions.toml` present.
+    `settings.gradle.kts`, `gradle/libs.versions.toml` present; new
+    `docs/agent-skills/EXTERNAL-SKILLS.md` present from the merged main.
 
 ## Phase 1 — compile
 - [ ] Haze 2.2.0 signatures verified against tagged source, fixed in `HazeBackend.kt` only.
