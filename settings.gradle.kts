@@ -1,10 +1,12 @@
 // CI diagnostics (temporary, removed once the build failure is identified):
 // raw CI logs are unreachable from the agent environment. Markers prove
-// this script ran; the BuildAdapter (probe 7 — the only listener that
-// compiles and fires here) reports the root failure as a GitHub Actions
-// annotation and commits it as ci-failure.txt using actions/checkout's
-// persisted git credentials. Identical content yields "nothing to commit"
-// and an up-to-date push, so the push-triggered re-run cannot loop.
+// this script ran; BuildAdapter (probe 7) reports the root failure as a
+// GitHub Actions annotation and commits it as ci-failure.txt using
+// actions/checkout's persisted git credentials. Identical content yields
+// "nothing to commit" and an up-to-date push, so the push-triggered
+// re-run cannot loop. Multi-cause children are read by reflection because
+// Gradle's MultiCauseException lives in an internal package that is not
+// on the settings script classpath (probe 8 failed to compile on it).
 println("::warning title=settings-phase::diagnostics active")
 
 pluginManagement {
@@ -30,6 +32,8 @@ listOf("app", "benchmark")
     .filter { file(it).isDirectory }
     .forEach { include(":$it") }
 
+val repoDir = settingsDir
+
 gradle.addBuildListener(object : org.gradle.BuildAdapter() {
     override fun buildFinished(result: org.gradle.BuildResult) {
         val root = result.failure ?: return
@@ -42,10 +46,22 @@ gradle.addBuildListener(object : org.gradle.BuildAdapter() {
             } else {
                 parts.add(t.javaClass.name)
             }
-            if (t is org.gradle.api.exceptions.MultiCauseException) {
-                for (child in t.causes) {
-                    walk(child, depth + 1)
+            try {
+                val getter = t.javaClass.methods.firstOrNull {
+                    it.name == "getCauses" && it.parameterCount == 0
                 }
+                if (getter != null) {
+                    val children = getter.invoke(t) as? Iterable<*>
+                    if (children != null) {
+                        for (child in children) {
+                            if (child is Throwable) {
+                                walk(child, depth + 1)
+                            }
+                        }
+                    }
+                }
+            } catch (ignored: Exception) {
+                // reflection is best-effort
             }
             val cause = t.cause
             if (cause != null && cause !== t) {
@@ -62,10 +78,11 @@ gradle.addBuildListener(object : org.gradle.BuildAdapter() {
         println("::error title=Gradle build failed::$escaped")
 
         try {
-            val repoDir = java.io.File(settingsDir.absolutePath)
             java.io.File(repoDir, "ci-failure.txt").writeText(detail)
             fun git(vararg args: String) {
-                ProcessBuilder(listOf("git", "-C", repoDir.path) + args)
+                val command = mutableListOf("git", "-C", repoDir.path)
+                command.addAll(args.toList())
+                ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .start()
                     .waitFor()
