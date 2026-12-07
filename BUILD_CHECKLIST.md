@@ -58,6 +58,24 @@ Nothing else in the app may change.
   sigma 2.9pt), exactly two passes (bar + lens on the same BackdropKey),
   pre-rendered tab atlas, exact damped-oscillator springs, lens only while
   pressed/dragging/settling, icon colour change on selection arrival.
+  - Written this session (CI verification pending → box stays unchecked):
+    `design/.../selection/` = `GlassSpring` (exact 3-branch damped oscillator),
+    `TabSelectionPhysics` (all liquidum springs/touch/tick, size-relative
+    geometry), `LensFlex` (soft-body flex), `SelectionValues` (every cited
+    constant); `design/src/test/.../selection/TabSelectionPhysicsTest.kt`
+    (11 tests ported from liquidum's `tab_bar_physics_test.dart`).
+    `GlassBackend.PillSpec` gains `lift`/`atlas`/`atlasOffset` (State-based,
+    read in effect/draw phases — no per-frame recomposition);
+    `BackdropBackend` = quarter-scale two-blur frost AGSL over ONE capture
+    exported via `exportedBackdrop` (pass 1) + `lens(36pt, 9pt·lift, CA)` /
+    rim highlight 45° / `kLensShadow` / fill fade 4× on that same export
+    (pass 2), atlas drawn inside the effect layer; other variants untouched.
+    `app/.../dock/TabSelection.kt` (state mirror + frame ticker that stops
+    when settled) replaces `PillState.kt`; `TabBar.kt` rewritten: dual
+    pre-rendered atlases (normal/selected style, rebuilt only on
+    size/labels/theme change), icons clipped outside the lens, wash+glow,
+    lens-rect pill layout, semantics Row keeps the exact testTags/roles.
+    `GlassDock` warmup pill now lifts=1 so the lens shader compiles first frame.
 - [ ] CI green with run link recorded here.
 - [ ] Report delivered: what was wrong, files/commits, value table with
   sources, SKILLS USED, RULES COMPLIANCE — then stop and wait for the user's
@@ -115,9 +133,11 @@ Nothing else in the app may change.
     and `benchmark/build/outputs/apk/benchmark/` — the `spike-apks` upload step succeeded
     only because both globs produced files.
 - [ ] Governor unit tests green.
-  - Note: the immutable workflow only runs the two `assembleBenchmark` tasks; it never
-    executes unit tests, and adding a workflow is out of scope. Needs a decision on how
-    to run `:design:testDebugUnitTest` within the existing constraint.
+  - Decision (2026-12-08): `build-spike.yml` stays byte-identical (its green
+    history remains meaningful). Added a separate `.github/workflows/test-design.yml`
+    (same triggers) running `gradle :design:testDebugUnitTest` — covers
+    `QualityGovernorTest` + the new `TabSelectionPhysicsTest`. Box stays
+    unchecked until that run is green (run link recorded below).
 
 ## Phase 3 — phone-ready
 - [x] Intent extras (`glass_variant`, `glass_tier`, `start_tab`) match benchmark module.

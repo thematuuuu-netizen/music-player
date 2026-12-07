@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +82,10 @@ private fun DockWarmup(backend: GlassBackend, modifier: Modifier) {
     val look = LocalLook.current
     val warm = GlassTier.High.params(lensAllowed = true)
     val dock = remember(look, warm) { look.glass.dockSpec(warm.blurRadius) }
-    val pill = remember(look, warm) { look.glass.pillSpec(PillShape, warm.blurRadius * 0.5f) }
+    // Lift=1 during warmup so V3 compiles the lens RenderEffect up front.
+    val warmLift = remember { mutableFloatStateOf(1f) }
+    val pill = remember(look, warm) {
+        look.glass.pillSpec(PillShape, warm.blurRadius * 0.5f).copy(lift = warmLift)
+    }
     GlassWarmup(backend, dock, pill, modifier = modifier)
 }
