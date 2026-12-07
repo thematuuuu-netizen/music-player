@@ -1,12 +1,9 @@
-// CI diagnostics (temporary, removed once the build failure is identified):
-// raw CI logs are unreachable from the agent environment. Markers prove
-// this script ran; BuildAdapter (probe 7) reports the root failure as a
-// GitHub Actions annotation and commits it as ci-failure.txt using
-// actions/checkout's persisted git credentials. Identical content yields
-// "nothing to commit" and an up-to-date push, so the push-triggered
-// re-run cannot loop. Multi-cause children are read by reflection because
-// Gradle's MultiCauseException lives in an internal package that is not
-// on the settings script classpath (probe 8 failed to compile on it).
+// CI diagnostics (temporary, removed once the build is green): raw CI logs
+// are unreachable from the agent environment. Markers prove this script
+// ran; BuildAdapter reports the root failure as a GitHub Actions
+// annotation. Kotlin compiler errors are additionally read from the
+// per-project error logs KGP flushes by default
+// (<dir>/.gradle/kotlin/errors/errors-*.log, see GradleCompileTaskProvider).
 println("::warning title=settings-phase::diagnostics active")
 
 pluginManagement {
@@ -69,33 +66,29 @@ gradle.addBuildListener(object : org.gradle.BuildAdapter() {
             }
         }
         walk(root, 0)
-        val detail = parts.joinToString(" | ").take(20000)
 
+        // Kotlin compiler diagnostics flushed by KGP on failure.
+        for (projectName in listOf("", "design", "app", "benchmark")) {
+            val dir = if (projectName.isEmpty()) {
+                java.io.File(repoDir, ".gradle/kotlin/errors")
+            } else {
+                java.io.File(repoDir, "$projectName/.gradle/kotlin/errors")
+            }
+            val logs = dir.listFiles { f -> f.isFile && f.name.startsWith("errors-") }
+                ?.sortedByDescending { it.lastModified() }
+                ?: continue
+            for (logFile in logs.take(3)) {
+                parts.add("=== kotlin errors: ${logFile.absolutePath} ===")
+                parts.add(runCatching { logFile.readText() }.getOrDefault("(unreadable)"))
+            }
+        }
+
+        val detail = parts.joinToString("\n").take(30000)
         val escaped = detail
             .replace("%", "%25")
             .replace("\r", "%0D")
             .replace("\n", "%0A")
         println("::error title=Gradle build failed::$escaped")
-
-        try {
-            java.io.File(repoDir, "ci-failure.txt").writeText(detail)
-            fun git(vararg args: String) {
-                val command = mutableListOf("git", "-C", repoDir.path)
-                command.addAll(args.toList())
-                ProcessBuilder(command)
-                    .redirectErrorStream(true)
-                    .start()
-                    .waitFor()
-            }
-            git("add", "ci-failure.txt")
-            git(
-                "-c", "user.email=ci@local", "-c", "user.name=ci",
-                "commit", "-m", "ci: record build failure"
-            )
-            git("push", "origin", "HEAD")
-        } catch (ignored: Exception) {
-            // Diagnostics must never mask the original build failure.
-        }
     }
 })
 
