@@ -1,7 +1,6 @@
-// CI diagnostics (temporary): probe 5 — only the FlowAction class
-// declaration, no service lookups and no registration. Isolates whether
-// the class itself compiles in this script.
-println("::warning title=settings-phase::probe5 running")
+// CI diagnostics (temporary): probe 6 — serviceOf lookups only, no
+// always() registration. Prints the resolved service classes.
+println("::warning title=settings-phase::probe6 running")
 
 pluginManagement {
     repositories {
@@ -26,14 +25,9 @@ listOf("app", "benchmark")
     .filter { file(it).isDirectory }
     .forEach { include(":$it") }
 
-abstract class ProbeFlow : org.gradle.api.flow.FlowAction<ProbeFlow.Params> {
-    interface Params : org.gradle.api.flow.FlowParameters {
-        val info: org.gradle.api.provider.Property<String>
-    }
+val probeScope = org.gradle.kotlin.dsl.support.serviceOf<org.gradle.api.flow.FlowScope>(this)
+val probeProviders = org.gradle.kotlin.dsl.support.serviceOf<org.gradle.api.flow.FlowProviders>(this)
+println("::warning title=serviceOf::scope=" + probeScope.javaClass.name)
+println("::warning title=serviceOf::providers=" + probeProviders.javaClass.name)
 
-    override fun execute(parameters: Params) {
-        println("::warning title=flow-class::" + (parameters.info.orNull ?: "no-info"))
-    }
-}
-
-println("::warning title=settings-end::class declared")
+println("::warning title=settings-end::services resolved")
