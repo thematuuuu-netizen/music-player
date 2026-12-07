@@ -4,8 +4,14 @@ Resume from the first unchecked box. `[x]` only when the verify line is met.
 Update this file in the same commits as the work.
 
 ## Phase 0 — gate
-- [ ] Repo/branch/HEAD receipt written here. Verify: exact branch + HEAD SHA recorded.
-- [ ] Tree matches README layout. Verify: `:design`, `:app`, `:benchmark` present.
+- [x] Repo/branch/HEAD receipt written here. Verify: exact branch + HEAD SHA recorded.
+  - Repo: `thematuuuu-netizen/music-player`
+  - Branch: `arena/5f186ed5-music-player` (session branch, no push to any other branch)
+  - HEAD at gate: `a5f74065177aded1d4e4ced693a9d8abeac0b2d1` — matches required
+    `main` HEAD exactly; tree was clean before this edit.
+- [x] Tree matches README layout. Verify: `:design`, `:app`, `:benchmark` present.
+  - `design/`, `app/`, `benchmark/` all present with sources; root `build.gradle.kts`,
+    `settings.gradle.kts`, `gradle/libs.versions.toml` present.
 
 ## Phase 1 — compile
 - [ ] Haze 2.2.0 signatures verified against tagged source, fixed in `HazeBackend.kt` only.
