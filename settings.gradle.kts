@@ -1,7 +1,6 @@
-// CI diagnostics (temporary): if this marker is missing from the run's
-// annotations, settings.gradle.kts did not compile or evaluation never
-// started — narrowing the failure to before this script runs.
-println("::warning title=settings-phase::baseline settings running")
+// CI diagnostics (temporary): markers prove this script compiled and ran;
+// the bf line proves buildFinished fires and shows the failure class.
+println("::warning title=settings-phase::probe2 running")
 
 pluginManagement {
     repositories {
@@ -25,3 +24,9 @@ include(":design")
 listOf("app", "benchmark")
     .filter { file(it).isDirectory }
     .forEach { include(":$it") }
+
+gradle.buildFinished { r ->
+    println("::warning title=bf::failure=" + (r.failure?.javaClass?.name ?: "none"))
+}
+
+println("::warning title=settings-end::registered")
