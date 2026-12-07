@@ -1,6 +1,7 @@
-// CI diagnostics (temporary): probe 6 — serviceOf lookups only, no
-// always() registration. Prints the resolved service classes.
-println("::warning title=settings-phase::probe6 running")
+// CI diagnostics (temporary): probe 7 — BuildAdapter listener instead of
+// the buildFinished lambda and the serviceOf helper, both of which broke
+// compilation. Fully-qualified object expression, no imports.
+println("::warning title=settings-phase::probe7 running")
 
 pluginManagement {
     repositories {
@@ -25,9 +26,10 @@ listOf("app", "benchmark")
     .filter { file(it).isDirectory }
     .forEach { include(":$it") }
 
-val probeScope = org.gradle.kotlin.dsl.support.serviceOf<org.gradle.api.flow.FlowScope>(this)
-val probeProviders = org.gradle.kotlin.dsl.support.serviceOf<org.gradle.api.flow.FlowProviders>(this)
-println("::warning title=serviceOf::scope=" + probeScope.javaClass.name)
-println("::warning title=serviceOf::providers=" + probeProviders.javaClass.name)
+gradle.addBuildListener(object : org.gradle.BuildAdapter() {
+    override fun buildFinished(result: org.gradle.BuildResult) {
+        println("::warning title=adapter::failure=" + (result.failure?.javaClass?.name ?: "none"))
+    }
+})
 
-println("::warning title=settings-end::services resolved")
+println("::warning title=settings-end::listener registered")
