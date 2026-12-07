@@ -1,7 +1,7 @@
-// CI diagnostics (temporary): probe 4 — Flow API with explicit receivers
-// on the serviceOf calls (probe 3 passed them implicitly, which is likely
-// why it failed to compile).
-println("::warning title=settings-phase::probe4 running")
+// CI diagnostics (temporary): probe 5 — only the FlowAction class
+// declaration, no service lookups and no registration. Isolates whether
+// the class itself compiles in this script.
+println("::warning title=settings-phase::probe5 running")
 
 pluginManagement {
     repositories {
@@ -32,18 +32,8 @@ abstract class ProbeFlow : org.gradle.api.flow.FlowAction<ProbeFlow.Params> {
     }
 
     override fun execute(parameters: Params) {
-        println("::warning title=flow-fired::" + (parameters.info.orNull ?: "no-info"))
+        println("::warning title=flow-class::" + (parameters.info.orNull ?: "no-info"))
     }
 }
 
-val probeScope = org.gradle.kotlin.dsl.support.serviceOf<org.gradle.api.flow.FlowScope>(this)
-val probeProviders = org.gradle.kotlin.dsl.support.serviceOf<org.gradle.api.flow.FlowProviders>(this)
-probeScope.always(ProbeFlow::class.java) { spec ->
-    spec.parameters.info.set(
-        probeProviders.buildWorkResult.map { r ->
-            "failure=" + r.failure.map { f -> f.javaClass.name }.orElse("none")
-        }
-    )
-}
-
-println("::warning title=settings-end::flow registered")
+println("::warning title=settings-end::class declared")
