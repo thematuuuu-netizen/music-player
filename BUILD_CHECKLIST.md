@@ -3,6 +3,39 @@
 Resume from the first unchecked box. `[x]` only when the verify line is met.
 Update this file in the same commits as the work.
 
+## Task: tab-bar selection replacement (liquidum) — 2026-12-08
+
+Scope: ONLY the tab-bar selection system (liquidum selection, real blur).
+Nothing else in the app may change.
+
+- [x] Phase 0 — repo/branch/HEAD receipt. Verify: exact branch + HEAD SHA recorded.
+  - Repo: `thematuuuu-netizen/music-player` (origin verified).
+  - Branch: `arena/5f186ed5-music-player` (only push target).
+  - Live HEAD expected by the task prompt: `8d148e87bcfca359cff5b810c48ff12944e3f77d`.
+  - Verified 2026-12-08: `origin/arena/5f186ed5-music-player` =
+    `8d148e87bcfca359cff5b810c48ff12944e3f77d` ✓. The local workspace had been
+    reset to the branch base `a5f7406…` carrying the same file content as
+    uncommitted changes; reconciled with `git reset --hard` to the remote (diff
+    against the remote commit was empty — no work lost). Tree clean at the
+    expected SHA before any new work.
+  - Scope guard: selection + tab bar only; Songs/Artists/Settings/data untouched.
+- [ ] Section 0 reading done in order: in-repo docs + all named skills
+  (master, modular-architecture, backdrop, AGSL, optics, performance, quality,
+  testing, integration, EXTERNAL-SKILLS) and the whole liquidum repo read
+  word for word (code, guide/README, tests, example).
+- [ ] Liquidum value table extracted before coding — optics, geometry,
+  springs/motion, icon colour change, in-lens bending — every value citing its
+  liquidum source file; missing values reported, never invented.
+- [ ] New selection system implemented behind its contract: liquidum selection,
+  real blur of one shared dock-strip capture (quarter-scale, two-blur frost,
+  sigma 2.9pt), exactly two passes (bar + lens on the same BackdropKey),
+  pre-rendered tab atlas, exact damped-oscillator springs, lens only while
+  pressed/dragging/settling, icon colour change on selection arrival.
+- [ ] CI green with run link recorded here.
+- [ ] Report delivered: what was wrong, files/commits, value table with
+  sources, SKILLS USED, RULES COMPLIANCE — then stop and wait for the user's
+  phone verdict (POCO X6 Pro vs liquidum).
+
 ## Phase 0 — gate
 - [x] Repo/branch/HEAD receipt written here. Verify: exact branch + HEAD SHA recorded.
   - Repo: `thematuuuu-netizen/music-player`
