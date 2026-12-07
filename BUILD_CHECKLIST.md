@@ -19,13 +19,40 @@ Nothing else in the app may change.
     against the remote commit was empty — no work lost). Tree clean at the
     expected SHA before any new work.
   - Scope guard: selection + tab bar only; Songs/Artists/Settings/data untouched.
-- [ ] Section 0 reading done in order: in-repo docs + all named skills
+- [x] Section 0 reading done in order: in-repo docs + all named skills
   (master, modular-architecture, backdrop, AGSL, optics, performance, quality,
   testing, integration, EXTERNAL-SKILLS) and the whole liquidum repo read
   word for word (code, guide/README, tests, example).
-- [ ] Liquidum value table extracted before coding — optics, geometry,
+  - In-repo: `AGENTS.md` + `docs/RULES.md` re-read; all 10 named skill files
+    batch-read (this session).
+  - liquidum clone `.spike-refs/liquidum` (69 M, MIT verified). Word-for-word:
+    every file that defines the selection system — `tab_bar/` all 15 files
+    (`tab_bar.dart` 2810, `physics.dart` 858, `spring.dart`, `appearance.dart`,
+    `style`, `tint`, `decoration(+_paint)`, `tab_content`, `item`, `glyphs`,
+    `debug`, `field`, `minimize`, `tint_table` structure), `lens/lens_flex.dart`,
+    `frame_sampler.dart`, `glass_backdrop.dart`, `shader_program.dart`;
+    shaders `backdrop.frag` 620, `glass_material.glsl`, `lens_material.glsl`,
+    `field.frag`; tests `tab_bar_physics_test` 391, `appearance_test`,
+    `tint_test`, `lens_test`, `frame_sampling_test`; examples `tabs.dart`,
+    `native_tab_bar.dart`; `README.md` 534; liquidum `AGENTS.md`.
+  - Remaining repo files enumerated (full `lib/`+`shaders/` inventory taken)
+    and classified out of scope: other widgets (Glass button/menu/sheet/alert/
+    popover/date/press/render, bars/, controls/, lens controls, tab_scaffold,
+    minimize/search features) + harness examples + `doc/comparison/*` —
+    recorded in `docs/liquidum-selection-values.md` §1/§10.
+- [x] Liquidum value table extracted before coding — optics, geometry,
   springs/motion, icon colour change, in-lens bending — every value citing its
   liquidum source file; missing values reported, never invented.
+  - Delivered as `docs/liquidum-selection-values.md` (11 sections): architecture
+    (two passes/one key, two-blur frost σ2.9, quarter-scale note, atlas),
+    geometry, every spring with response/damping/tolerance, press-drag-release
+    behaviour, shader optics constants (warp 9/36, inner 17.5/7, aberration,
+    content lens 17.5/11.2/14 + growth 0.16, material fade ×4, frost ramp 31/0.72),
+    colours/appearance (systemBlue #0088FF/#0091FF, selected matrix
+    `0.5·under + tint − 0.5`, thresholds 0.210/0.492/0.584/0.867), press glow
+    (93/46.5/0.2845), UIKit-fitted test values, and §10 “not found / not
+    ported” (no icon pack — SF/Cupertino mapping listed; tint grid data;
+    minimize/search/accessory out of scope).
 - [ ] New selection system implemented behind its contract: liquidum selection,
   real blur of one shared dock-strip capture (quarter-scale, two-blur frost,
   sigma 2.9pt), exactly two passes (bar + lens on the same BackdropKey),
