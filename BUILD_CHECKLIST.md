@@ -60,8 +60,21 @@ Update this file in the same commits as the work.
     to run `:design:testDebugUnitTest` within the existing constraint.
 
 ## Phase 3 — phone-ready
-- [ ] Intent extras (`glass_variant`, `glass_tier`, `start_tab`) match benchmark module.
-- [ ] testTags match benchmark module.
+- [x] Intent extras (`glass_variant`, `glass_tier`, `start_tab`) match benchmark module.
+  - Static match 2026-12-07: wire strings identical on both sides
+    (`SpikeLaunchConfig.EXTRA_*` vs `Spike.EXTRA_*`); values `V0..V4`,
+    `High/Balanced/Lite/Matte`, `Songs/Artists/Settings` parse case-insensitively on
+    the app side; benchmark `launchSpike` callers pass exactly those names.
+- [x] testTags match benchmark module.
+  - Static match: `songs_list`, `artists_grid`, `settings_list`, `tab_songs`,
+    `tab_artists`, `tab_settings` identical in app `testTag(...)` calls and
+    `Spike.TAG_*`; `Spike.tagSelector` regex `(.*[:/])?` + quoted tag resolves them.
+- [x] List/scroll code checked against skydoves/compose-performance-skills
+  (`lists/optimizing-lazy-layouts`, Apache-2.0). Result: both lazy surfaces already
+  carry stable `key = { it.id }` and `contentType`, `LocalLook` is hoisted above the
+  list, covers/avatars come from the prebuilt `CoverPool` (no per-item allocation in
+  the items lambda), rows are plain (no glass on lists). No cost fix needed —
+  nothing was changed, so nothing unmeasured is claimed.
 - [ ] Debug APK installs and opens on the user's phone. Verify: user screenshot.
 - [ ] Release/benchmark APK clean (no measurement panel). Verify: user screenshot.
 
