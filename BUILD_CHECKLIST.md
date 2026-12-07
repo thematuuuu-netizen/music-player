@@ -23,7 +23,12 @@ Update this file in the same commits as the work.
     `HazeBlurStyle`. Only mismatch: `HazeStyle(blurRadius, noiseFactor)` does not exist
     in 2.2.0 — replaced with `HazeBlurStyle { blurRadius(...); noiseFactor(0f) }`.
     No other file touched.
-- [ ] Backdrop 2.0.2 signatures verified against tagged source, fixed in `BackdropBackend.kt` only.
+- [x] Backdrop 2.0.2 signatures verified against tagged source, fixed in `BackdropBackend.kt` only.
+  - Cloned `Kyant0/AndroidLiquidGlass` tag `2.0.2` (commit `e09a0cb0…`); checked
+    `rememberLayerBackdrop`/`layerBackdrop`, `drawBackdrop(backdrop, shape, effects,
+    onDrawSurface)`, `blur(radius)`, `lens(height, amount)` — all signatures match the
+    file as written; `io.github.kyant0:backdrop:2.0.2` coordinates confirmed from the
+    tag's `mavenPublishing` block. No code change required; no other file touched.
 - [ ] AGP/catalog versions and compileSdk DSL resolve. Verify: Gradle sync/configure passes on CI.
 - [ ] activity-compose / datastore versions resolve.
 
