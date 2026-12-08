@@ -48,6 +48,7 @@ fun SongsScreen(
     covers: CoverPool,
     contentPadding: PaddingValues,
     onSongClick: (Song) -> Unit,
+    collapse: androidx.compose.runtime.State<Float>? = null,
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
@@ -59,10 +60,11 @@ fun SongsScreen(
                 it.artist.contains(query, ignoreCase = true)
         }
     }
+    androidx.compose.foundation.layout.Box(modifier.fillMaxSize()) {
     LazyColumn(
         state = state,
         contentPadding = contentPadding,
-        modifier = modifier.fillMaxSize().testTag("songs_list"),
+        modifier = Modifier.fillMaxSize().testTag("songs_list"),
     ) {
         item(key = "title", contentType = "title") { PageHeader("Songs") }
         item(key = "search", contentType = "search") {
@@ -91,6 +93,14 @@ fun SongsScreen(
                 onClick = { onSongClick(song) },
             )
         }
+    }
+    if (collapse != null) {
+        CollapsingBar(
+            title = "Songs",
+            collapse = collapse.value,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+    }
     }
 }
 

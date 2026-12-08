@@ -237,7 +237,24 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
         }
 
         QueueSheet(open = queueOpen, onClose = { queueOpen = false }, playback = playback)
-        LyricsSheet(open = lyricsOpen, onClose = { lyricsOpen = false })
+
+        // Lyrics take over the screen with the gradient behind them; the
+        // gradient's clock only runs while this is visible.
+        if (lyricsOpen) {
+            com.spike.glass.app.ui.nowplaying.LyricsView(
+                playback = playback,
+                ambient = ambient,
+                ambientEnabled = settings.ambientGradient,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = AppTokens.space40, start = AppTokens.space16),
+            ) {
+                com.spike.glass.app.ui.nowplaying.LyricsCloseButton { lyricsOpen = false }
+            }
+        }
 
         TransientMessage(
             message = message.value,
@@ -279,18 +296,6 @@ private fun QueueSheet(
                 androidx.compose.foundation.text.BasicText(song.title, style = look.rowTitle)
             }
         }
-    }
-}
-
-@Composable
-private fun LyricsSheet(open: Boolean, onClose: () -> Unit) {
-    SheetScaffold(visible = open, title = "Lyrics", onDismiss = onClose) {
-        // The real lyrics view (with its gradient background) is Phase 4.
-        com.spike.glass.app.ui.EmptyState(
-            icon = com.spike.glass.app.icons.AppIcons.Lyrics,
-            title = "No lyrics for this song",
-            hint = "Embedded lyrics arrive in a later phase.",
-        )
     }
 }
 
