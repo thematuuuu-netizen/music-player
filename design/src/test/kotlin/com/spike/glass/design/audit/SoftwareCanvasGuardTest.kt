@@ -88,17 +88,25 @@ class SoftwareCanvasGuardTest {
     }
 
     private fun sourceFiles(): List<File> {
-        val root = repoRoot()
-        val dirs = listOf(
-            File(root, "app/src/main/kotlin"),
-            File(root, "design/src/main/kotlin"),
-        )
-        val files = dirs.filter { it.isDirectory }
-            .flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
-        if (files.isEmpty()) {
-            fail("No Kotlin sources found under $dirs — the guard cannot verify anything.")
+        try {
+            val root = repoRoot()
+            val dirs = listOf(
+                File(root, "app/src/main/kotlin"),
+                File(root, "design/src/main/kotlin"),
+            )
+            report("dirs: " + dirs.joinToString { "${it.path} isDirectory=${it.isDirectory}" })
+            val files = dirs.filter { it.isDirectory }
+                .flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+            if (files.isEmpty()) {
+                fail("No Kotlin sources found under $dirs — the guard cannot verify anything.")
+            }
+            return files
+        } catch (t: Throwable) {
+            // The guard must never fail silently or vaguely: an unreadable scan
+            // is itself a defect, and the message has to say which step broke.
+            report("scan failed: ${t::class.java.name}: ${t.message}")
+            throw t
         }
-        return files
     }
 
     /**
