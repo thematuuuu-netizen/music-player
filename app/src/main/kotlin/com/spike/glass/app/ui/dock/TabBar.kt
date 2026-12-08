@@ -28,7 +28,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Paint
@@ -239,7 +238,11 @@ private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
                         ),
                     )
                 }
-                clipPath(path, ClipOp.Difference) {
+                // FIX 2: the EvenOdd path IS the outside-lens region
+                // (row − lens), so the default Intersect clip keeps the
+                // atlas only there. The old ClipOp.Difference inverted it
+                // and drew the atlas ONLY under the pill.
+                clipPath(path) {
                     drawLayer(atlas)
                 }
             },

@@ -27,6 +27,19 @@ Update this file in the same commits as the work.
     box stays unchecked.
 - [ ] Cause 2 — normal icons drawn OUTSIDE the lens (clip fixed). Verify:
   all three icons visible at rest + run-id evidence.
+  - Verified at `7581567`: `TabBar.kt:228` builds row + lens with
+    `PathFillType.EvenOdd` — fill = **row − lens** (outside region:
+    crossing count 1 inside the row only, 2 inside the lens) — then
+    `TabBar.kt:242` clipped with `ClipOp.Difference` = canvas − path =
+    **inside the lens only**, i.e. exactly the region the pill covers.
+    Muse's cause is correct.
+  - Fixed: `clipPath(path)` (Compose default = `ClipOp.Intersect`) keeps
+    the atlas in the outside-lens region. `ClipOp` import dropped.
+  - Screenshot description to expect: at rest on Songs, three icons across
+    the dock — the Songs icon is absent from the row layer (it lives under
+    the pill, drawn by the pill's selected-style atlas), Artists and
+    Settings icons crisp and fully visible; the pill area shows no normal
+    icon bleeding. CI pending → box stays unchecked.
 - [ ] Cause 3 — atlas offset negated exactly once. Verify: selected icon
   centred in pill + run-id evidence.
 - [ ] Cause 4 — pill/lens fits inside the 56 dp row, never cut off.
