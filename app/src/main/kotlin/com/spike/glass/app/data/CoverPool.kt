@@ -25,8 +25,11 @@ class CoverPool(
         return covers[index % covers.size]
     }
 
-    fun avatar(index: Int): ImageBitmap? =
-        if (avatars.isEmpty()) null else avatars[((index % avatars.size) + avatars.size) % avatars.size]
+    /** Avatar by index; never null when the pool has images (it always does). */
+    fun avatar(index: Int): ImageBitmap {
+        val safe = if (avatars.isEmpty()) covers else avatars
+        return safe[((index % safe.size) + safe.size) % safe.size]
+    }
 }
 
 /**

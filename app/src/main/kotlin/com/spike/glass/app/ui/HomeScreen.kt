@@ -160,23 +160,19 @@ private fun AlbumTile(album: Album, cover: ImageBitmap?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ArtistTile(name: String, avatar: ImageBitmap?) {
+private fun ArtistTile(name: String, avatar: ImageBitmap) {
     val look = LocalLook.current
     Column(
         Modifier.width(AppTokens.artistAvatar).plainClickable(label = name) {},
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        androidx.compose.foundation.layout.Box(
-            Modifier.size(AppTokens.artistAvatar).clip(RoundedCornerShape(percent = 50)).background(look.group),
-        ) {
-            if (avatar != null) {
-                Image(
-                    bitmap = avatar,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(percent = 50)),
-                )
-            }
-        }
+        Image(
+            bitmap = avatar,
+            contentDescription = null,
+            modifier = Modifier
+                .size(AppTokens.artistAvatar)
+                .clip(RoundedCornerShape(percent = 50)),
+        )
         BasicText(
             name,
             style = look.artistName,
