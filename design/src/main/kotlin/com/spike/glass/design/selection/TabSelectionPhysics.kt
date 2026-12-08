@@ -396,7 +396,7 @@ class TabSelectionPhysics(
         var start = now - (if (idle) min(elapsed, SelectionValues.FIRST_STEP_SEC) else min(elapsed, 0.1))
 
         fun timeOf(e: TouchEvent): Double? {
-            val t = e.time ?: return null
+            val t = e.time
             return if (t < now - SelectionValues.TOUCH_TIME_PAST_SEC || t > now + 0.05) null else t
         }
 

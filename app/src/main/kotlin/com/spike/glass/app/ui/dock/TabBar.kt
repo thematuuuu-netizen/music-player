@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -31,16 +32,18 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.asFrameworkPaint
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -54,6 +57,8 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -129,24 +134,12 @@ fun TabBar(
                 pxPerDp = pxPerDp,
             )
         }
-        val fontScale = density.fontScale
-        normalAtlas.record(size) {
-            val prev = drawContext.density
-            drawContext.density = androidx.compose.ui.unit.Density(pxPerDp, fontScale)
-            try {
-                drawAtlas(selectedStyle = false)
-            } finally {
-                drawContext.density = prev
-            }
+        val recordDensity = Density(pxPerDp, density.fontScale)
+        normalAtlas.record(recordDensity, LayoutDirection.Ltr, size) {
+            drawAtlas(selectedStyle = false)
         }
-        selectedAtlas.record(size) {
-            val prev = drawContext.density
-            drawContext.density = androidx.compose.ui.unit.Density(pxPerDp, fontScale)
-            try {
-                drawAtlas(selectedStyle = true)
-            } finally {
-                drawContext.density = prev
-            }
+        selectedAtlas.record(recordDensity, LayoutDirection.Ltr, size) {
+            drawAtlas(selectedStyle = true)
         }
     }
 
@@ -171,8 +164,8 @@ fun TabBar(
             .height(DockMetrics.TabBarHeight)
             .onSizeChanged { px ->
                 selection.layout(
-                    px.width / density.density,
-                    px.height / density.density,
+                    px.width / density.density.toDouble(),
+                    px.height / density.density.toDouble(),
                 )
                 rowSize = IntSize(px.width, px.height)
             }
@@ -182,7 +175,10 @@ fun TabBar(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val slop = viewConfiguration.touchSlop
                     val px = density.density
-                    selection.pointerDown(down.position.x / px, down.position.y / px)
+                    selection.pointerDown(
+                        (down.position.x / px).toDouble(),
+                        (down.position.y / px).toDouble(),
+                    )
                     var dragged = false
                     while (true) {
                         val change = awaitPointerEvent().changes
@@ -192,7 +188,7 @@ fun TabBar(
                         if (!dragged && abs(x - down.position.x) > slop) dragged = true
                         if (dragged) {
                             change.consume()
-                            selection.pointerMove(x / px, change.position.y / px)
+                            selection.pointerMove((x / px).toDouble(), (change.position.y / px).toDouble())
                         }
                     }
                     val target = selection.pointerUp()
@@ -223,7 +219,7 @@ fun TabBar(
 private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
     Box(
         Modifier
-            .matchParentSize()
+            .fillMaxSize()
             .drawBehind {
                 val lens = selection.lens
                 val d = density
@@ -260,7 +256,7 @@ private fun PressWashAndGlow(selection: TabSelection) {
     val lastSigma = remember { floatArrayOf(0f) }
     Box(
         Modifier
-            .matchParentSize()
+            .fillMaxSize()
             .clipToBounds()
             .drawBehind {
                 val press = selection.press.floatValue
@@ -268,20 +264,20 @@ private fun PressWashAndGlow(selection: TabSelection) {
                     // kWash ≈ 0.8448 · 0.05 (نوردهی کامل) + افزایش کنتراست.
                     drawRect(Color.White.copy(alpha = 0.042f * press))
                 }
-                val alpha = selection.glowAlpha.floatValue
+                val alpha = selection.glowAlpha
                 val center = selection.glowCenter
                 if (alpha >= 1f / 512 && center != null) {
-                    val sigma = selection.glowSigma.floatValue * density
+                    val sigma = selection.glowSigma * density
                     if (abs(sigma - lastSigma[0]) > 0.01f) {
                         lastSigma[0] = sigma
-                        glowPaint.asFrameworkPaint().maskFilter =
-                            android.graphics.MaskFilter.blur(
-                                android.graphics.BlurStyle.NORMAL,
+                        glowPaint.nativePaint.maskFilter =
+                            android.graphics.BlurMaskFilter(
                                 sigma,
+                                android.graphics.BlurMaskFilter.Blur.NORMAL,
                             )
                     }
                     glowPaint.color = Color.White.copy(alpha = alpha)
-                    val radius = selection.glowSize.floatValue * density / 2f
+                    val radius = selection.glowSize * density / 2f
                     val at = Offset(center.x * density, center.y * density)
                     drawIntoCanvas { canvas -> canvas.drawCircle(at, radius, glowPaint) }
                 }
@@ -382,11 +378,13 @@ private fun DrawScope.drawTabAtlas(
         val label = if (labels) textMeasurer.measure(tab.label, labelStyle) else null
         val labelH = label?.size?.height ?: 0f
         val top = (size.height - iconPx - labelH) / 2f
-        painters[i].paint(
-            size = IntSize(iconPx.roundToInt(), iconPx.roundToInt()),
-            topLeft = Offset(cx - iconPx / 2f, top),
-            colorFilter = ColorFilter.tint(tint),
-        )
+        translate(cx - iconPx / 2f, top) {
+            painters[i].draw(
+                this,
+                Size(iconPx, iconPx),
+                colorFilter = ColorFilter.tint(tint),
+            )
+        }
         if (label != null) {
             drawText(
                 label,
