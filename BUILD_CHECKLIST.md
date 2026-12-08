@@ -1,5 +1,46 @@
 # BUILD_CHECKLIST — MUSIC PLAYER glass spike
 
+## Session 2026-12-08 — MASTER PROMPT: Liquid Glass UI, layout, Now Playing
+
+Session branch: `arena/0ba8fb49-music-player`. The prompt names
+`arena/5f186ed5-music-player` as the branch with the latest work; this session
+cannot push to another branch, so per the prompt's own instruction the session
+branch was first made to *contain* the verified HEAD (`9cac06b`) before any
+work.
+
+- [x] Phase 0 — gate + receipt. Verify: repo, branch, full HEAD SHA, proof the
+  tree contains `9cac06b` recorded here.
+  - Repo: `thematuuuu-netizen/music-player` (origin verified via `git ls-remote`).
+  - Session branch: `arena/0ba8fb49-music-player` (only push target).
+  - Base commit of the session: `75318cd2805d3a4125e42b00094e886030fdbae5` (`main`).
+  - Verified HEAD required by the prompt: `9cac06bf543396c61230b54cab2b63dde392a4db`.
+  - **Receipt**: `git merge --ff-only origin/arena/5f186ed5-music-player`
+    fast-forwarded the session branch `75318cd… → 9cac06bf…` (48 commits, no
+    local work lost — the branch had no commits of its own).
+    `git rev-parse HEAD` = `9cac06bf543396c61230b54cab2b63dde392a4db` ✓.
+    `git rev-parse HEAD^{tree}` = `git rev-parse 9cac06b^{tree}` =
+    `b7c9350550dbec3dc74829bdbdfc3cd9ecf3adfd` ✓ — identical tree, so the
+    session branch's tree **contains** the verified HEAD exactly.
+    `git merge-base --is-ancestor 75318cd 9cac06b` → true, so `main` is a
+    verified ancestor (nothing from main is missing).
+  - Files read this session before any code: `AGENTS.md`, `docs/RULES.md`,
+    `README.md`, `BUILD_CHECKLIST.md`, `docs/liquidum-selection-values.md`,
+    `docs/oem-glass-architecture.md`, `docs/gpt-research-review.md`, all 11
+    `docs/agent-skills/*.md`, and the current source of `:design` (glass,
+    selection, quality) + `:app` (app shell, dock, screens, theme, data,
+    settings) + both CI workflows (read-only).
+  - Reference checkouts read this session (`/tmp/refs`, outside the repo):
+    liquidum (`mohamedalsamrai/liquidum`, MIT), QWEA0
+    (`QWEA0/Liquid-Glass-Android`, MIT), shadergradient
+    (`ruucm/shadergradient`). Placed outside the repo so the 61–89 MB
+    checkouts never enter Git.
+  - Risks recorded: (1) QWEA0 is a View-system library whose docs say not to
+    wrap it in `AndroidView` for Compose — the port must stay a single-pass
+    AGSL mechanism inside our one shared capture; (2) the prompt's ambient
+    palette extraction needs a per-song palette pass that must never run per
+    frame; (3) the 5-tab responsive capsule formula must be derived from the
+    prototype measurements, not hard-coded to 284 dp.
+
 Resume from the first unchecked box. `[x]` only when the verify line is met.
 Update this file in the same commits as the work.
 
