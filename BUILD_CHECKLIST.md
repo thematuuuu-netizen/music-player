@@ -344,8 +344,8 @@ Full per-phase reports with the 13-item audit: `docs/phase-reports.md`.
   frame meter built (`src/debug`, never in release). Needs the user's POCO
   X6 Pro: p50/p95/p99, jank %, recompositions for the six interactions and
   the at-rest zero-frame check.
-- [ ] Open audit item: 38 raw `dp` literals outside tokens in `ui/*.kt`
-  (sizes, not spacing). Tracked in `docs/phase-reports.md` (Phase 1 and
-  Phase 5, item 7).
+- [x] Open audit item closed: 38 raw `dp` literals folded into `AppTokens`
+  geometry (`ef13d71`, fixed import `8070a02`); `grep` for a literal `dp`
+  outside token definitions in `ui/*.kt` now returns zero hits.
 - [ ] Drawer destinations Folders / Playing queue / Equalizer / Listening
   stats / Scan media / About / Donate are listed but disabled ("Soon").

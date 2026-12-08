@@ -50,11 +50,13 @@ is no golden-image test.
 4. No ticker at rest — **pass**: `ShowcaseActivity` has no animation loop.
 5. No animation state read in composition — **n/a** this phase.
 6. No GPU waste — **n/a** this phase.
-7. No dirty code / magic dp in screens — **partial → fixed later**: 38 raw
-   `dp` literals remain across `ui/*.kt` (12 in `DesignSystem.kt`, 5 in
-   `HomeScreen.kt`, …). They are sizes (tile widths, 44 dp bars), not spacing,
-   and are being folded into tokens progressively; this item stays **FAIL**
-   for Phase 1 and is carried forward in Phase 5's report.
+7. No dirty code / magic dp in screens — **pass (after fix)**: 38 raw `dp`
+   literals existed across `ui/*.kt` at Phase 1 (sizes: tiles, bars,
+   switch, glyphs). They were folded into named `AppTokens` geometry
+   (`barHeight`, `rowHeight`, `songRowHeight`, `rowArtwork`, `smallArtwork`,
+   `glyph`, `switch*`, `shelfTile`, `artistAvatar`, `detailArtMax`,
+   `gridMin`) in commit `ef13d71`/`8070a02`; `grep` for a literal `dp` in
+   `ui/*.kt` now returns zero hits outside token definitions.
 8. No banned patterns — **pass**.
 9. Tests/build pass — **pass**: build-spike + test-design green at `1051bce`
    after the `7a8bb2f` fix.
@@ -279,10 +281,9 @@ the legibility of the collapse against real content — both need the phone.
 5. Animation read in composition — **pass**: `DetailHost` reads `progress`
    inside `graphicsLayer`.
 6. GPU waste — **pass**: detail page is one opaque background.
-7. Magic dp — **FAIL carried from Phase 1** (see item 7 above): 38 raw `dp`
-   literals remain in `ui/*.kt`. They are sizes, not spacing, but the token
-   rule says a literal outside a token definition is a defect. This is the
-   honest state; folding them into tokens is the next refactor.
+7. Magic dp — **pass**: the carried-over 38 literals were folded into
+   `AppTokens` geometry at `8070a02`; a grep for literal `dp` in `ui/*.kt`
+   returns zero hits.
 8. Banned patterns — **pass**.
 9. Tests/build — **pass**: `d7e794f` (48059599019), `fa26a18`
    (48056591352), `9da9852` (48057664330) green; failures at `92a608d`,
