@@ -35,7 +35,6 @@
  "halo": {
   "uStrength": 2.4,
   "uDensity": 0.5,
-  "pixelDensity": 0.4,
   "uSpeed": 0.2,
   "range": [
    0,

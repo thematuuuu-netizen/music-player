@@ -69,7 +69,6 @@ internal class HaloRenderer {
     data class Params(
         val strength: Float = HaloTokens.U_STRENGTH,
         val density: Float = HaloTokens.U_DENSITY,
-        val pixelDensity: Float = HaloTokens.PIXEL_DENSITY,
         val speed: Float = HaloTokens.U_SPEED,
         val brightness: Float = HaloTokens.BRIGHTNESS,
         val distance: Float = HaloTokens.DISTANCE,
@@ -117,8 +116,12 @@ internal class HaloRenderer {
 
         // `size` is the drawing area in pixels; the shader's uv is normalised by
         // it, so the Halo fills the node exactly, at full device resolution.
-        // `pixelDensity` stays a token but no longer scales a bitmap: the shader
-        // is resolution-independent and the look is therefore unchanged.
+        //
+        // `halo.pixelDensity` is gone rather than left dangling: it only ever
+        // scaled the offscreen bitmap the shader used to be rasterised into.
+        // With the software raster removed there is nothing for it to scale, and
+        // a token that is carried but applied nowhere is a lie about the render.
+        // The AGSL is resolution-independent, so the look is unchanged.
         val w = scope.size.width.coerceAtLeast(1f)
         val h = scope.size.height.coerceAtLeast(1f)
         val p = Params()
@@ -154,7 +157,6 @@ internal class HaloRenderer {
 internal object HaloTokens {
     const val U_STRENGTH = 2.4f
     const val U_DENSITY = 0.5f
-    const val PIXEL_DENSITY = 0.4f
     const val U_SPEED = 0.2f
     const val BRIGHTNESS = 1.3f
     const val DISTANCE = 1.96f
