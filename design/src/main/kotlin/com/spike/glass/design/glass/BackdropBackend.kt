@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.LayerBackdrop   // ⚠ پکیج تأییدنشده
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.runtimeShaderEffect
 import com.kyant.backdrop.highlight.Highlight
@@ -122,6 +123,14 @@ internal class BackdropBackend(
                 // displacement lerps REST_REFRACTION → 1.0, so rest is the same
                 // lens at a quiet amount, never a missing pass.
                 val amount = REST_REFRACTION + (1f - REST_REFRACTION) * lift
+                // liquidum's resting selection re-blurs what it covers:
+                // `kRestBlur = 2.22` (lens_material.glsl:36), a gaussian radius 2
+                // at quarter scale. Without it the rest state is a flat tint,
+                // however much the lens underneath refracts — the blur is what
+                // makes the selected pill read as frosted glass rather than a
+                // drawn rectangle. The constant existed in SelectionValues and
+                // was applied nowhere.
+                blur(radius = SelectionValues.REST_BLUR.toFloat() * density * (1f - lift))
                 lens(
                     refractionHeight = SelectionValues.WARP_HEIGHT.toFloat() * density,
                     refractionAmount = SelectionValues.WARP.toFloat() * density * amount,

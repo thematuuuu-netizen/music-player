@@ -49,7 +49,11 @@ fun AmbientGradient(
     palette: AmbientState,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    /** Smoothed bass level 0…1 (already capped); `0` when not playing. */
+    /**
+     * Smoothed bass level, 0…1, strictly proportional to low-frequency
+     * magnitude; `0` when not playing. Clamped to [BASS_CAP] here too, so a
+     * caller cannot drive the gradient past the token's ceiling.
+     */
     bass: Float = 0f,
 ) {
     val clock = remember { GradientClock() }
@@ -87,14 +91,27 @@ fun AmbientGradient(
             val p = mix(palette.previous, palette.current, palette.progress)
             // P-021: drawn straight onto this (hardware) canvas. No bitmap, no
             // Canvas(Bitmap), no software rasterisation.
+            // `bass` is the smoothed, already-capped level from the audio
+            // source. It reaches the shader as a brightness lift of at most
+            // [BASS_CAP] (+8 %, token `bass.brightnessCapPercent`).
+            //
+            // It used to be multiplied into `brightness` AND dropped here as a
+            // literal 0 — so the parameter was accepted, documented, and had no
+            // effect. Now it is passed once, as the uniform that exists for it.
+            //
+            // LEVEL: no caller passes a non-zero level yet. The producer
+            // (`bass.bandHz` / `fftSize` / `smoothing`, a Visualizer + FFT) is
+            // Phase 5 and is NOT built. So today this path is correct but always
+            // receives 0; the gradient does not react to audio, and this comment
+            // is the honest record of that rather than a claim that it does.
             val drawn = renderer.draw(
                 scope = this,
                 time = clock.time,
                 a = p.dominant,
                 b = p.vibrant,
                 c = p.muted,
-                brightness = HaloTokens.BRIGHTNESS * (1f + bass.coerceIn(0f, BASS_CAP)),
-                bass = 0f,
+                brightness = HaloTokens.BRIGHTNESS,
+                bass = bass.coerceIn(0f, BASS_CAP),
             )
             if (!drawn) drawRect(p.dominant)   // no AGSL: flat palette, never blank
         },
