@@ -386,3 +386,52 @@ of pretending a full skill was followed.
   - Commits: `3d54e36`, `7ba8d35`, `ea8a823`. CI build **48097100541 → failure**
     (private constructor, missing import, `AVATAR_DP` removed) → fixed →
     `ea8a823` build **success**.
+
+---
+
+## Cycle 4 — liquidum-only glass foundation (2026-12-08)
+
+Prompt: "STOP: liquidum-only glass foundation, gradient fix, then wait".
+Base `0fac7ad`, HEAD `d26186c` + report commit. **Decision recorded: QWEA0 is
+OUT; liquidum is the single glass source.** Steps 1 and 3 are done; Step 2 is
+deliberately partial (see below); Step 4's measurable part is done.
+
+### Done
+
+- [x] **Step 1** — `docs/specs/liquidum-mapping.md`: every ported value and
+      mechanism with a liquidum `file:line`, at pinned commit `de1a6e1`.
+      Includes the licence notice and an explicit "not ported" list.
+- [x] **Step 3 (part)** — Halo gradient: edge feather (no more hard square),
+      drift no longer freezes at 14 s, no more clipping to white, and the camera
+      fov no longer silently doubles `uDensity`.
+- [x] **Geometry** — five tabs overlap 33 pt (was 40, a 1.4 dp-per-pill error);
+      capsules 62 pt with liquidum's 4 pt inset (was 64 with no source).
+- [x] **Dead tokens** — `REST_BLUR` 2.22 now blurs the resting selection;
+      `halo.pixelDensity` and `qwea0.*` removed because nothing applied them.
+- [x] **QWEA0 removed** — package, token block, mapping doc retired, glossary,
+      P-003 and P-014 rewritten. `LiquidumCapsule.kt` replaces the material.
+- [x] **Guards** — `AgslSyntaxTest` now scans `HALO_AGSL` from source;
+      `HaloShaderCostTest` pins 81 hash/pixel.
+- [x] **CI** — `:app` tests run in the existing job (task edge, no workflow
+      edit); `:app` test output reaches the annotation.
+
+### Not done, and why
+
+- [ ] **Step 2's full rebuild.** User decision this cycle: land the verified
+      defects and the foundation, then stop. The glass is *reshaped*, not yet
+      rebuilt: one material, but the content atlas / lens-grown icons from
+      liquidum §4 are not implemented.
+- [ ] **No refraction seen on a phone yet.** The mapping doc's §2.1 finding —
+      that the lens refracts the *already frosted* export, so there are no edges
+      left to bend — is the leading explanation for "no refraction". It is
+      diagnosed, not fixed. Next cycle's first job.
+- [ ] **Bass producer** (Phase 5): the uniform is wired correctly and receives 0
+      because nothing produces a level. Not built.
+- [ ] **No device measurement** of anything. No frame times, no recomposition
+      counts — there is no Compose test harness in this repo and no phone here.
+
+### First job next cycle
+
+Give the lens something to refract: capture the page content *under* the pill
+before the bar's frost pass, per liquidum's "lens's own capture" option
+(`tab_bar.dart:2427`), instead of feeding it `dockExport`.
