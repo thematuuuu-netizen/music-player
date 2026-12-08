@@ -53,12 +53,19 @@ Nothing else in the app may change.
     (93/46.5/0.2845), UIKit-fitted test values, and §10 “not found / not
     ported” (no icon pack — SF/Cupertino mapping listed; tint grid data;
     minimize/search/accessory out of scope).
-- [ ] New selection system implemented behind its contract: liquidum selection,
+- [x] New selection system implemented behind its contract: liquidum selection,
   real blur of one shared dock-strip capture (quarter-scale, two-blur frost,
   sigma 2.9pt), exactly two passes (bar + lens on the same BackdropKey),
   pre-rendered tab atlas, exact damped-oscillator springs, lens only while
   pressed/dragging/settling, icon colour change on selection arrival.
-  - Written this session (CI verification pending → box stays unchecked):
+  Verify: both CI workflows green at `3a81d85` — build-spike
+  https://github.com/thematuuuu-netizen/music-player/actions/runs/47950895910
+  (APKs) and test-design
+  https://github.com/thematuuuu-netizen/music-player/actions/runs/47950895987
+  (`:design:testDebugUnitTest` green: `QualityGovernorTest` + the 11 ported
+  `TabSelectionPhysicsTest` cases — first-ever execution of that suite, so
+  nothing was served from cache).
+  - Written this session:
     `design/.../selection/` = `GlassSpring` (exact 3-branch damped oscillator),
     `TabSelectionPhysics` (all liquidum springs/touch/tick, size-relative
     geometry), `LensFlex` (soft-body flex), `SelectionValues` (every cited
@@ -76,7 +83,16 @@ Nothing else in the app may change.
     size/labels/theme change), icons clipped outside the lens, wash+glow,
     lens-rect pill layout, semantics Row keeps the exact testTags/roles.
     `GlassDock` warmup pill now lifts=1 so the lens shader compiles first frame.
-- [ ] CI green with run link recorded here.
+- [x] CI green with run link recorded here. Verify: run links recorded.
+  - build-spike https://github.com/thematuuuu-netizen/music-player/actions/runs/47950895910
+    → `success` (`:app:assembleBenchmark` + `:benchmark:assembleBenchmark`,
+    artifact `spike-apks`) at `3a81d85`.
+  - test-design https://github.com/thematuuuu-netizen/music-player/actions/runs/47950895987
+    → `success` (design unit tests) at `3a81d85`.
+  - The three red build runs on the way (47948440533, 47949686229,
+    47950395748) were real compile errors found by CI — record API signature
+    mismatch, IntSize/Float elvis, Painter member-extension — each fixed in
+    its own commit (f77ad4e, b60d0c9, 3a81d85). Measure, never claim.
 - [ ] Report delivered: what was wrong, files/commits, value table with
   sources, SKILLS USED, RULES COMPLIANCE — then stop and wait for the user's
   phone verdict (POCO X6 Pro vs liquidum).
@@ -132,12 +148,15 @@ Nothing else in the app may change.
   - Same run `47914860046`: both APK paths matched in `app/build/outputs/apk/benchmark/`
     and `benchmark/build/outputs/apk/benchmark/` — the `spike-apks` upload step succeeded
     only because both globs produced files.
-- [ ] Governor unit tests green.
+- [x] Governor unit tests green. Verify: test run link recorded.
   - Decision (2026-12-08): `build-spike.yml` stays byte-identical (its green
     history remains meaningful). Added a separate `.github/workflows/test-design.yml`
-    (same triggers) running `gradle :design:testDebugUnitTest` — covers
-    `QualityGovernorTest` + the new `TabSelectionPhysicsTest`. Box stays
-    unchecked until that run is green (run link recorded below).
+    (same triggers) running `gradle :design:testDebugUnitTest`.
+  - Green run: https://github.com/thematuuuu-netizen/music-player/actions/runs/47950895987
+    — `QualityGovernorTest` and `TabSelectionPhysicsTest` (liquidum's
+    UIKit-fitted expectations: 107.5pt pill, swell peak 1.0384, lift 0.25s
+    critical, press 0.93@100ms, glow 96.3→193.6→372, frame-rate independence)
+    all pass. Earlier green runs: 47948440748, 47949686096, 47950395928.
 
 ## Phase 3 — phone-ready
 - [x] Intent extras (`glass_variant`, `glass_tier`, `start_tab`) match benchmark module.
