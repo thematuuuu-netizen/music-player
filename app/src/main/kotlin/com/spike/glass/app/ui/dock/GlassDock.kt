@@ -44,13 +44,27 @@ import com.spike.glass.design.quality.params
  * (`DockMetricsTest`).
  */
 object DockMetrics {
-    /** `capsuleHeightDp` — both capsules, larger than the old 56 dp. */
-    val CapsuleHeight = 64.dp
+    /**
+     * `capsuleHeightDp` — both capsules.
+     *
+     * 62 dp is liquidum's bar height (`tab_bar.dart:76`, `GlassTabBar.height`),
+     * and the whole dock geometry now comes from that source. It was 64 dp, a
+     * value with no origin.
+     */
+    val CapsuleHeight = 62.dp
 
     val MiniPlayerHeight = CapsuleHeight
     val TabBarHeight = CapsuleHeight
 
-    /** `capsuleGapDp`. */
+    /**
+     * `capsuleInsetDp` — liquidum's gap between the platter's edge and its
+     * tabs' resting pills (`physics.dart:37`, `inset = 4`). The pill is the
+     * platter less this inset on every side, so a 62 dp capsule holds a 54 dp
+     * pill (`physics.dart:41`, `tabHeight = 54`).
+     */
+    val CapsuleInset = 4.dp
+
+    /** `capsuleGapDp` — the gap between the two capsules. */
     val CapsuleGap = 7.dp
 
     /** `miniCoverDiameterDp` — circular artwork inside the mini capsule. */

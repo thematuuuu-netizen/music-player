@@ -13,9 +13,11 @@ import org.junit.Test
  */
 class DockMetricsTest {
 
-    // Transcribed from docs/specs/design-tokens.json.
+    // Transcribed from docs/specs/design-tokens.json, and cross-checked there:
+    // capsuleHeightDp is liquidum's 62pt bar (tab_bar.dart:76) and
+    // capsuleInsetDp its 4pt inset (physics.dart:37).
     private val capsuleWidthFraction = 0.92f
-    private val capsuleHeightDp = 64f
+    private val capsuleHeightDp = 62f
     private val capsuleGapDp = 7f
     private val miniCoverDiameterDp = 52f
 
@@ -39,6 +41,22 @@ class DockMetricsTest {
     @Test
     fun miniCoverMatchesToken() {
         assertEquals(miniCoverDiameterDp, DockMetrics.MiniCoverDiameter.value, 0f)
+    }
+
+    /**
+     * liquidum holds its resting pill inside the platter by 4pt on every side
+     * (`physics.dart:37` inset, `:41` tabHeight = 62 − 2·4 = 54). Pinned here so
+     * the inset cannot drift away from the height it was read with.
+     */
+    @Test
+    fun insetMatchesLiquidum() {
+        assertEquals(4f, DockMetrics.CapsuleInset.value, 0f)
+        assertEquals(
+            "liquidum's tabHeight is 54: the platter less the inset twice",
+            54f,
+            (DockMetrics.CapsuleHeight - DockMetrics.CapsuleInset * 2).value,
+            0f,
+        )
     }
 
     @Test

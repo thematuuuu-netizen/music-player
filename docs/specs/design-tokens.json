@@ -1,7 +1,8 @@
 {
  "capsuleWidthFraction": 0.92,
- "capsuleHeightDp": 64,
+ "capsuleHeightDp": 62,
  "capsuleGapDp": 7,
+  "capsuleInsetDp": 4,
  "miniCoverDiameterDp": 52,
  "spacingDp": [
   4,
