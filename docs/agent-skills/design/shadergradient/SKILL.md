@@ -57,9 +57,13 @@ colours — colours here always come from the cover palette.
 - The gradient animates only while music plays; on pause it eases to a
   stop at the current phase (never resets time, never jumps).
 - Low-frequency energy (kick/bass band, roughly 20-150 Hz) from the
-  app's own playback PCM drives brightness and excitement: a smoothed
-  envelope (fast attack, slow release) modulates `brightness` and
-  slightly `uStrength`/`uSpeed`, all capped so it never strobes.
+  app's own playback PCM drives brightness and excitement STRICTLY
+  PROPORTIONALLY to bass magnitude: small bass = small change, large
+  bass = larger change. The level follows the magnitude through a
+  smoothing envelope in BOTH directions (no instant attack), so the
+  surface never blinks, flashes or pulses on the beat. Brightness
+  modulation is capped at about +8% and `uStrength` lift is slight;
+  if a viewer can point to a flash on a kick, it is wrong.
 - No microphone permission: analyse the app's own audio stream only.
 - Reduced-motion setting disables reactivity and drift.
 
