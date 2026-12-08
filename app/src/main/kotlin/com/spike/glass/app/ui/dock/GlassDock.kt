@@ -68,6 +68,14 @@ object DockMetrics {
     @Deprecated("renamed: use CapsuleWidthFraction", ReplaceWith("CapsuleWidthFraction"))
     const val MiniPlayerWidthFraction = 0.92f
 
+    /**
+     * Tab icon glyph size. Not a `design-tokens.json` entry: the token file
+     * lists the capsule geometry and the QWEA0 material, not glyph sizes, and
+     * no other size is used twice in the dock. Declared here so the atlas draw
+     * reads a named value instead of a literal (P-015).
+     */
+    val TabBarIconSize = 26.dp
+
     /** Height the dock occupies above the navigation bar. */
     val ContentHeight = MiniPlayerHeight + TabBarHeight + CapsuleGap
 }

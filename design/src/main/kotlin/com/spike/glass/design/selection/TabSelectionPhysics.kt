@@ -233,6 +233,42 @@ class TabSelectionPhysics(
     /** The lens's center along the bar, in platter coordinates. */
     val lensX: Double get() = lensAnchor + offset.value
 
+    /**
+     * Per-icon enlargement, 0…1 per tab, as liquidum does it.
+     *
+     * An icon grows only while the **awakened** selection passes over it under
+     * a finger: [isPressed] must hold, and the lens's centre must sit within
+     * its own pill. A tab that is merely selected — by a tap that ended, by a
+     * deep link, by restored state — reads 0 and its icon stays at scale 1
+     * (P-013). The value is derived, not sprung: a falloff around the lens, so
+     * it moves exactly with the lens and cannot lag it.
+     *
+     * The capsule gives way as these grow; see [capsuleSwell].
+     */
+    fun iconEnlargement(tab: Int): Double {
+        if (!isPressed || reduceMotion || width <= 0.0) return 0.0
+        val d = abs(lensX - tabCenter(tab)) / pillWidth
+        if (d >= ICON_FALLOFF) return 0.0
+        val t = 1.0 - d / ICON_FALLOFF
+        return t * t * (3.0 - 2.0 * t)   // smoothstep: growth starts and ends softly
+    }
+
+    /** The largest enlargement over all tabs; what the capsule reacts to. */
+    val maxIconEnlargement: Double
+        get() = (0 until count).maxOfOrNull { iconEnlargement(it) } ?: 0.0
+
+    /**
+     * The shared swell the spec asks for: **one** scale for capsule, glass,
+     * pill and icons, moving **opposite** the icon enlargement — icons grow
+     * while the capsule gives way, liquidum's inverted relationship.
+     *
+     * At rest this is exactly [platterScale] (1.0, or the pressed value), and
+     * the icon term can only be non-zero while a finger is down, so the
+     * programmatic path is untouched.
+     */
+    val capsuleSwell: Double
+        get() = platterScale * (1.0 - ICON_VS_CAPSULE * maxIconEnlargement)
+
     private val lensVelocity: Double get() = anchorVelocity + offset.velocity
 
     private val lensAnchor: Double

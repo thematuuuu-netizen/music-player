@@ -304,4 +304,59 @@ class TabSelectionPhysicsTest {
         }
         assertTrue("a held finger must grow the platter, got $maxSwell", maxSwell > 1.005)
     }
+
+    /**
+     * P-013 / P-004: enlargement exists only under a finger, and the capsule
+     * moves opposite it.
+     */
+    @Test
+    fun iconEnlargementIsZeroWithoutAFinger() {
+        val p = makePhysics(selected = 0)
+        run(p, 0.0, 1.0)
+        for (i in 0 until 4) assertEquals("tab $i at rest", 0.0, p.iconEnlargement(i), 0.0)
+        assertEquals(0.0, p.maxIconEnlargement, 0.0)
+    }
+
+    @Test
+    fun iconUnderTheAwakenedLensEnlargesAndTheCapsuleGivesWay() {
+        val p = makePhysics(selected = 0)
+        var t = run(p, 0.0, 1.0)
+        p.pointerDown(p.tabCenter(0), BAR_H / 2.0, t)
+        t = run(p, t, 0.6)
+
+        val under = p.iconEnlargement(0)
+        assertTrue("the icon under the lens must enlarge, got $under", under > 0.5)
+        // A far icon is untouched.
+        assertEquals("far icon", 0.0, p.iconEnlargement(3), 1e-6)
+
+        // Opposite motion: the capsule at full icon enlargement is smaller than
+        // the platter scale alone would put it.
+        val alone = p.platterScale
+        assertTrue(
+            "capsule must give way as icons grow (alone=$alone, combined=${p.capsuleSwell})",
+            p.capsuleSwell < alone,
+        )
+    }
+
+    @Test
+    fun iconGrowthFallsOffWithDistance() {
+        val p = makePhysics(selected = 0)
+        var t = run(p, 0.0, 1.0)
+        p.pointerDown(p.tabCenter(0), BAR_H / 2.0, t)
+        t = run(p, t, 0.6)
+        val near = p.iconEnlargement(0)
+        val next = p.iconEnlargement(1)
+        assertTrue("neighbour must grow less than the lensed icon ($next < $near)", next < near)
+    }
+
+    /** Reduced motion disables enlargement entirely. */
+    @Test
+    fun reducedMotionDisablesIconEnlargement() {
+        val p = makePhysics(selected = 0)
+        p.reduceMotion = true
+        var t = run(p, 0.0, 0.5)
+        p.pointerDown(p.tabCenter(0), BAR_H / 2.0, t)
+        t = run(p, t, 0.6)
+        assertEquals(0.0, p.iconEnlargement(0), 0.0)
+    }
 }

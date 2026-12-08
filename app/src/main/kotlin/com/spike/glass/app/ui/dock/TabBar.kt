@@ -335,7 +335,7 @@ private fun DrawScope.drawTabAtlas(
 ) {
     val tint = if (selectedStyle) look.accent else look.secondary
     val labelStyle = if (selectedStyle) look.tabLabelSelected else look.tabLabel
-    val iconPx = 26f * pxPerDp
+    val iconPx = DockMetrics.TabBarIconSize.toPx()
     tabs.forEachIndexed { i, tab ->
         val cx = centers[i]
         val label = if (labels) textMeasurer.measure(tab.label, labelStyle) else null

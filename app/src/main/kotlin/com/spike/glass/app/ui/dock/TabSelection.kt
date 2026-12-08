@@ -49,11 +49,21 @@ class TabSelection(
 
     /**
      * The platter's swell, as drawn: liquidum grows the bar by 3.55 % while
-     * pressed (`PRESSED_SCALE`) and returns on release. Read in the draw
-     * phase (graphicsLayer), so the whole tab capsule widens without
-     * recomposing anything.
+     * pressed (`PRESSED_SCALE`), and the capsule additionally gives way as an
+     * icon enlarges (`capsuleSwell`). Read in the draw phase (graphicsLayer),
+     * so the whole tab capsule transforms without recomposing anything.
      */
     val platterSwell = mutableFloatStateOf(1f)
+
+    /**
+     * Per-tab icon enlargement, 0…1. Written once per frame tick from the
+     * physics; the atlas draw reads it. Only non-zero while a finger is down
+     * and the awakened lens is over that icon (P-013).
+     */
+    val iconSwell = kotlin.collections.List(5) { mutableFloatStateOf(0f) }
+
+    /** Today's enlargement for [tab]; 0 outside the animated states. */
+    fun iconEnlargement(tab: Int): Float = iconSwell[tab].floatValue
 
     /** Whether the lens pass runs: pressed, hanging or settling. */
     var active by mutableStateOf(false)
@@ -134,7 +144,11 @@ class TabSelection(
         lens = RectF(left, top, right, bottom)
         atlasOffsetState.value = Offset(-left, -top)
         lift.floatValue = physics.liftProgress.toFloat()
-        platterSwell.floatValue = physics.platterScale.toFloat()
+        platterSwell.floatValue = physics.capsuleSwell.toFloat()
+        for (i in iconSwell.indices) {
+            val v = if (i < physics.count) physics.iconEnlargement(i).toFloat() else 0f
+            if (iconSwell[i].floatValue != v) iconSwell[i].floatValue = v
+        }
         active = physics.isActive
         // No press wash: liquidum's fingertip glow is deliberately not painted
         // (Phase-2 rule), so its values are not mirrored into Compose state.

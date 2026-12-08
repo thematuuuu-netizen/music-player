@@ -55,6 +55,23 @@ internal object SelectionValues {
     /** Lens growth while hanging after a quick tap — physics.dart:290. */
     const val HANG_GROWTH_STIFFNESS = 157.91367
 
+    // ---- Per-icon enlargement (Phase 2, liquidum behaviour) ----------------
+
+    /**
+     * How far the lens's influence reaches, in pill widths. An icon whose centre
+     * is closer than this to the lens centre grows; past it the icon is at rest.
+     * 0.75 means the two neighbours of the lensed tab are inside the falloff at
+     * rest, which is what makes a drag read as a wave passing over the row.
+     */
+    const val ICON_FALLOFF = 0.75
+
+    /**
+     * How much the capsule gives way when an icon is fully enlarged. 0.06 is
+     * small on purpose: the pair must be visible as a counter-motion, but the
+     * capsule is glass over a moving page and must not pulse like a button.
+     */
+    const val ICON_VS_CAPSULE = 0.06
+
     /** Press wash/glow rise & fall — physics.dart:313-314. */
     const val PRESS_RISE_RESPONSE = 0.181
     const val PRESS_RISE_DAMPING = 0.865
