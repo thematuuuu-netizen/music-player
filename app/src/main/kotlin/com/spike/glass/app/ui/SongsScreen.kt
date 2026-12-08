@@ -48,7 +48,7 @@ fun SongsScreen(
     covers: CoverPool,
     contentPadding: PaddingValues,
     onSongClick: (Song) -> Unit,
-    collapse: androidx.compose.runtime.State<Float>? = null,
+    showCollapsingTitle: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
@@ -94,10 +94,10 @@ fun SongsScreen(
             )
         }
     }
-    if (collapse != null) {
+    if (showCollapsingTitle) {
         CollapsingBar(
             title = "Songs",
-            collapse = collapse.value,
+            collapse = rememberTitleCollapse(state),
             modifier = Modifier.align(Alignment.TopCenter),
         )
     }

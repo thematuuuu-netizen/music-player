@@ -178,6 +178,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                         covers = covers,
                         contentPadding = pagePadding,
                         onSongClick = { playback.select(it.id) },
+                        showCollapsingTitle = true,
                     )
                     AppTab.Playlists -> PlaylistsScreen(playlistsState, covers, pagePadding)
                     AppTab.Favorites -> FavoritesScreen(favoritesState, covers, pagePadding)
