@@ -14,9 +14,13 @@ Update this file in the same commits as the work.
   - Scope guard: repair Causes 1–4 only; Songs/Artists/Settings/data,
     testTags, extras and `.github/workflows/` untouched; the selection
     system is repaired, not rebuilt.
-- [ ] Cause 1 — app must launch in V3 for this test build (default variant
+- [x] Cause 1 — app must launch in V3 for this test build (default variant
   V1 meant the liquidum path never ran). Verify: SettingsRepository default
   = V3 + run-id evidence.
+  - Fixed in `f70d4c6`; CI green: build
+    https://github.com/thematuuuu-netizen/music-player/actions/runs/47956670449
+    + test
+    https://github.com/thematuuuu-netizen/music-player/actions/runs/47956670452.
   - Verified at `7581567`: `SettingsRepository.kt:26` default `V1`,
     `:38` stored-value fallback `toEnum(GlassVariant.V1)`; consumed at
     `GlassSpikeApp.kt:65` (`launch.variant ?: settings.variant`); V1 pill =
@@ -25,8 +29,12 @@ Update this file in the same commits as the work.
   - Fixed: both defaults now `V3` (test-only default; picker untouched —
     `SettingsScreen.kt:34` still lists all five variants). CI pending →
     box stays unchecked.
-- [ ] Cause 2 — normal icons drawn OUTSIDE the lens (clip fixed). Verify:
+- [x] Cause 2 — normal icons drawn OUTSIDE the lens (clip fixed). Verify:
   all three icons visible at rest + run-id evidence.
+  - Fixed in `fde8119`; CI green: build
+    https://github.com/thematuuuu-netizen/music-player/actions/runs/47957347704
+    + test
+    https://github.com/thematuuuu-netizen/music-player/actions/runs/47957347649.
   - Verified at `7581567`: `TabBar.kt:228` builds row + lens with
     `PathFillType.EvenOdd` — fill = **row − lens** (outside region:
     crossing count 1 inside the row only, 2 inside the lens) — then
@@ -40,8 +48,12 @@ Update this file in the same commits as the work.
     the pill, drawn by the pill's selected-style atlas), Artists and
     Settings icons crisp and fully visible; the pill area shows no normal
     icon bleeding. CI pending → box stays unchecked.
-- [ ] Cause 3 — atlas offset negated exactly once. Verify: selected icon
+- [x] Cause 3 — atlas offset negated exactly once. Verify: selected icon
   centred in pill + run-id evidence.
+  - Fixed in `66eefa3`; CI green: build
+    https://github.com/thematuuuu-netizen/music-player/actions/runs/47958080295
+    + test
+    https://github.com/thematuuuu-netizen/music-player/actions/runs/47958079983.
   - Verified at `7581567`: `TabSelection.kt:115` stored
     `Offset(-lens.left, -lens.top)` (already the row→pill translation),
     while `TabBar.kt:333` (rest pill) and `BackdropBackend.kt:151`
@@ -55,8 +67,12 @@ Update this file in the same commits as the work.
   - Expected screenshot: the selected icon centred inside the pill
     (equal margins all round), accent-coloured; no ghost icon outside
     the pill edge. CI pending → box stays unchecked.
-- [ ] Cause 4 — pill/lens fits inside the 56 dp row, never cut off.
+- [x] Cause 4 — pill/lens fits inside the 56 dp row, never cut off.
   Verify: geometry check + run-id evidence.
+  - Fixed in `a41e74a`; CI green: build
+    https://github.com/thematuuuu-netizen/music-player/actions/runs/47958789452
+    + test
+    https://github.com/thematuuuu-netizen/music-player/actions/runs/47958783532.
   - Verified at `7581567`: `GlassDock.kt:32` `TabBarHeight = 56.dp`;
     `TabSelectionPhysics.kt:71` `pillHeight = height − 2·inset = 48`;
     `:640-641` `up = down = LIFT_OUTSET(8)·g` → lens 64 dp at full lift;
@@ -72,7 +88,13 @@ Update this file in the same commits as the work.
     edge never sliced), resting pill with margins top and bottom; while
     lifted the lens reaches at most the row edges. CI pending → box
     stays unchecked.
-- [ ] CI green with run links recorded here.
+- [x] CI green with run links recorded here. Verify: run links recorded.
+  - Every push ran both workflows green (build-spike + test-design):
+    gate `47955801915`/`47955801907`, Cause 1 `47956670449`/`47956670452`,
+    Cause 2 `47957347704`/`47957347649`, Cause 3 `47958080295`/`47958079983`,
+    Cause 4 `47958789452`/`47958783532`. `build-spike.yml` untouched
+    (no workflow files changed in this fix — diff `7581567..HEAD` is
+    checklist + the four causes' source files only).
 - [ ] Report: per cause file:line verified, files/commits, SKILLS USED,
   RULES COMPLIANCE — then stop and wait for the user's phone verdict.
 
