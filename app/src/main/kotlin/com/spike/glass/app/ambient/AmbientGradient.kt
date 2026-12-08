@@ -27,8 +27,15 @@ import com.spike.glass.design.palette.AmbientPalette
  *     enabled — a halo that freezes reads as a still image, not as ambient
  *     light. What is bounded is the frame rate: state is published at 12 Hz,
  *     so the shader runs 12 times a second however fast the display is
- *     (P-019). The phase wraps at [DRIFT_SECONDS] and the clock is never reset
- *     to zero, so a pause/resume resumes from where it stopped (P-008).
+ *     (P-019). The phase wraps at [DRIFT_SECONDS] and the clock never resets to
+ *     zero, so a pause/resume resumes from where it stopped (P-008).
+ *
+ *     The drift does **not** stop on a timer. An earlier version ended the loop
+ *     after [DRIFT_SECONDS] and froze the gradient — which the prompt bans
+ *     ("gradient redrawing forever or freezing after seconds"), and which reads
+ *     on a phone as a still image a few seconds after opening. The loop now runs
+ *     for as long as the surface is composed and enabled; the 12 Hz publish is
+ *     the only ceiling.
  *  2. **Direct hardware draw.** The shader is drawn by Compose straight onto
  *     the window's hardware canvas (P-021). There is no offscreen bitmap and
  *     therefore no downscale: the cost that `halo.pixelDensity` and the old
@@ -50,12 +57,23 @@ fun AmbientGradient(
 
     DisposableEffect(renderer) { onDispose { renderer.release() } }
 
+    // Paused/hidden = stopped. `stop` freezes the phase where it stands so a
+    // resume continues the same motion instead of jumping.
+    if (!enabled) {
+        DisposableEffect(clock) {
+            clock.stop()
+            onDispose { }
+        }
+    }
+
     if (enabled) {
         LaunchedEffect(clock, palette.current.dominant) {
             clock.restart()
-            while (clock.tick(withFrameNanos { it })) {
-                // Rendering happens in the draw phase; the tick only advances
-                // the shared time so the draw and the clock agree.
+            // Runs until the surface leaves composition or is disabled: the
+            // gradient must still be drifting a minute later. Each tick publishes
+            // at most 12 times a second, so this is not a 120 Hz shader loop.
+            while (true) {
+                clock.tick(withFrameNanos { it })
             }
         }
     }
@@ -86,8 +104,14 @@ fun AmbientGradient(
 /** Token `bass.brightnessCapPercent` = 8 %, expressed as a fraction. */
 internal const val BASS_CAP = 0.08f
 
-/** Seconds of drift after a palette change; then zero frames (P-019). */
-internal const val DRIFT_SECONDS = 14f
+/**
+ * Length of the drift cycle before the phase wraps.
+ *
+ * This is **not** how long the gradient runs — it runs while visible. It only
+ * keeps [GradientClock.time] small enough that float precision does not degrade
+ * the noise field after hours of playback.
+ */
+internal const val DRIFT_SECONDS = 600f
 
 private fun mix(from: AmbientPalette?, to: AmbientPalette, t: Float): AmbientPalette {
     if (from == null || t >= 1f) return to

@@ -186,6 +186,7 @@ internal val HALO_AGSL = """
     uniform float  uSpeed;
     uniform float  uBrightness;
     uniform float  uBass;
+
     uniform float  uDistance;
     uniform float  uAzimuth;
     uniform float  uPolar;
@@ -196,6 +197,20 @@ internal val HALO_AGSL = """
     uniform float3 uColorA;
     uniform float3 uColorB;
     uniform float3 uColorC;
+
+    // Edge feather curve. 0.35 keeps the softening inside the outer quarter of
+    // the surface, so the field still fills the slot and the boundary simply
+    // reaches a constant colour instead of a hard line.
+    const float EDGE_FEATHER_POWER = 0.35;
+
+    // How much of the plane the surface covers at cDistance 1.0. Set so the
+    // tuned density (0.5) yields the same feature size the phone was meant to
+    // see; documented rather than tuned against, because a "plane scale" has no
+    // counterpart in shadergradient's parameter list.
+    const float PLANE_SCALE = 3.2;
+
+    // The fov the plane scale was tuned at; other fovs frame about it.
+    const float FOV_REFERENCE = 45.0;
 
     float hash(float2 p) {
         return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453123);
@@ -261,9 +276,17 @@ internal val HALO_AGSL = """
         // View: close camera (distance 1.96) with a wide fov (90) reads as a
         // gentle tilt + zoom of the surface; the object is offset left
         // (position.x -1.4) and rotated (y 10, z 50).
-        float zoom = 1.0 / max(uDistance, 0.5);
-        float2 p = (uv - 0.5) * zoom * (uFov / 45.0);
-        p = p * 3.2;                                  // plane scale
+        //
+        // The camera fov is a *view* parameter and must not scale the noise
+        // frequency — a wide fov means "see more of the surface", not "make the
+        // surface noisier". It used to multiply the field coordinate, so the
+        // token value 90 (chosen for framing) silently drove uDensity up by 2×.
+        // uDensity is the only control for frequency (skill: 0.5 is the tuned
+        // value); distance and fov now only set the framing.
+        // A wider fov sees more of the plane, so it zooms OUT (divides); the
+        // reference 45° is neutral. Framing only — never frequency.
+        float zoom = (1.0 / max(uDistance, 0.5)) * (FOV_REFERENCE / max(uFov, 1.0));
+        float2 p = (uv - 0.5) * zoom * PLANE_SCALE;
         float cs = cos(-uRotZ), sn = sin(-uRotZ);
         p = float2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
         p += float2(uPosition.x, 0.0);
@@ -304,11 +327,43 @@ internal val HALO_AGSL = """
         col *= 0.86 + 0.28 * diffuse;
 
         // Brightness (token 1.3) plus the bass lift, capped.
+        //
+        // The product reached 1.48× the palette colour at its brightest
+        // (1.0 × (0.86 + 0.28) × 1.3), so every bright region clipped to pure
+        // white — which is what made the field read as a flat plate with a hard
+        // boundary rather than soft light. Map through a shoulder instead:
+        // `x / (1 + x)` keeps the hue, never clips, and is monotonic, so the
+        // brightness token still brightens. `col` is linear here (fromOklab
+        // returns linear), so the shoulder runs in the space where "bright"
+        // means something.
         col *= uBrightness * (1.0 + uBass);
+        col = col / (1.0 + max(col, 0.0));
 
         // Static grain: hash of the pixel only, no time term → never shimmers.
         float grain = hash(coord) - 0.5;
         col += grain * 0.012;
+
+        // ---------------------------------------------------------- edge feather
+        // The gradient is the full-bleed ambient, never a pasted rectangle
+        // (prompt §Step 3). The surface is drawn to its own rect, so without
+        // this term the rect's boundary is a hard seam between the shader's
+        // output and whatever is behind it — which is exactly what the phone
+        // showed.
+        //
+        // This is a *compositing* mask, not a lens: it makes the field reach a
+        // fixed colour at every point of the boundary, so there is no seam to
+        // see in any direction, including at corners.
+        float2 e = smoothstep(float2(0.0), float2(1.0), uv) *
+                   smoothstep(float2(0.0), float2(1.0), 1.0 - uv);
+        float edge = e.x * e.y;
+        edge = pow(edge, EDGE_FEATHER_POWER);
+
+        // Fade to the field's own mean colour rather than to transparent: the
+        // slots that host this (the artwork circle, the Now Playing backdrop)
+        // sit on different things, and a mean-colour edge reads as the gradient
+        // softening out instead of as a vignette on a rectangle.
+        float3 rest = (labA + labB + labC) / 3.0;
+        col = mix(fromOklab(rest) * 0.86 * uBrightness, col, edge);
 
         return half4(half3(clamp(col, float3(0.0), float3(1.0))), 1.0);
     }

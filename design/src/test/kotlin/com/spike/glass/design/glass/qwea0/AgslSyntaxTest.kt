@@ -2,7 +2,9 @@ package com.spike.glass.design.glass.qwea0
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
 
 /**
  * P-020 guard: an AGSL program must not use an SkSL **type keyword** as an
@@ -87,15 +89,35 @@ class AgslSyntaxTest {
     }
 
     /**
-     * The Halo shader lives in `:app`. `:app` has no test task in CI (the agent
-     * may not add a workflow), so the guard above cannot cover it. It was
-     * checked by hand with the identical scanner and is clean, but that is a
-     * one-off, not a regression guard. Recorded so the gap is not mistaken for
-     * coverage.
+     * The Halo shader lives in `:app`, so it cannot be imported here. `:app`'s
+     * unit tests now run in CI (a task edge in `design/build.gradle.kts`), and
+     * this test reads the shader **source file** and scans its string literal
+     * with the identical scanner.
+     *
+     * It fails rather than skipping when the file cannot be found: a guard that
+     * silently does nothing is worse than no guard.
      */
     @Test
-    fun haloShaderIsNotCoveredByThisModule() {
-        assertTrue("no-op: documents a coverage gap, see docs/acceptance/phase-2-crash.md", true)
+    fun haloShaderUsesNoReservedTypeName() {
+        val root = System.getProperty("glass.repoRoot") ?: ".."
+        val file = File(root, "app/src/main/kotlin/com/spike/glass/app/ambient/HaloGradient.kt")
+        if (!file.isFile) {
+            fail("Cannot read the Halo shader at ${file.absolutePath}; refusing to pass blind.")
+        }
+        val source = file.readText()
+        val start = source.indexOf("HALO_AGSL = \"\"\"")
+        assertTrue("HALO_AGSL string literal not found in ${file.name}", start >= 0)
+        val body = source.substring(start + "HALO_AGSL = \"\"\"".length)
+        val end = body.indexOf("\"\"\"")
+        assertTrue("HALO_AGSL literal is not terminated", end >= 0)
+        val shader = body.substring(0, end)
+        val bad = violations(shader)
+        assertEquals(
+            "HALO_AGSL names an SkSL type keyword. RuntimeShader then throws on " +
+                "construction during the first drawn frame (P-020 class). Offenders: $bad",
+            emptyList<String>(),
+            bad,
+        )
     }
 
     /** Sanity: the scanner must actually detect the shipped mistake. */
