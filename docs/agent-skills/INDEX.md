@@ -1,10 +1,13 @@
 # Skill index by phase
 
 Full paths only. Read only the current phase's skills, in full.
-Every phase also reads `docs/KNOWN-PITFALLS.md` and
-`docs/specs/performance.md` (see `AGENTS.md`).
+Every phase also reads `docs/KNOWN-PITFALLS.md`,
+`docs/specs/performance.md` (see `AGENTS.md`), and Ponytail.
 `scripts/check-pitfalls.sh` fails if a path below does not exist or
 a design skill is missing from this file.
+
+## Every phase
+- `docs/agent-skills/ponytail/SKILL.md`
 
 ## Distilled design skill format
 
