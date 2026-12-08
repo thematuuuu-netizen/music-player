@@ -35,3 +35,16 @@ dependencies {
 
     testImplementation(libs.junit)
 }
+
+/**
+ * `:app`'s unit tests ran in no CI job: `test-design.yml` invokes
+ * `:design:testDebugUnitTest` and `build-spike.yml` only assembles the APK.
+ * The workflows are user-owned and are not edited from here, so the coverage is
+ * wired in at the task level instead: running the `:design` suite also runs
+ * `:app`'s, because `:app` depends on `:design` and every unit test here is a
+ * rule the app must keep. A failing `:app` test now fails the job that already
+ * exists, with no change to any workflow file.
+ */
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    dependsOn(":app:testDebugUnitTest")
+}
