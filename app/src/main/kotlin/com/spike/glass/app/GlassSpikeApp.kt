@@ -105,6 +105,10 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     // The pushed collection page (album/artist/playlist). Held as plain data
     // so the back handler is a single write of null.
     var detail by remember { mutableStateOf<com.spike.glass.app.ui.DetailTarget?>(null) }
+    // Global search replaces the page body; its text lives here so it survives
+    // tab switches and is cleared when the surface closes.
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val message = rememberTransient()
 
     val songsState = rememberLazyListState()
@@ -113,6 +117,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     val albumsState = rememberLazyListState()
     val playlistsState = rememberLazyListState()
     val favoritesState = rememberLazyListState()
+    val searchState = rememberLazyListState()
     val settingsScroll = rememberSettingsScroll()
     val covers = rememberCoverPool()
     val playback = remember { PlaybackState() }
@@ -172,6 +177,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                         )
                     },
                     onMenu = openMenu,
+                    onSearch = { searchOpen = true },
                 )
                 else -> when (tab) {
                     AppTab.Artists -> ArtistsScreen(
@@ -193,6 +199,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                     AppTab.Songs -> SongsScreen(
                         state = songsState,
                         query = "",
+                        onSearchOpen = { searchOpen = true },
                         onQueryChange = {},
                         covers = covers,
                         contentPadding = pagePadding,
@@ -211,6 +218,30 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                     null -> Unit
                 }
             }
+        }
+
+        if (searchOpen) {
+            com.spike.glass.app.ui.SearchScreen(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onClose = { searchOpen = false },
+                state = searchState,
+                covers = covers,
+                contentPadding = pagePadding,
+                onSongClick = {
+                    playback.select(it.id)
+                    searchOpen = false
+                },
+                onArtistClick = { name, cover ->
+                    searchOpen = false
+                    detail = com.spike.glass.app.ui.DetailTarget.artist(name, cover)
+                },
+                onAlbumClick = { title, subtitle, cover ->
+                    searchOpen = false
+                    detail = com.spike.glass.app.ui.DetailTarget.album(title, subtitle, cover)
+                },
+                modifier = Modifier.background(look.background),
+            )
         }
 
         com.spike.glass.app.ui.DetailHost(target = detail) { target ->

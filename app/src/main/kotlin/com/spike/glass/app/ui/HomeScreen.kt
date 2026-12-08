@@ -47,6 +47,7 @@ fun HomeScreen(
     onSongClick: (Song) -> Unit,
     onAlbumClick: (Song) -> Unit,
     onMenu: () -> Unit,
+    onSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
@@ -62,6 +63,16 @@ fun HomeScreen(
             PageHeader(
                 title = "Home",
                 trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        imageVector = AppIcons.Search,
+                        contentDescription = "Search",
+                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(look.primary),
+                        modifier = Modifier
+                            .size(AppTokens.minTouch)
+                            .padding(AppTokens.space12)
+                            .plainClickable(label = "Search", onClick = onSearch),
+                    )
                     Image(
                         imageVector = AppIcons.Menu,
                         contentDescription = "Menu",
@@ -71,6 +82,7 @@ fun HomeScreen(
                             .padding(AppTokens.space12)
                             .plainClickable(label = "Menu", onClick = onMenu),
                     )
+                    }
                 },
             )
         }

@@ -45,6 +45,7 @@ fun SongsScreen(
     state: LazyListState,
     query: String,
     onQueryChange: (String) -> Unit,
+    onSearchOpen: () -> Unit = {},
     covers: CoverPool,
     contentPadding: PaddingValues,
     onSongClick: (Song) -> Unit,
@@ -66,13 +67,20 @@ fun SongsScreen(
         contentPadding = contentPadding,
         modifier = Modifier.fillMaxSize().testTag("songs_list"),
     ) {
-        item(key = "title", contentType = "title") { PageHeader("Songs") }
-        item(key = "search", contentType = "search") {
-            SearchField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = "Artists, songs, albums",
-                modifier = Modifier.padding(horizontal = AppTokens.space16),
+        item(key = "title", contentType = "title") {
+            PageHeader(
+                title = "Songs",
+                trailing = {
+                    androidx.compose.foundation.Image(
+                        imageVector = AppIcons.Search,
+                        contentDescription = "Search",
+                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(look.primary),
+                        modifier = Modifier
+                            .size(AppTokens.minTouch)
+                            .padding(AppTokens.space12)
+                            .plainClickable(label = "Search", onClick = onSearchOpen),
+                    )
+                },
             )
         }
         item(key = "gap", contentType = "gap") { Spacer(Modifier.height(AppTokens.space8)) }
