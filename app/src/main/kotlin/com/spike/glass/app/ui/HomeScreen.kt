@@ -45,6 +45,7 @@ fun HomeScreen(
     covers: CoverPool,
     contentPadding: PaddingValues,
     onSongClick: (Song) -> Unit,
+    onAlbumClick: (Song) -> Unit,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -79,7 +80,7 @@ fun HomeScreen(
         item(key = "recent", contentType = "shelf") {
             Shelf {
                 items(recent, key = { it.id }) { song ->
-                    AlbumTile(song, song.coverIndex?.let { covers.covers[it % covers.covers.size] }) { onSongClick(song) }
+                    AlbumTile(song, song.coverIndex?.let { covers.covers[it % covers.covers.size] }) { onAlbumClick(song) }
                 }
             }
         }
@@ -87,7 +88,7 @@ fun HomeScreen(
         item(key = "picks", contentType = "shelf") {
             Shelf {
                 items(picks, key = { it.id }) { song ->
-                    AlbumTile(song, song.coverIndex?.let { covers.covers[it % covers.covers.size] }) { onSongClick(song) }
+                    AlbumTile(song, song.coverIndex?.let { covers.covers[it % covers.covers.size] }) { onAlbumClick(song) }
                 }
             }
         }

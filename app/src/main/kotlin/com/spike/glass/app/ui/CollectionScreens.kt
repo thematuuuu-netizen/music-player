@@ -39,10 +39,11 @@ fun AlbumsScreen(
     state: LazyListState,
     covers: CoverPool,
     contentPadding: PaddingValues,
+    onAlbumClick: (CollectionRowView) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val rows = remember { albumsRows() }
-    LaidOutList("Albums", "albums_list", rows, covers, state, contentPadding, modifier)
+    LaidOutList("Albums", "albums_list", rows, covers, state, contentPadding, modifier) { onAlbumClick(it) }
 }
 
 @Composable
@@ -50,10 +51,11 @@ fun PlaylistsScreen(
     state: LazyListState,
     covers: CoverPool,
     contentPadding: PaddingValues,
+    onPlaylistClick: (CollectionRowView) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val rows = remember { playlistRows() }
-    LaidOutList("Playlists", "playlists_list", rows, covers, state, contentPadding, modifier)
+    LaidOutList("Playlists", "playlists_list", rows, covers, state, contentPadding, modifier) { onPlaylistClick(it) }
 }
 
 @Composable
@@ -72,6 +74,7 @@ fun FavoritesScreen(
         state = state,
         contentPadding = contentPadding,
         modifier = modifier,
+        onRowClick = {},
         empty = EmptySpec(
             icon = AppIcons.Favorite,
             title = "No favourites yet",
@@ -82,7 +85,8 @@ fun FavoritesScreen(
 
 private class EmptySpec(val icon: ImageVector, val title: String, val hint: String)
 
-private class CollectionRow(
+/** One collection entry; public so a click can open its own detail page. */
+class CollectionRowView internal constructor(
     val key: String,
     val title: String,
     val subtitle: String,
@@ -98,6 +102,7 @@ private fun LaidOutList(
     state: LazyListState,
     contentPadding: PaddingValues,
     modifier: Modifier,
+    onRowClick: (CollectionRowView) -> Unit = {},
     empty: EmptySpec? = null,
 ) {
     LazyColumn(
@@ -113,7 +118,7 @@ private fun LaidOutList(
         }
         rows.forEach { row ->
             item(key = row.key, contentType = "collection") {
-                CollectionRowView(row, covers.covers[row.coverIndex % covers.covers.size])
+                CollectionRow(row, covers.covers[row.coverIndex % covers.covers.size]) { onRowClick(row) }
             }
         }
         item(key = "tail", contentType = "gap") { Spacer(Modifier.height(AppTokens.space16)) }
@@ -121,13 +126,13 @@ private fun LaidOutList(
 }
 
 @Composable
-private fun CollectionRowView(row: CollectionRow, cover: ImageBitmap) {
+private fun CollectionRow(row: CollectionRowView, cover: ImageBitmap, onClick: () -> Unit) {
     val look = LocalLook.current
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = AppTokens.space16, vertical = AppTokens.space6)
-            .plainClickable(label = row.title) {},
+            .plainClickable(label = row.title, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(bitmap = cover, contentDescription = null, modifier = Modifier.size(56.dp))
@@ -142,7 +147,7 @@ private fun CollectionRowView(row: CollectionRow, cover: ImageBitmap) {
 /** Placeholder album set derived from the synthetic artists. */
 private fun albumsRows(): List<CollectionRow> =
     SyntheticLibrary.artists.take(24).mapIndexed { i, a ->
-        CollectionRow(
+        CollectionRowView(
             key = "album-$i",
             title = "${a.name} — Collection ${i + 1}",
             subtitle = if (i % 2 == 0) "2019 · 12 songs" else "2023 · 9 songs",
@@ -156,7 +161,7 @@ private fun playlistRows(): List<CollectionRow> =
         "Late Night Drive", "Morning Coffee", "Focus Deep Work", "Golden Hour",
         "Rainy Window", "Sunday Slow", "Neon City", "Quiet Piano",
     ).mapIndexed { i, name ->
-        CollectionRow(
+        CollectionRowView(
             key = "playlist-$i",
             title = name,
             subtitle = "${8 + i * 3} songs",

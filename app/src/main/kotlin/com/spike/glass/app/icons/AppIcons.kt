@@ -281,6 +281,12 @@ object AppIcons {
         }
     }
 
+    val ChevronLeft: ImageVector by lazy {
+        icon("ChevronLeft") {
+            inkPath(width = 2f) { moveTo(14.5f, 6f); lineTo(8.5f, 12f); lineTo(14.5f, 18f) }
+        }
+    }
+
     val ChevronRight: ImageVector by lazy {
         icon("ChevronRight") {
             inkPath(width = 2f) { moveTo(9.5f, 6f); lineTo(15.5f, 12f); lineTo(9.5f, 18f) }

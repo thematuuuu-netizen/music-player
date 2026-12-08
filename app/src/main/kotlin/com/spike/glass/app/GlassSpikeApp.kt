@@ -102,6 +102,9 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     var nowPlayingOpen by rememberSaveable { mutableStateOf(false) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
+    // The pushed collection page (album/artist/playlist). Held as plain data
+    // so the back handler is a single write of null.
+    var detail by remember { mutableStateOf<com.spike.glass.app.ui.DetailTarget?>(null) }
     val message = rememberTransient()
 
     val songsState = rememberLazyListState()
@@ -161,6 +164,13 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                     covers = covers,
                     contentPadding = pagePadding,
                     onSongClick = { playback.select(it.id) },
+                    onAlbumClick = { song ->
+                        detail = com.spike.glass.app.ui.DetailTarget.album(
+                            title = song.title,
+                            subtitle = song.artist,
+                            coverIndex = song.coverIndex ?: 0,
+                        )
+                    },
                     onMenu = openMenu,
                 )
                 else -> when (tab) {
@@ -168,9 +178,18 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                         state = artistsState,
                         covers = covers,
                         contentPadding = pagePadding,
-                        onArtistClick = {},
+                        onArtistClick = { artist ->
+                            detail = com.spike.glass.app.ui.DetailTarget.artist(artist.name, artist.coverIndex)
+                        },
                     )
-                    AppTab.Albums -> AlbumsScreen(albumsState, covers, pagePadding)
+                    AppTab.Albums -> AlbumsScreen(
+                        albumsState,
+                        covers,
+                        pagePadding,
+                        onAlbumClick = { row ->
+                            detail = com.spike.glass.app.ui.DetailTarget.album(row.title, row.subtitle, row.coverIndex)
+                        },
+                    )
                     AppTab.Songs -> SongsScreen(
                         state = songsState,
                         query = "",
@@ -180,11 +199,33 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                         onSongClick = { playback.select(it.id) },
                         showCollapsingTitle = true,
                     )
-                    AppTab.Playlists -> PlaylistsScreen(playlistsState, covers, pagePadding)
+                    AppTab.Playlists -> PlaylistsScreen(
+                        playlistsState,
+                        covers,
+                        pagePadding,
+                        onPlaylistClick = { row ->
+                            detail = com.spike.glass.app.ui.DetailTarget.playlist(row.title, row.subtitle, row.coverIndex)
+                        },
+                    )
                     AppTab.Favorites -> FavoritesScreen(favoritesState, covers, pagePadding)
                     null -> Unit
                 }
             }
+        }
+
+        com.spike.glass.app.ui.DetailHost(target = detail) { target ->
+            com.spike.glass.app.ui.DetailScreen(
+                target = target,
+                covers = covers,
+                contentPadding = pagePadding,
+                onBack = { detail = null },
+                onSongClick = { playback.select(it.id) },
+                onPlayAll = {
+                    target.songs.firstOrNull()?.let { playback.select(it.id) }
+                    playback.togglePlay()
+                },
+                modifier = Modifier.background(look.background),
+            )
         }
 
         DrawerOverlay(
