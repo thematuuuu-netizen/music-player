@@ -14,12 +14,12 @@ Numbers live in `docs/specs/design-tokens.json`, not here.
 ## 0. Skills (what is actually in this repo)
 
 ### P-010 Skill named in a prompt but absent from the repo
-- Rule: a skill named in a prompt must exist as a file at its path in
+- [P-001] Rule: a skill named in a prompt must exist as a file at its path in
   `docs/agent-skills/INDEX.md`. If absent, report it. Never improvise.
-- Rule: a design skill is a distilled `SKILL.md` with `source:`,
+- [P-002] Rule: a design skill is a distilled `SKILL.md` with `source:`,
   `verified:` and `conflicts:` lines. A skill you could not read in
   full is absent; never claim to have followed it.
-- Check: **auto**.
+- [P-003] Check: **auto**.
 
 Conflicts between sources are resolved by the order in `AGENTS.md`
 section 3. Specifically: anti-slop glass-dose caps do not delete the
@@ -30,38 +30,38 @@ components (P-012); the archisvaze specular rim stays deleted (P-011).
 ## 1. Selection / tab bar (phone-verified defects, 2026-12-08)
 
 ### P-001 Selection atlas unclipped at rest — release-blocking
-- Symptom: every icon turned accent-coloured about 1-2 s after the
+- [P-004] Symptom: every icon turned accent-coloured about 1-2 s after the
   selection settled.
-- Cause: the selected-style icon atlas holds ALL tabs in accent
+- [P-005] Cause: the selected-style icon atlas holds ALL tabs in accent
   colour and was drawn unclipped at rest.
-- Rule: clip it to the pill shape in EVERY state: motion, rest,
+- [P-006] Rule: clip it to the pill shape in EVERY state: motion, rest,
   press, drag, release, quality-tier change.
-- Check: **manual**. Pixel-level test per state, not by eye.
+- [P-007] Check: **manual**. Pixel-level test per state, not by eye.
   User confirms on phone.
 
 ### P-002 Active/rest material swap
-- Symptom: switching between an active lens and a flat resting pill
+- [P-008] Symptom: switching between an active lens and a flat resting pill
   (or a press wash) changes the background and kills refraction at
   rest.
-- Rule: one selection material. Rest is the same material at rest
+- [P-009] Rule: one selection material. Rest is the same material at rest
   parameters, not a different drawing.
-- Check: **manual**. Show the single draw path in code and a test
+- [P-010] Check: **manual**. Show the single draw path in code and a test
   that rest and motion use the same material.
 
 ### P-003 Weak frost capsule, no cylindrical refraction
-- Symptom: text readable through the capsule over a white page.
-- Rule: capsule glass needs cylindrical edge refraction/reflection,
+- [P-011] Symptom: text readable through the capsule over a white page.
+- [P-012] Rule: capsule glass needs cylindrical edge refraction/reflection,
   real backdrop blur and saturation from the QWEA0 parameter model
   (`qwea0.*` tokens; map units from QWEA0 source, do not copy
   demo-scene numbers). Capsule glass is not a clipped rectangle.
-- Check: **manual**. Token values used (file:line) + user screenshot
+- [P-013] Check: **manual**. Token values used (file:line) + user screenshot
   over a white page.
 
 ### P-004 Capsule/icon swell scale mismatch
-- Symptom: icons inflate inside a dead capsule.
-- Rule: capsule surface, icons and pill swell with ONE shared scale
+- [P-014] Symptom: icons inflate inside a dead capsule.
+- [P-015] Rule: capsule surface, icons and pill swell with ONE shared scale
   value.
-- Check: **manual**. Show the single scale variable driving all three.
+- [P-016] Check: **manual**. Show the single scale variable driving all three.
 
 ### P-013 Programmatic selection inflates icons
 - Rule: icon enlargement happens only when the awakened selection
