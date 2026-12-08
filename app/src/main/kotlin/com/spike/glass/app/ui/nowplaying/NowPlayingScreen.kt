@@ -126,10 +126,19 @@ fun NowPlayingScreen(
                     .height(layout.cover),
                 contentAlignment = Alignment.Center,
             ) {
-                FeatheredArtwork(
-                    bitmap = covers.covers[song.coverIndex % covers.covers.size],
-                    modifier = Modifier.fillMaxSize(),
-                )
+                val cover = song.coverIndex?.let { covers.covers[it % covers.covers.size] }
+                if (cover != null) {
+                    FeatheredArtwork(bitmap = cover, modifier = Modifier.fillMaxSize())
+                } else {
+                    // No artwork: the gradient itself takes the artwork slot.
+                    com.spike.glass.app.ambient.AmbientGradient(
+                        palette = ambient,
+                        enabled = ambientEnabled,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(layout.margin),
+                    )
+                }
             }
 
             Spacer(Modifier.height(layout.coverToTitle))

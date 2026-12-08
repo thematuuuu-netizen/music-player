@@ -69,6 +69,8 @@ fun GlassDock(
     showLabels: Boolean,
     onSelect: (AppTab) -> Unit,
     onExpand: () -> Unit,
+    ambient: com.spike.glass.app.ambient.AmbientState,
+    ambientEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.fillMaxWidth()) {
@@ -83,7 +85,7 @@ fun GlassDock(
                 .padding(top = AppTokens.space2, bottom = AppTokens.space4),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            MiniPlayerCapsule(backend, runtime, covers, playback, onExpand)
+            MiniPlayerCapsule(backend, runtime, covers, playback, onExpand, ambient, ambientEnabled)
             Box(Modifier.height(DockMetrics.CapsuleGap))
             TabBarCapsule(backend, runtime, selected, showLabels, onSelect)
         }
@@ -118,6 +120,8 @@ private fun MiniPlayerCapsule(
     covers: CoverPool,
     playback: PlaybackState,
     onExpand: () -> Unit,
+    ambient: com.spike.glass.app.ambient.AmbientState,
+    ambientEnabled: Boolean,
 ) {
     Box(
         Modifier
@@ -130,6 +134,8 @@ private fun MiniPlayerCapsule(
             covers = covers,
             playback = playback,
             onExpand = onExpand,
+            ambient = ambient,
+            ambientEnabled = ambientEnabled,
             modifier = Modifier.matchParentSize(),
         )
     }

@@ -4,7 +4,20 @@ import androidx.compose.runtime.Immutable
 import kotlin.random.Random
 
 @Immutable
-data class Song(val id: Int, val title: String, val artist: String, val duration: String, val coverIndex: Int)
+data class Song(
+    val id: Int,
+    val title: String,
+    val artist: String,
+    val duration: String,
+    /**
+     * Which pool image this song uses. `null` means the song has **no
+     * artwork** — the case where the ambient gradient takes the artwork slot
+     * (Now Playing and the mini-player) instead of a bitmap.
+     */
+    val coverIndex: Int?,
+) {
+    val hasCover: Boolean get() = coverIndex != null
+}
 
 @Immutable
 data class Artist(val id: Int, val name: String, val coverIndex: Int)
@@ -48,7 +61,8 @@ object SyntheticLibrary {
                 title = "${adjectives[rnd.nextInt(adjectives.size)]} ${nouns[rnd.nextInt(nouns.size)]}$live",
                 artist = pool[rnd.nextInt(pool.size)].name,
                 duration = "${seconds / 60}:${if (s < 10) "0" else ""}$s",
-                coverIndex = rnd.nextInt(CoverPool.SIZE),
+                // Every 11th song deliberately has no cover.
+                coverIndex = if (i % 11 == 0) null else rnd.nextInt(CoverPool.SIZE),
             )
         }
     }

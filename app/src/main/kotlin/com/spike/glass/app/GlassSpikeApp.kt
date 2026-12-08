@@ -117,8 +117,8 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     val song = playback.song
     val ambient = com.spike.glass.app.ambient.rememberAmbientPalette(
         cache = paletteCache,
-        image = covers.covers[song.coverIndex % covers.covers.size],
-        cacheKey = song.coverIndex,
+        image = song.coverIndex?.let { covers.covers[it % covers.covers.size] },
+        cacheKey = song.coverIndex ?: NO_COVER_KEY,
         seed = song.id,
     )
     MockPlayhead(playback)
@@ -216,6 +216,8 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                 page = Page.Home
             },
             onExpand = { nowPlayingOpen = true },
+            ambient = ambient,
+            ambientEnabled = settings.ambientGradient,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .graphicsLayer { alpha = dockAlpha },
@@ -337,3 +339,6 @@ private fun DrawerOverlay(
 private val DRAWER_WIDTH = 300.dp
 
 private const val QUEUE_PREVIEW = 10
+
+/** Cache slot for songs without artwork; their palette is seed-derived. */
+private const val NO_COVER_KEY = -1

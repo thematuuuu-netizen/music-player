@@ -23,6 +23,7 @@ import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.PlaybackState
 import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
+import com.spike.glass.app.ui.ArtworkSlot
 import com.spike.glass.app.ui.plainClickable
 import com.spike.glass.app.ui.progressRing
 import com.spike.glass.app.ui.trackColor
@@ -37,6 +38,8 @@ fun MiniPlayer(
     covers: CoverPool,
     playback: PlaybackState,
     onExpand: () -> Unit,
+    ambient: com.spike.glass.app.ambient.AmbientState,
+    ambientEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
@@ -48,9 +51,10 @@ fun MiniPlayer(
             .padding(horizontal = AppTokens.space12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(
-            bitmap = covers.covers[song.coverIndex % covers.covers.size],
-            contentDescription = null,
+        ArtworkSlot(
+            cover = song.coverIndex?.let { covers.covers[it % covers.covers.size] },
+            ambient = ambient,
+            ambientEnabled = ambientEnabled,
             modifier = Modifier.size(40.dp),
         )
         Spacer(Modifier.width(AppTokens.space12))

@@ -86,7 +86,7 @@ fun SongsScreen(
         items(songs, key = { it.id }, contentType = { "song" }) { song ->
             SongRow(
                 song = song,
-                cover = covers.covers[song.coverIndex % covers.covers.size],
+                cover = song.coverIndex?.let { covers.covers[it % covers.covers.size] },
                 look = look,
                 onClick = { onSongClick(song) },
             )
@@ -95,7 +95,7 @@ fun SongsScreen(
 }
 
 @Composable
-private fun SongRow(song: Song, cover: ImageBitmap, look: AppLook, onClick: () -> Unit) {
+private fun SongRow(song: Song, cover: ImageBitmap?, look: AppLook, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -109,7 +109,7 @@ private fun SongRow(song: Song, cover: ImageBitmap, look: AppLook, onClick: () -
             .padding(horizontal = AppTokens.space16),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(bitmap = cover, contentDescription = null, modifier = Modifier.size(48.dp))
+        SongArtwork(cover, look)
         Spacer(Modifier.width(AppTokens.space12))
         Column(Modifier.weight(1f)) {
             BasicText(song.title, style = look.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)

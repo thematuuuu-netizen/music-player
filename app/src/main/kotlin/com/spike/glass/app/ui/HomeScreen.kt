@@ -79,7 +79,7 @@ fun HomeScreen(
         item(key = "recent", contentType = "shelf") {
             Shelf {
                 items(recent, key = { it.id }) { song ->
-                    AlbumTile(song, covers.covers[song.coverIndex % covers.covers.size]) { onSongClick(song) }
+                    AlbumTile(song, song.coverIndex?.let { covers.covers[it % covers.covers.size] }) { onSongClick(song) }
                 }
             }
         }
@@ -87,7 +87,7 @@ fun HomeScreen(
         item(key = "picks", contentType = "shelf") {
             Shelf {
                 items(picks, key = { it.id }) { song ->
-                    AlbumTile(song, covers.covers[song.coverIndex % covers.covers.size]) { onSongClick(song) }
+                    AlbumTile(song, song.coverIndex?.let { covers.covers[it % covers.covers.size] }) { onSongClick(song) }
                 }
             }
         }
@@ -113,16 +113,15 @@ private fun Shelf(content: androidx.compose.foundation.lazy.LazyListScope.() -> 
 }
 
 @Composable
-private fun AlbumTile(song: Song, cover: ImageBitmap, onClick: () -> Unit) {
+private fun AlbumTile(song: Song, cover: ImageBitmap?, onClick: () -> Unit) {
     val look = LocalLook.current
     Column(
         Modifier
             .width(148.dp)
             .plainClickable(label = song.title, onClick = onClick),
     ) {
-        Image(
-            bitmap = cover,
-            contentDescription = null,
+        ArtworkSlot(
+            cover = cover,
             modifier = Modifier
                 .size(148.dp)
                 .clip(RoundedCornerShape(AppTokens.radiusS)),
