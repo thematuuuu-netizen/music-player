@@ -1,7 +1,24 @@
-# Acceptance checklist (every phase)
-- Golden screenshots: rest, press, drag, release (selection); rest only selected icon accent.
-- Synthetic kick pulses: max frame-to-frame brightness delta <= token cap.
-- p95 frame time + dropped frames from benchmark script.
-- Numeric contrast ratio for text on glass/gradient surfaces.
-- Deleted-element grep test passes (scripts/check-pitfalls.sh).
-- Phone screenshots by user; CI green is not acceptance.
+# Phase 1 — clean rebuild boundary acceptance
+
+## Automated checks
+
+- The legacy app/design UI, glass, ambient, atlas, and selection implementations
+  and their implementation-pinning tests are absent.
+- Preserved untouched: `AGENTS.md`, `docs/RULES.md`, `docs/agent-skills/**`,
+  `assets-src/default-covers/**`, all seven decoded cover assets,
+  `SyntheticLibrary.kt`, `AppIcons.kt`, and `CrashCapture.kt`.
+- `LiquidumSourceMap.kt` remains audit metadata only; it is not a product
+  rendering implementation.
+- Exactly one launcher activity and one `applicationId` remain. Release targets
+  `arm64-v8a`; CI's `:app:assembleRelease` artifact contains one APK.
+- `:design` remains available to the existing test-design workflow, but does
+  not contain legacy product code or depend on the removed glass libraries.
+- `scripts/check-pitfalls.sh 1` passes.
+- Existing CI workflows are unchanged. A CI build result is recorded in
+  `BUILD_CHECKLIST.md`; local compilation is not claimed without a toolchain.
+
+## Not acceptance
+
+This phase does not claim the rebuilt app's product UI, glass behavior, device
+launch, visual quality, or performance. Those require their later-phase checks
+and POCO X6 Pro evidence.

@@ -24,11 +24,10 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "glass-spike"
+rootProject.name = "music-player"
 
+// Keep the library test entry point and the single installable app module.
 include(":design")
-// One installable app. There is no benchmark APK any more: a macrobenchmark
-// would be a test-only module with no launcher icon, and none is included here.
 listOf("app")
     .filter { file(it).isDirectory }
     .forEach { include(":$it") }

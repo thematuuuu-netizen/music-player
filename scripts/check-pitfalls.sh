@@ -62,9 +62,9 @@ else
 fi
 
 # --- P-020 no AGSL identifier may be an SkSL type keyword ------------------
-# The launch crash. The authoritative check is AgslSyntaxTest in :design (CI);
-# this is the cheap grep so the gate also catches it without Gradle.
-# A declared name in the shader strings looks like `float2 half =` / `half4 x`.
+# The launch crash. This grep is the cheap guard that can run without Gradle;
+# the rebuilt glass phase will add its source-aware JVM test with the shaders.
+# A declared name in a shader string looks like `float2 half =` / `half4 x`.
 if grep -rnE "\b(float[234]?|half[234]?|int[234]?|vec[234]|mat[234])[[:space:]]+(half|float|double|int|uint|bool|void)[[:space:]]*[=;,)]" \
     app/src/main/kotlin/com/spike/glass/app/ambient design/src/main/kotlin/com/spike/glass/design/glass 2>/dev/null \
     | grep -v "//" | grep -q .; then
@@ -87,8 +87,15 @@ if applies 1; then
   done
 fi
 
-# --- acceptance files exist -----------------------------------------------
-for n in 1 2 3 4 5; do
+# --- acceptance file for the requested phase exists ----------------------
+# Future-phase checklists are authored with their phase prompt; do not require
+# stale legacy acceptance reports for work that has not started yet.
+if [ "$phase" = "all" ]; then
+  acceptance_phases="1 2 3 4 5"
+else
+  acceptance_phases="$phase"
+fi
+for n in $acceptance_phases; do
   if [ -f "docs/acceptance/phase-$n.md" ]; then
     pass
   else

@@ -22,7 +22,7 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
 
 ## Phase 1 — clean rebuild boundary
 
-- [ ] Old app/design implementation and stale-current docs removed in a dedicated commit. Verify: delete/rebuild list in the receipt is met; only the named assets, library data, crash capture, retained vector icons and scaffolding survive as specified.
+- [x] Old app/design implementation and stale-current docs removed in a dedicated commit. Verify: delete/rebuild list in the receipt is met; only the named assets, library data, crash capture, retained vector icons and scaffolding survive as specified. Evidence: legacy `app` UI/ambient/player/settings/theme and `design` glass/selection/palette/quality sources plus their app/design tests are deleted; obsolete current-state reports, mappings, and benchmark proposals are removed. The retained Kotlin inventory is `CrashCapture.kt`, `LiquidumSourceMap.kt` (Phase 0 audit metadata), minimal `MainActivity.kt`, untouched `SyntheticLibrary.kt`, and untouched `AppIcons.kt`; all seven protected cover assets and resource/manifest scaffolding remain. Protected paths and workflows were checked unchanged.
 - [ ] One app/package/release APK only, arm64-v8a. Verify: release Gradle config and APK/package inspection; no benchmark app or second launcher icon.
 - [ ] Rebuilt app compiles, or the commit records the exact outstanding build blocker. Verify: existing CI workflow result; workflows unchanged.
 

@@ -1,56 +1,46 @@
 # Glossary
 
-Use these terms exactly. If a prompt uses a term not listed here,
-report it as undefined.
+Use these terms consistently. If a prompt uses an undefined term, report it
+rather than silently assigning a meaning.
 
 ## Process
-- **phase**: one project step (Phase 1..5, `docs/agent-skills/INDEX.md`).
-- **animation phase**: the time position inside a motion or shader.
-  "Freeze at the current animation phase" means never reset it to 0.
-- **performance law**: `docs/specs/performance.md`. Single source.
-- **receipt**: branch, HEAD and full SHA reported before any work.
 
-## Sources (who owns what)
-- **liquidum**: the **single glass source** — capsule and button glass,
-  selection/lens motion, refraction, frost, press feel, the toggle
-  animation and the share-button go/return animation. Mapped in
-  `docs/specs/liquidum-mapping.md` with a file:line for every value.
-- **QWEA0** (Liquid-Glass-Android): **retired as a glass source.** User
-  decision: "the tab bar must be EXACTLY liquidum" and "QWEA0 glass is
-  OUT". Its values survive only as history in
-  `docs/specs/qwea0-mapping.md`. Never introduce it again.
-- **motion standard**: liquidum for everything. One source, one
-  element — never mixed.
-- **archisvaze rim**: a specular rim effect. Deleted by user decision;
-  it must stay deleted (P-011).
+- **phase**: one ordered rebuild step in `BUILD_CHECKLIST.md`.
+- **animation phase**: a motion or shader's time position. “Freeze at the
+  current animation phase” means preserve that position rather than reset it.
+- **performance law**: `docs/specs/performance.md`.
+- **receipt**: the current branch, full HEAD SHA, and worktree state before work.
 
-## UI parts
-- **capsule**: pill-shaped floating bar (mini-player, tab bar) with
-  liquidum glass.
-- **pill**: the moving selection shape inside the tab capsule.
-- **selection / lens**: the pill while it is moving ("awakened") and
-  at rest. It is one material at different parameters (P-002).
-- **atlas** (selected-style icon atlas): one texture holding all tab
-  icons in accent colour. It must always be clipped to the pill (P-001).
-- **material**: a shader surface (glass or gradient). Distinct from
-  motion.
-- **feather**: a static gradient alpha mask that dissolves the cover
-  edge into the ambient colour.
-- **halo**: ambient shader effect configured by `halo` in
-  `design-tokens.json`.
+## Sources
 
-## Gradient terms
-- **FBM**: fractal Brownian motion, layered noise octaves. Limit in
-  `fbmOctavesMax`.
-- **domain warp**: distorting the noise input coordinates with
-  another noise.
-- **Oklab / iLerp**: perceptual colour mixing / saturation-preserving
-  interpolation. Required instead of plain RGB mixing.
-- **jank**: a frame that misses its budget (`performance` in tokens).
-- liquidum: the only glass and motion source; capsules, buttons, selection and toggle glass all come from it.
-- QWEA0: retired glass source, superseded by liquidum; never reintroduce.
-- archisvaze: deleted specular rim source; must never return.
-- atlas: sprite sheet of tab icons; selected atlas clipped to pill.
-- pill: selection indicator shape inside capsule.
-- halo: shadergradient preset used for no-cover/lyrics.
-- FBM: fractal Brownian motion noise. iLerp: inverse lerp.
+- **Liquidum**: the only glass and motion reference. It owns the capsule,
+  selection lens, refraction, frost, press, buttons, switches, and any adopted
+  motion values. The pinned-source value table is in
+  `app/src/main/kotlin/com/spike/glass/app/LiquidumSourceMap.kt`.
+- **QWEA0**: retired; do not use as a material or motion source.
+- **Ponytail**: the small-change engineering skill in
+  `docs/agent-skills/ponytail/SKILL.md`; it applies every phase.
+
+## UI and rendering
+
+- **capsule**: one floating pill-shaped surface, such as the tab bar or
+  mini-player. The tab capsule and mini-player capsule are separate surfaces.
+- **selection lens**: the single Liquidum-derived selection surface that moves
+  between fixed tab slots. The icons remain sharp in their own slots; there is
+  no raster/atlas selection path.
+- **shared backdrop**: one captured page/content source reused by its floating
+  glass surfaces; never one capture per icon or button.
+- **cover ambient**: static, artwork-derived color/texture behind a track with
+  cover art.
+- **Halo**: the specified animated ambient treatment for the no-cover/lyrics
+  state. It is distinct from cover ambient and must stop when hidden or paused.
+- **feather**: a static alpha transition that softens the edge of cover art.
+
+## Image and color terms
+
+- **FBM**: fractal Brownian motion built from layered noise octaves.
+- **domain warp**: distortion of noise coordinates using another noise field.
+- **Oklab / iLerp**: perceptual or inverse-lerp color interpolation; use the
+  method required by the current component brief rather than assuming RGB
+  interpolation is equivalent.
+- **jank**: a frame that misses the device's frame-time budget.
