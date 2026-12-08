@@ -130,13 +130,13 @@ private fun AlbumTile(song: Song, cover: ImageBitmap?, onClick: () -> Unit) {
     val look = LocalLook.current
     Column(
         Modifier
-            .width(148.dp)
+            .width(AppTokens.shelfTile)
             .plainClickable(label = song.title, onClick = onClick),
     ) {
         ArtworkSlot(
             cover = cover,
             modifier = Modifier
-                .size(148.dp)
+                .size(AppTokens.shelfTile)
                 .clip(RoundedCornerShape(AppTokens.radiusS)),
         )
         BasicText(
@@ -159,10 +159,10 @@ private fun AlbumTile(song: Song, cover: ImageBitmap?, onClick: () -> Unit) {
 private fun ArtistTile(name: String, avatar: ImageBitmap) {
     val look = LocalLook.current
     Column(
-        Modifier.width(104.dp).plainClickable(label = name) {},
+        Modifier.width(AppTokens.artistAvatar).plainClickable(label = name) {},
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(bitmap = avatar, contentDescription = null, modifier = Modifier.size(104.dp))
+        Image(bitmap = avatar, contentDescription = null, modifier = Modifier.size(AppTokens.artistAvatar))
         BasicText(
             name,
             style = look.artistName,
@@ -187,7 +187,7 @@ fun MenuButton(onMenu: () -> Unit, modifier: Modifier = Modifier) {
             imageVector = AppIcons.Menu,
             contentDescription = null,
             colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(look.primary),
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(AppTokens.glyph),
         )
     }
 }

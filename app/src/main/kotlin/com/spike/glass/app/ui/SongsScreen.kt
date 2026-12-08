@@ -117,11 +117,11 @@ internal fun SongRow(song: Song, cover: ImageBitmap?, look: AppLook, onClick: ()
     Row(
         Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(AppTokens.songRowHeight)
             .semantics(mergeDescendants = true) {}
             .plainClickable(label = song.title, onClick = onClick)
             .drawBehind {
-                val inset = 76.dp.toPx()
+                val inset = with(density) { (AppTokens.space16 + AppTokens.rowArtwork + AppTokens.space12).toPx() }
                 drawRect(look.separator, Offset(inset, size.height - 1f), Size(size.width - inset, 1f))
             }
             .padding(horizontal = AppTokens.space16),

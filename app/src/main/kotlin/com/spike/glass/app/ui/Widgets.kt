@@ -59,7 +59,7 @@ fun SearchField(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
+                        .height(AppTokens.barHeight)
                         .clip(RoundedCornerShape(AppTokens.radiusS))
                         .background(look.fieldBg)
                         .padding(horizontal = AppTokens.space12),
@@ -69,7 +69,7 @@ fun SearchField(
                         imageVector = AppIcons.Search,
                         contentDescription = null,
                         colorFilter = ColorFilter.tint(look.secondary),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(AppTokens.glyphSmall),
                     )
                     Spacer(Modifier.width(AppTokens.space8))
                     Box(Modifier.weight(1f)) {

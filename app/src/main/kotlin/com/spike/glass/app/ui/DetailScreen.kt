@@ -106,7 +106,7 @@ fun DetailScreen(
                         PlainButton(
                             label = "Play",
                             onClick = onPlayAll,
-                            modifier = Modifier.width(120.dp),
+                            modifier = Modifier.width(AppTokens.smallArtwork + AppTokens.rowArtwork + AppTokens.space16),
                         )
                         Spacer(Modifier.width(AppTokens.space12))
                         BasicText("Shuffle", style = look.rowTitle.copy(color = look.accent))
@@ -130,7 +130,7 @@ fun DetailScreen(
                 imageVector = AppIcons.ChevronLeft,
                 contentDescription = null,
                 colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(look.primary),
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(AppTokens.glyph),
             )
         }
     }
@@ -140,7 +140,7 @@ fun DetailScreen(
 private fun BigArtwork(cover: ImageBitmap) {
     val look = LocalLook.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val side = if (maxWidth < 300.dp) maxWidth else 300.dp
+        val side = if (maxWidth < AppTokens.detailArtMax) maxWidth else AppTokens.detailArtMax
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.Image(
                 bitmap = cover,
@@ -161,7 +161,7 @@ private fun DetailSongRow(song: Song, covers: CoverPool, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(AppTokens.rowHeight)
             .plainClickable(label = song.title, onClick = onClick)
             .padding(horizontal = AppTokens.space16),
         verticalAlignment = Alignment.CenterVertically,

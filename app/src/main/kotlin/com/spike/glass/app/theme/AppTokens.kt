@@ -36,6 +36,40 @@ object AppTokens {
     val radiusM = 12.dp
     val radiusL = 20.dp
 
+    // ---- Control and row geometry ----
+    // Sizes that recur across screens. Components read these instead of
+    // carrying their own literals; a size used once stays local and is
+    // named at its declaration rather than hoisted here.
+    /** Height of a compact bar (page title, collapsing title). */
+    val barHeight = 44.dp
+    /** Height of a standard list row with artwork. */
+    val rowHeight = 56.dp
+    /** Height of a song row with two text lines. */
+    val songRowHeight = 64.dp
+    /** Leading artwork in a list row. */
+    val rowArtwork = 56.dp
+    /** Compact artwork (search results, small tiles). */
+    val smallArtwork = 44.dp
+    /** Navigation glyph inside a 48 dp target. */
+    val glyph = 24.dp
+    /** Small glyph (empty states, artwork fallback). */
+    val glyphSmall = 20.dp
+    /** Progress ring / seek thumb geometry. */
+    val trackThickness = 4.dp
+    val seekThumb = 7.dp
+    val ringStroke = 3.dp
+    /** Switch geometry (iOS proportions: 51×31 pill, 27 knob). */
+    val switchWidth = 51.dp
+    val switchHeight = 31.dp
+    val switchKnob = 27.dp
+    /** Home shelf tile edge and artist avatar edge. */
+    val shelfTile = 148.dp
+    val artistAvatar = 104.dp
+    /** Detail page header art cap. */
+    val detailArtMax = 300.dp
+    /** Grid column minimum (Artists). */
+    val gridMin = 112.dp
+
     // ---- Layout ----
     /** Comfortable reading width on tablets; lists centre inside it. */
     val contentMaxWidth = 700.dp

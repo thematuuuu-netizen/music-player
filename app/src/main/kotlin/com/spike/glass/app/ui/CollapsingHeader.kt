@@ -35,11 +35,11 @@ fun BoxScope.CollapsingTitle(
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
-    val barPx = with(LocalDensity.current) { 44.dp.toPx() }
+    val barPx = with(LocalDensity.current) { AppTokens.barHeight.toPx() }
     Box(
         modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(AppTokens.barHeight)
             .graphicsLayer {
                 alpha = collapse.value
                 translationY = (1f - collapse.value) * -barPx
@@ -63,7 +63,7 @@ fun CollapsingBar(
     Row(
         modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(AppTokens.barHeight)
             .graphicsLayer { alpha = collapse.value }
             .padding(horizontal = AppTokens.space8),
         verticalAlignment = Alignment.CenterVertically,

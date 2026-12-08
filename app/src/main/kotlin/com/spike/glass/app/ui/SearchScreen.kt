@@ -111,7 +111,7 @@ fun SearchScreen(
                         ArtworkSlot(
                             cover = covers.covers[artist.coverIndex % covers.covers.size],
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(AppTokens.smallArtwork)
                                 .clip(RoundedCornerShape(AppTokens.radiusS)),
                             corner = AppTokens.radiusS,
                         )
@@ -138,7 +138,7 @@ fun SearchScreen(
                         ArtworkSlot(
                             cover = covers.covers[album.third % covers.covers.size],
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(AppTokens.smallArtwork)
                                 .clip(RoundedCornerShape(AppTokens.radiusS)),
                             corner = AppTokens.radiusS,
                         )
@@ -164,7 +164,7 @@ fun SearchScreen(
                     imageVector = AppIcons.ChevronLeft,
                     contentDescription = null,
                     colorFilter = ColorFilter.tint(look.primary),
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(AppTokens.glyph),
                 )
             }
         }

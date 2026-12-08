@@ -37,7 +37,7 @@ fun ArtistsScreen(
     modifier: Modifier = Modifier,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(112.dp),
+        columns = GridCells.Adaptive(AppTokens.gridMin),
         state = state,
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(AppTokens.space8),

@@ -118,7 +118,7 @@ private fun Modifier.rowSurface(showDivider: Boolean, color: Color): Modifier {
     val look = color
     return this
         .fillMaxWidth()
-        .heightIn(min = 52.dp)
+        .heightIn(min = AppTokens.rowHeight)
         .rowDivider(look, showDivider)
         .padding(horizontal = AppTokens.space16, vertical = AppTokens.space8)
 }
@@ -160,10 +160,10 @@ fun SwitchVisual(checked: Boolean, modifier: Modifier = Modifier) {
         if (checked) look.accent else Color(0x52787880),
         label = "switchTrack",
     )
-    val thumb by animateDpAsState(if (checked) 20.dp else 0.dp, label = "switchThumb")
+    val thumb by animateDpAsState(if (checked) AppTokens.switchKnob else 0.dp, label = "switchThumb")
     Box(
         modifier
-            .size(width = 51.dp, height = 31.dp)
+            .size(width = AppTokens.switchWidth, height = AppTokens.switchHeight)
             .clip(CircleShape)
             .background(track)
             .padding(AppTokens.space2),
@@ -171,7 +171,7 @@ fun SwitchVisual(checked: Boolean, modifier: Modifier = Modifier) {
         Box(
             Modifier
                 .padding(start = thumb)
-                .size(27.dp)
+                .size(AppTokens.switchKnob)
                 .background(Color.White, CircleShape),
         )
     }
@@ -208,7 +208,7 @@ fun OptionRow(
                 imageVector = AppIcons.Check,
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(look.accent),
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(AppTokens.glyphSmall),
             )
         }
     }
@@ -239,7 +239,7 @@ fun ActionRow(
                 imageVector = icon,
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(tint),
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(AppTokens.glyphSmall),
             )
             Spacer(Modifier.width(AppTokens.space12))
         }
@@ -259,7 +259,7 @@ fun ActionRow(
                 imageVector = AppIcons.ChevronRight,
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(look.secondary),
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(AppTokens.glyphSmall),
             )
         }
     }
@@ -310,7 +310,7 @@ fun EmptyState(
             imageVector = icon,
             contentDescription = null,
             colorFilter = ColorFilter.tint(look.secondary),
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(AppTokens.smallArtwork),
         )
         BasicText(title, style = look.titleMedium)
         BasicText(hint, style = look.rowSub)
@@ -326,13 +326,13 @@ fun SkeletonRows(count: Int, modifier: Modifier = Modifier) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(AppTokens.songRowHeight)
                     .padding(horizontal = AppTokens.space16),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     Modifier
-                        .size(48.dp)
+                        .size(AppTokens.minTouch)
                         .clip(RoundedCornerShape(AppTokens.radiusXS))
                         .background(look.group),
                 )
@@ -341,14 +341,14 @@ fun SkeletonRows(count: Int, modifier: Modifier = Modifier) {
                     Box(
                         Modifier
                             .fillMaxWidth(0.6f)
-                            .height(12.dp)
+                            .height(AppTokens.space12)
                             .clip(RoundedCornerShape(AppTokens.radiusXS))
                             .background(look.group),
                     )
                     Box(
                         Modifier
                             .fillMaxWidth(0.35f)
-                            .height(10.dp)
+                            .height(AppTokens.space8)
                             .clip(RoundedCornerShape(AppTokens.radiusXS))
                             .background(look.group),
                     )

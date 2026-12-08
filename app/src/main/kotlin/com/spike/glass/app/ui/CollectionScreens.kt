@@ -135,7 +135,7 @@ private fun CollectionRow(row: CollectionRowView, cover: ImageBitmap, onClick: (
             .plainClickable(label = row.title, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(bitmap = cover, contentDescription = null, modifier = Modifier.size(56.dp))
+        Image(bitmap = cover, contentDescription = null, modifier = Modifier.size(AppTokens.rowArtwork))
         Spacer(Modifier.width(AppTokens.space12))
         Column(Modifier.weight(1f)) {
             BasicText(row.title, style = look.rowTitle, maxLines = 1)

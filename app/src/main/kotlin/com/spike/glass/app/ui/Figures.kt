@@ -20,8 +20,8 @@ internal fun DrawScope.seekTrack(
     track: Color,
     fill: Color,
     progress: Float,
-    thickness: Float = 4.dp.toPx(),
-    thumbRadius: Float = 7.dp.toPx(),
+    thickness: Float = AppTokens.trackThickness.toPx(),
+    thumbRadius: Float = AppTokens.seekThumb.toPx(),
 ) {
     val h = size.height
     val cy = h / 2f
@@ -39,7 +39,7 @@ internal fun DrawScope.progressRing(
     track: Color,
     fill: Color,
     progress: Float,
-    strokeWidth: Float = 3.dp.toPx(),
+    strokeWidth: Float = AppTokens.ringStroke.toPx(),
 ) {
     val inset = strokeWidth / 2f
     val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)

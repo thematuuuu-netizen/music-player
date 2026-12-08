@@ -53,7 +53,7 @@ fun ArtworkSlot(
             imageVector = AppIcons.Songs,
             contentDescription = null,
             colorFilter = ColorFilter.tint(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f)),
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(AppTokens.glyphSmall),
         )
     }
 }
@@ -72,7 +72,7 @@ fun SongArtwork(cover: ImageBitmap?, look: com.spike.glass.app.theme.AppLook) {
                 imageVector = AppIcons.Songs,
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(look.secondary),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(AppTokens.glyphSmall),
             )
         }
     }
