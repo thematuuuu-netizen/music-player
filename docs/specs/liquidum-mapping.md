@@ -88,12 +88,52 @@ lines 1–16):
 | Ovalization (distance field) | `0.5` | `tab_bar.dart:2409` |
 | Glass spring | response `0.27`, damping `0.625` | `physics.dart:194-196` |
 
-**This is the answer to "no refraction".** The refraction is not a tint or a
-colour matrix. It is `innerSource(p)`: each pixel inside the glass looks *at a
-different pixel* of the captured backdrop, pulled inward by
-`outward(p) · amount · sag(depth, height)` — so content near the edge appears
-compressed and bent, which is what reads as curved glass. Drawing a translucent
-fill can never produce it, which is why the old material looked flat.
+**This is what refraction is.** It is not a tint or a colour matrix. Each pixel
+inside the glass looks *at a different pixel* of the captured backdrop, pulled
+inward by `outward(p) · amount · sag(depth, height)` — so content near the edge
+appears compressed and bent, which is what reads as curved glass. A translucent
+fill can never produce it.
+
+### 2.1 The mechanism was already ported — corrected after reading both sources
+
+I first wrote here that the material must be rebuilt because the refraction was
+missing. That was wrong, and the source says so:
+
+| liquidum | Kyant Backdrop (already a dependency) |
+|---|---|
+| `sag(depth, height)`: `1 − sqrt(1 − u²)`, `u = clamp(1 − depth/height, 0, 1)` — `glass_material.glsl:95-98` | `circleMap(x)`: `1 − sqrt(1 − x²)` — `internal/Shaders.kt:63-65` |
+| `innerSource`: `p − outward(p)·inner·k·sag(depth, height·k)` — `lens_material.glsl:145-147` | `d = circleMap(1 − (−sd)/refractionHeight) · refractionAmount; coord + d·grad` — `internal/Shaders.kt:73-80` |
+| dispersion: 7 taps, `kAberrationDepth` 14 — `lens_material.glsl:26-30` | `RefractionWithDispersion` shader, `chromaticAberration = true` |
+
+**These are the same function.** `sag` and `circleMap` are algebraically
+identical, and both feed the distance field's inward pull. `BackdropBackend`
+already passes liquidum's `WARP = 9`, `WARP_HEIGHT = 36` through
+`effects.lens(refractionHeight = 36·density, refractionAmount = 9·density·amount,
+chromaticAberration = true)`.
+
+So the refraction was **not** missing from the pipeline. The phone verdict — *a
+grey-bordered capsule with a flat grey selection pill* — describes what is drawn
+**over** it. Three things sat on top:
+
+1. `pillRestModifier` (`GlassDraw.kt:24-28`) is `background(fill) +
+   border(Hairline)`. A flat fill and a hairline. That is the phone's description,
+   verbatim, and it is the fallback branch at `TabBar.kt:304`.
+2. `REST_REFRACTION = 0.34` (`BackdropBackend.kt:187`) scales the lens down at
+   rest. At rest the glass displaces by a third of liquidum's warp.
+3. The lens reads `dockExport` — the **bar's already-frosted output**
+   (`BackdropBackend.kt:112`). By the time the lens refracts, the content behind
+   it has been blurred to σ 2.9 pt. Refracting a blurred field by ~9 pt produces
+   almost no visible bend: there are no edges left to bend.
+
+Point 3 is the one I got wrong twice before reading it carefully, and it matters
+most: **adding refraction strength will not make refraction appear.** The lens
+needs something with structure to refract. That is why liquidum's lens takes its
+*own* capture option, and why the fill is not the culprit I first guessed
+(`pillFill = 0x29FFFFFF`, 16 % alpha — it does not occlude anything).
+
+This changes the shape of the work: the job is to stop **occluding** the material
+and to give rest the correct liquidum material (a blurred tinted sample,
+`kRestBlur` 2.22), not to re-implement refraction that is already correct.
 
 **Scope note.** Porting the *full* `glass.frag` (8 shapes, melt-together groups,
 popover arrows, bleed matrices) is not this step. The subset this app needs is:
