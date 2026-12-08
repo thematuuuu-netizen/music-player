@@ -13,8 +13,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import com.spike.glass.design.palette.AmbientPalette
 
 /**
@@ -31,9 +29,11 @@ import com.spike.glass.design.palette.AmbientPalette
  *     so the shader runs 12 times a second however fast the display is
  *     (P-019). The phase wraps at [DRIFT_SECONDS] and the clock is never reset
  *     to zero, so a pause/resume resumes from where it stopped (P-008).
- *  2. **Capped resolution.** Rendered offscreen at `pixelDensity` (token 0.4)
- *     or at [pixelDensityCap] when the caller wants a smaller target, then
- *     upscaled by the draw. The shader cost follows the square of that scale.
+ *  2. **Direct hardware draw.** The shader is drawn by Compose straight onto
+ *     the window's hardware canvas (P-021). There is no offscreen bitmap and
+ *     therefore no downscale: the cost that `halo.pixelDensity` and the old
+ *     128 px cap bounded was *software* rasterisation, which no longer happens.
+ *     See the report for the one visual consequence (sharper, not blurred).
  *  3. **Paused = stopped.** `enabled = false` never starts the loop, and
  *     `bass` only ever modulates brightness within the token cap.
  */
@@ -42,15 +42,11 @@ fun AmbientGradient(
     palette: AmbientState,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    /** Mini-player circle: cap the render edge at this many device px. `0` = token density. */
-    pixelDensityCap: Int = 0,
     /** Smoothed bass level 0…1 (already capped); `0` when not playing. */
     bass: Float = 0f,
 ) {
     val clock = remember { GradientClock() }
     val renderer = remember { HaloRenderer() }
-    // Reused draw-phase objects: no allocation per frame (P-019).
-    val dst = remember { android.graphics.RectF() }
 
     DisposableEffect(renderer) { onDispose { renderer.release() } }
 
@@ -71,24 +67,18 @@ fun AmbientGradient(
                 return@drawBehind
             }
             val p = mix(palette.previous, palette.current, palette.progress)
-            val scale = if (pixelDensityCap > 0) {
-                (pixelDensityCap / maxOf(size.width, size.height, 1f)).coerceIn(0.2f, 1f)
-            } else {
-                HaloTokens.PIXEL_DENSITY
-            }
-            val bmp = renderer.render(
-                widthPx = size.width.toInt(),
-                heightPx = size.height.toInt(),
+            // P-021: drawn straight onto this (hardware) canvas. No bitmap, no
+            // Canvas(Bitmap), no software rasterisation.
+            val drawn = renderer.draw(
+                scope = this,
                 time = clock.time,
                 a = p.dominant,
                 b = p.vibrant,
                 c = p.muted,
-                pixelDensity = scale,
                 brightness = HaloTokens.BRIGHTNESS * (1f + bass.coerceIn(0f, BASS_CAP)),
                 bass = 0f,
-            ) ?: return@drawBehind
-            dst.set(0f, 0f, size.width, size.height)
-            drawIntoCanvas { canvas -> canvas.nativeCanvas.drawBitmap(bmp, null, dst, null) }
+            )
+            if (!drawn) drawRect(p.dominant)   // no AGSL: flat palette, never blank
         },
     )
 }

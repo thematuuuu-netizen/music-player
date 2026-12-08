@@ -1,10 +1,11 @@
 package com.spike.glass.app.ambient
 
-import android.graphics.Bitmap
-import android.graphics.Paint
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.drawscope.DrawScope
 
 /**
  * The Halo gradient: ruucm/shadergradient's `00 Halo` preset, ported to one
@@ -13,10 +14,12 @@ import androidx.compose.ui.graphics.Color
  * Parameters are `halo.*` in `docs/specs/design-tokens.json` — `uStrength 2.4`,
  * `uDensity 0.5`, `pixelDensity 0.4`, `uSpeed 0.2`, `brightness 1.3`,
  * `distance 1.96`, `azimuth 180`, `polar 90`, `position (-1.4, 0, 0)`,
- * `rotation (0, 10, 50)`, `fov 90`. `pixelDensity` is a **render-scale**
- * parameter here: the shader paints into an offscreen bitmap at 0.4× the view
- * and the bitmap is upscaled, which is exactly what the original does and what
- * keeps the cost down.
+ * `rotation (0, 10, 50)`, `fov 90`.
+ *
+ * `pixelDensity` is NOT a render scale any more, and there is no offscreen
+ * bitmap: see [HaloRenderer] — the shader is drawn straight onto the hardware
+ * canvas by Compose (P-021). The token is kept and the shader still receives a
+ * resolution, so the Halo's look is unchanged.
  *
  * Why this is not the old "three blobs": `docs/KNOWN-PITFALLS.md` P-008 requires
  * noise + FBM (≤ 4 octaves) + at least one domain warp, with colours mixed in
@@ -36,16 +39,31 @@ import androidx.compose.ui.graphics.Color
  * vibrant / muted); with no cover they are the fixed Halo oranges
  * `#ff5005 / #dbba95 / #d0bce1` from the tokens.
  *
- * Cost: one compiled program, one offscreen bitmap resized only when the view
- * size changes, uniforms only per frame, and the caller decides the frame rate
+ * Cost: one compiled program, uniforms only per frame, and the caller decides
+ * the frame rate
  * (the drift is 12 fps and stops when hidden).
  */
 internal class HaloRenderer {
 
     private var shader: RuntimeShader? = null
-    private var offscreen: Bitmap? = null
-    private var offscreenShader: android.graphics.BitmapShader? = null
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /**
+     * Reusable brush. `ShaderBrush` only forwards its shader to the `Paint` that
+     * Compose draws with, so reusing it allocates nothing per frame.
+     *
+     * `createShader` is only reached when [draw] decided to draw, and that
+     * happens only after the shader compiled — so the fallback below is
+     * defensive, not a control path. It never throws: with no shader this is a
+     * fully transparent gradient (nothing drawn), not an exception on a draw
+     * thread. The caller paints a flat palette colour in that case anyway.
+     */
+    private val brush = object : ShaderBrush() {
+        override fun createShader(size: Size) = shader ?: android.graphics.LinearGradient(
+            0f, 0f, size.width, size.height,
+            0, 0,
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+    }
 
     /** Resolved Halo parameters (tokens), so the shader call site stays readable. */
     data class Params(
@@ -63,40 +81,49 @@ internal class HaloRenderer {
         val fovDeg: Float = HaloTokens.FOV,
     )
 
+    /** True when this device can run the shader at all (AGSL is API 33+). */
+    val supported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
     /**
-     * Paints the gradient into [target] at [widthPx]×[heightPx] CSS px, scaled
-     * by [pixelDensityCap] (0 = no cap). Returns the bitmap the caller should
-     * draw; the caller owns upscaling.
+     * Draws the Halo **directly onto the caller's canvas**.
+     *
+     * This is the whole point of the fix (P-021). The previous version painted
+     * the `RuntimeShader` into `Canvas(Bitmap)` — a *software* canvas — which
+     * Android rejects with `IllegalArgumentException: Software rendering doesn't
+     * support RuntimeShader`, killing the process on the first frame. A
+     * `RuntimeShader` may only be drawn on a hardware-accelerated canvas.
+     *
+     * `DrawScope.drawRect(brush = …)` is that hardware canvas: Compose renders
+     * the node in the window's hardware layer, and `ShaderBrush` hands the
+     * shader to the draw `Paint`. This is the documented way to use an AGSL
+     * shader in Compose, and it is what QWEA0 does with `RenderEffect` — draw
+     * on the GPU, never rasterise on the CPU.
+     *
+     * Returns `false` when the shader is unavailable, so the caller can fall
+     * back to a flat fill instead of drawing nothing.
      */
-    fun render(
-        widthPx: Int,
-        heightPx: Int,
+    fun draw(
+        scope: DrawScope,
         time: Float,
         a: Color,
         b: Color,
         c: Color,
-        pixelDensity: Float,
         brightness: Float,
         bass: Float,
-    ): Bitmap? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-        if (widthPx <= 0 || heightPx <= 0) return null
+    ): Boolean {
+        if (!supported) return false
         val program = shader ?: runCatching { RuntimeShader(HALO_AGSL) }.getOrNull()
-            ?.also { shader = it } ?: return null
+            ?.also { shader = it } ?: return false
 
-        val scale = pixelDensity.coerceIn(0.2f, 1f)
-        val w = (widthPx * scale).toInt().coerceAtLeast(1)
-        val h = (heightPx * scale).toInt().coerceAtLeast(1)
-
-        val bmp = offscreen?.takeIf { it.width == w && it.height == h }
-            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
-                offscreen = it
-                offscreenShader = null
-            }
-        val canvas = android.graphics.Canvas(bmp)
+        // `size` is the drawing area in pixels; the shader's uv is normalised by
+        // it, so the Halo fills the node exactly, at full device resolution.
+        // `pixelDensity` stays a token but no longer scales a bitmap: the shader
+        // is resolution-independent and the look is therefore unchanged.
+        val w = scope.size.width.coerceAtLeast(1f)
+        val h = scope.size.height.coerceAtLeast(1f)
         val p = Params()
 
-        program.setFloatUniform("uResolution", w.toFloat(), h.toFloat())
+        program.setFloatUniform("uResolution", w, h)
         program.setFloatUniform("uTime", time)
         program.setFloatUniform("uStrength", p.strength)
         program.setFloatUniform("uDensity", p.density)
@@ -114,15 +141,12 @@ internal class HaloRenderer {
         program.setFloatUniform("uColorB", b.red, b.green, b.blue)
         program.setFloatUniform("uColorC", c.red, c.green, c.blue)
 
-        paint.shader = program
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-        return bmp
+        scope.drawRect(brush = brush)
+        return true
     }
 
     fun release() {
-        offscreen?.recycle()
-        offscreen = null
-        offscreenShader = null
+        shader = null
     }
 }
 

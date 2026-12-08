@@ -114,11 +114,10 @@ fun MiniPlayer(
  * With a cover: the square cover-fit bitmap clipped to a circle — the bitmap is
  * already a centre crop, so the circle never distorts it.
  *
- * Without a cover: the same circle holds the Halo gradient. It renders at
- * **display size capped at [HALO_MAX_PX]**, i.e. pixel density
- * `min(1, 128 / (52 dp · density))`. On a 3× phone 52 dp = 156 px, so the
- * shader runs at 128 px and is upscaled — 0.67× linear, invisible at this size
- * and ~40 % of the pixels of a full-density render.
+ * Without a cover: the same circle holds the Halo gradient, drawn straight onto
+ * the hardware canvas (P-021). The old 128 px cap existed only because the
+ * shader used to be rasterised into a software bitmap; that path is gone, so the
+ * cap is gone with it. See the report for the visual consequence.
  */
 @Composable
 private fun MiniCover(
@@ -140,10 +139,6 @@ private fun MiniCover(
             palette = ambient,
             enabled = ambientEnabled,
             modifier = Modifier.fillMaxSize(),
-            pixelDensityCap = HALO_MAX_PX,
         )
     }
 }
-
-/** Halo render cap for the dock-sized circle (device px per axis). */
-private const val HALO_MAX_PX = 128
