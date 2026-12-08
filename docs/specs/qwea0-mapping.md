@@ -1,3 +1,12 @@
+> **RETIRED.** QWEA0 is no longer a glass source. User decision: "the tab bar
+> must be EXACTLY liquidum" and "QWEA0 glass is OUT". The material was replaced
+> by `design/.../glass/LiquidumCapsule.kt`; the live mapping is
+> `docs/specs/liquidum-mapping.md`.
+>
+> This file is kept unedited below, as the record of values that were in use and
+> of how they were derived, so the change is auditable. Nothing here is applied
+> by the app any more.
+
 # QWEA0 → app parameter mapping
 
 Source of the panel values: the user's screenshot of QWEA0's demo settings

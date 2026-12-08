@@ -23,16 +23,6 @@
   30,
   36
  ],
- "qwea0": {
-  "blur": 60,
-  "bevel": 0.04,
-  "refraction": 0.66,
-  "dispersion": 0.23,
-  "specular": 2.49,
-  "innerShadow": 2.07,
-  "saturationPercent": 167,
-  "tintAlphaPercent": 86
- },
  "halo": {
   "uStrength": 2.4,
   "uDensity": 0.5,

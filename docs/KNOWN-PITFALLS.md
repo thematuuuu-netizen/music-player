@@ -24,7 +24,7 @@ Numbers live in `docs/specs/design-tokens.json`, not here.
 Conflicts between sources are resolved by the order in `AGENTS.md`
 section 3. Specifically: anti-slop glass-dose caps do not delete the
 capsules/buttons; generic animation timing tables do not override
-liquidum selection/toggle/share motion or QWEA0 press feel; no Material
+liquidum selection/toggle/share motion or press feel; no Material
 components (P-012); the archisvaze specular rim stays deleted (P-011).
 
 ## 1. Selection / tab bar (phone-verified defects, 2026-12-08)
@@ -50,10 +50,12 @@ components (P-012); the archisvaze specular rim stays deleted (P-011).
 
 ### P-003 Weak frost capsule, no cylindrical refraction
 - [P-011] Symptom: text readable through the capsule over a white page.
-- [P-012] Rule: capsule glass needs cylindrical edge refraction/reflection,
-  real backdrop blur and saturation from the QWEA0 parameter model
-  (`qwea0.*` tokens; map units from QWEA0 source, do not copy
-  demo-scene numbers). Capsule glass is not a clipped rectangle.
+- [P-012] Rule: capsule glass needs cylindrical edge refraction/reflection from
+  liquidum's model — frost (σ 2.9), inner refraction (`sag(depth, height)`, warp
+  9/36), 45° rim — with every value cited in
+  `docs/specs/liquidum-mapping.md`. Capsule glass is not a clipped rectangle.
+  A flat fill plus a hairline border IS the defect this pitfall names, however
+  correct the geometry is (it shipped once; see P-021's cycle report).
 - [P-013] Check: **manual**. Token values used (file:line) + user screenshot
   over a white page.
 
@@ -70,10 +72,10 @@ components (P-012); the archisvaze specular rim stays deleted (P-011).
 - Check: **manual**. Test: programmatic select leaves icon scale at 1.
 
 ### P-014 Mixed motion/material sources per element
-- Rule: selection/motion source is liquidum only. Capsule glass
-  material, all button glass and touch feel are QWEA0. Only the
-  share-button go/return animation and toggle animation come from
-  liquidum. Each component spec names its source.
+- Rule: **liquidum is the single source for glass and motion** — capsule,
+  buttons, selection, toggle, share, press feel. QWEA0 is retired and must not
+  return (user decision: "QWEA0 glass is OUT"). Each component spec names the
+  liquidum file:line it ports.
 - Check: **manual**. Review against the component spec.
 
 ### P-005 Stored settings override new defaults

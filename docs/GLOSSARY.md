@@ -11,19 +11,22 @@ report it as undefined.
 - **receipt**: branch, HEAD and full SHA reported before any work.
 
 ## Sources (who owns what)
-- **liquidum**: source of selection/lens motion, the toggle
-  animation, and the share-button go/return animation.
-- **QWEA0** (Liquid-Glass-Android): source of capsule glass material,
-  all button glass, and touch/press feel. Map units from its source
-  parameter model; do not copy demo-scene numbers.
-- **motion standard**: liquidum for selection, toggle and share
-  motion; QWEA0 for press feel. Never mix sources on one element.
+- **liquidum**: the **single glass source** — capsule and button glass,
+  selection/lens motion, refraction, frost, press feel, the toggle
+  animation and the share-button go/return animation. Mapped in
+  `docs/specs/liquidum-mapping.md` with a file:line for every value.
+- **QWEA0** (Liquid-Glass-Android): **retired as a glass source.** User
+  decision: "the tab bar must be EXACTLY liquidum" and "QWEA0 glass is
+  OUT". Its values survive only as history in
+  `docs/specs/qwea0-mapping.md`. Never introduce it again.
+- **motion standard**: liquidum for everything. One source, one
+  element — never mixed.
 - **archisvaze rim**: a specular rim effect. Deleted by user decision;
   it must stay deleted (P-011).
 
 ## UI parts
 - **capsule**: pill-shaped floating bar (mini-player, tab bar) with
-  QWEA0 glass.
+  liquidum glass.
 - **pill**: the moving selection shape inside the tab capsule.
 - **selection / lens**: the pill while it is moving ("awakened") and
   at rest. It is one material at different parameters (P-002).
@@ -44,8 +47,8 @@ report it as undefined.
 - **Oklab / iLerp**: perceptual colour mixing / saturation-preserving
   interpolation. Required instead of plain RGB mixing.
 - **jank**: a frame that misses its budget (`performance` in tokens).
-- liquidum: motion standard for all animation; selection and toggle glass entirely from it.
-- QWEA0: glass material standard for capsules/buttons (not toggle/selection).
+- liquidum: the only glass and motion source; capsules, buttons, selection and toggle glass all come from it.
+- QWEA0: retired glass source, superseded by liquidum; never reintroduce.
 - archisvaze: deleted specular rim source; must never return.
 - atlas: sprite sheet of tab icons; selected atlas clipped to pill.
 - pill: selection indicator shape inside capsule.
