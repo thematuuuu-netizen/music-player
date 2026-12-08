@@ -31,7 +31,7 @@ import com.spike.glass.app.theme.LocalLook
 
 /**
  * Albums, Playlists and Favorites share one grouped plain-list layout. Each
- * entry point keeps its own test tag so benchmarks and TalkBack address them
+ * entry point keeps its own test tag so tests and TalkBack address them
  * independently, and Favorites has a designed empty state.
  */
 @Composable

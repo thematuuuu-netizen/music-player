@@ -301,7 +301,7 @@ private fun SelectionLens(
     }
 }
 
-/** Invisible semantics/testTag box for each tab (benchmark contract). */
+/** Invisible semantics/testTag box for each tab (a stable hook for tests and TalkBack). */
 @Composable
 private fun RowScope.SemanticTab(tab: AppTab, selected: Boolean, onSelect: (AppTab) -> Unit) {
     Box(

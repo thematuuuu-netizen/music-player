@@ -174,6 +174,30 @@ that produced it.
 - Rule: no `androidx.compose.material*` in app code.
 - Check: **auto**.
 
+### P-020 AGSL names a variable with an SkSL type keyword — launch crash
+- Symptom: fresh install, tap the icon, no screen ever appears, the process
+  exits immediately. Seen on the POCO X6 Pro against run 48113553931.
+- Proven cause: `QWEA0_CAPSULE_AGSL` declared `float2 half = uSize * 0.5;`.
+  `half` is a **type keyword** in SkSL/AGSL (as in `half4`), so the program does
+  not compile. Kyant Backdrop's `runtimeShaderEffect` constructs
+  `RuntimeShader(string)` eagerly (`effects/RenderEffect.kt:28-31` →
+  `RuntimeShaderCache.kt:14-16`), and the constructor throws. That call happens
+  from the backdrop modifier node's **draw** pass, so the throw lands while
+  drawing the first frame — nothing is ever presented. On a fresh install the
+  variant defaults to `V3`, `lens` is true for API 33+, so the branch always
+  runs on that device.
+- Rule: an AGSL program is code, not a string. No identifier may be an SkSL
+  type name (`half`, `float`, `int`, `vec2`, `mat2`, …). Legal use is a type:
+  `half4 x`, `float2(1.0)`; illegal use is a name: `float2 half = …`.
+- Check: **auto** — `AgslSyntaxTest` in `:design` (runs in `test-design.yml`)
+  lexes every shader string in the module and fails on a reserved type name in
+  declaration position. It also asserts the scanner catches the shipped bug, so
+  the guard cannot pass vacuously.
+- Not covered: shaders in `:app` (`HaloGradient.kt`). `:app` has no CI test task
+  and the agent may not add a workflow; checked by hand, currently clean.
+- Also: a shader failure on the first frame is invisible to `assemble`, to JVM
+  tests and to R8. Every new shader needs the lexical guard plus one phone run.
+
 ## 5. Process
 - Work phase by phase, foundation to facade. Finish, audit, commit,
   push and report one phase before the next. A phase with a failed

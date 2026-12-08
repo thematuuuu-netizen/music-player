@@ -28,13 +28,11 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")   // اسپایک: فقط برای نصب محلی
         }
-        // بیلد بنچمارک: شبیه release (R8 روشن، non-debuggable) و profileable از src/benchmark/AndroidManifest.xml
-        create("benchmark") {
-            initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
-            matchingFallbacks += listOf("release")
-            isDebuggable = false
-        }
+        // There is exactly ONE installable app: `release`. It is what CI
+        // uploads and what the user installs and judges on the phone. The old
+        // separate "benchmark" build type was a second icon the user had to
+        // install and delete, so it is gone. Macrobenchmarks may still exist as
+        // a test-only module with no launcher icon.
     }
 }
 

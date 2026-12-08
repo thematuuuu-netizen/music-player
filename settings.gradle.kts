@@ -27,8 +27,9 @@ dependencyResolutionManagement {
 rootProject.name = "glass-spike"
 
 include(":design")
-// :app در بخش ۲ و :benchmark در بخش ۳ اضافه می‌شوند؛ با ساخته شدن پوشه‌ها خودکار include می‌شوند.
-listOf("app", "benchmark")
+// One installable app. There is no benchmark APK any more: a macrobenchmark
+// would be a test-only module with no launcher icon, and none is included here.
+listOf("app")
     .filter { file(it).isDirectory }
     .forEach { include(":$it") }
 
@@ -115,7 +116,7 @@ gradle.addBuildListener(object : org.gradle.BuildAdapter() {
         }
 
         // Kotlin compiler error logs, if KGP wrote any (best-effort).
-        for (projectName in listOf("", "design", "app", "benchmark")) {
+        for (projectName in listOf("", "design", "app")) {
             for (parent in listOf(".kotlin", ".gradle/kotlin")) {
                 val dir = if (projectName.isEmpty()) {
                     java.io.File(repoDir, "$parent/errors")
