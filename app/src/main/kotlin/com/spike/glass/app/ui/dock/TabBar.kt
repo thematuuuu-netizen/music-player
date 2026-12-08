@@ -188,13 +188,12 @@ fun TabBar(
         // 1 — normal-style icons, always outside the lens (liquidum pass 0).
         IconsOutsideLens(selection, normalAtlas)
 
-        // 2 — press wash + fingertip glow: over the icons, under the lens.
-        PressWashAndGlow(selection)
-
-        // 3 — THE selection material: lens + clip + selected atlas, one drawing.
+        // 2 — THE selection material: lens + clip + selected atlas, one drawing.
+        //     No press wash: the spec forbids a second light response, and the
+        //     lift/swell already carry the touch.
         SelectionLens(selection, backend, params, look, selectedAtlas)
 
-        // 4 — semantics + testTags (invisible; pixels come from the atlases).
+        // 3 — semantics + testTags (invisible; pixels come from the atlases).
         Row(Modifier.fillMaxSize()) {
             tabs.forEach { tab ->
                 SemanticTab(tab, tab == selected) { currentOnSelect(it) }
@@ -233,40 +232,6 @@ private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
                     )
                 }
                 clipPath(path) { drawLayer(atlas) }
-            },
-    )
-}
-
-/**
- * Press wash + fingertip glow (liquidum `_paintGlow`: white disk σ≈46.5 pt,
- * size 93 pt · signal, opacity 0.2845 · press; over the platter, under lens).
- *
- * The wash is the **platter's** lightening, not a full-row white sheet: it is
- * clipped to nothing and drawn at the liquidum opacity, which is why it reads
- * as the capsule brightening rather than a white bar across the dock.
- */
-@Composable
-private fun PressWashAndGlow(selection: TabSelection) {
-    val glowPaint = remember { Paint().apply { color = Color.White } }
-    val lastSigma = remember { floatArrayOf(0f) }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawBehind {
-                val alpha = selection.glowAlpha
-                val center = selection.glowCenter
-                if (alpha >= 1f / 512 && center != null) {
-                    val sigma = selection.glowSigma * density
-                    if (abs(sigma - lastSigma[0]) > 0.01f) {
-                        lastSigma[0] = sigma
-                        glowPaint.nativePaint.maskFilter =
-                            android.graphics.BlurMaskFilter(sigma, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                    }
-                    glowPaint.color = Color.White.copy(alpha = alpha)
-                    val radius = selection.glowSize * density / 2f
-                    val at = Offset(center.x * density, center.y * density)
-                    drawIntoCanvas { canvas -> canvas.drawCircle(at, radius, glowPaint) }
-                }
             },
     )
 }

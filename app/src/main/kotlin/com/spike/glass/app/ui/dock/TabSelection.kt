@@ -55,20 +55,8 @@ class TabSelection(
      */
     val platterSwell = mutableFloatStateOf(1f)
 
-    /** Press amount 0…1 (wash + glow). */
-    val press = mutableFloatStateOf(0f)
-
     /** Whether the lens pass runs: pressed, hanging or settling. */
     var active by mutableStateOf(false)
-        private set
-
-    var glowCenter by mutableStateOf<Offset?>(null)
-        private set
-    var glowSize by mutableFloatStateOf(0f)
-        private set
-    var glowSigma by mutableFloatStateOf(0f)
-        private set
-    var glowAlpha by mutableFloatStateOf(0f)
         private set
 
     private var ticking = false
@@ -147,13 +135,9 @@ class TabSelection(
         atlasOffsetState.value = Offset(-left, -top)
         lift.floatValue = physics.liftProgress.toFloat()
         platterSwell.floatValue = physics.platterScale.toFloat()
-        press.floatValue = physics.pressAmount.toFloat()
         active = physics.isActive
-        val g = physics.glowCenter
-        glowCenter = g?.let { Offset(it.first.toFloat(), it.second.toFloat()) }
-        glowSize = physics.glowSize.toFloat()
-        glowSigma = physics.glowSigma.toFloat()
-        glowAlpha = physics.glowAlpha.toFloat()
+        // No press wash: liquidum's fingertip glow is deliberately not painted
+        // (Phase-2 rule), so its values are not mirrored into Compose state.
     }
 
     /** Lens rect in row dp (floats for Compose). */
