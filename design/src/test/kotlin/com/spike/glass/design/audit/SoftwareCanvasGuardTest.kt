@@ -54,7 +54,9 @@ class SoftwareCanvasGuardTest {
      * annotation is attached to the commit itself.
      */
     private fun report(message: String) {
-        println("::error::P-021 guard: $message")
+        // `::notice::`, never `::error::`: an error workflow command fails the
+        // step by itself, which would turn a green guard red just for talking.
+        println("::notice::P-021 guard: $message")
     }
 
     /**
@@ -139,6 +141,7 @@ class SoftwareCanvasGuardTest {
                 offenders += file.path
             }
         }
+        report("offenders = ${offenders.size}")
         assertTrue(
             "These files create a RuntimeShader and also draw into a bitmap-backed " +
                 "(software) Canvas. Android throws 'Software rendering doesn't support " +
@@ -166,6 +169,7 @@ class SoftwareCanvasGuardTest {
     /** Self-test: the shipped pattern must be caught. */
     @Test
     fun catchesTheShippedPattern() {
+        report("self-test: shipped pattern")
         val shipped = """
             val program = RuntimeShader(HALO_AGSL)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -185,6 +189,7 @@ class SoftwareCanvasGuardTest {
     /** Self-test: the fixed pattern must pass. */
     @Test
     fun acceptsTheFixedPattern() {
+        report("self-test: fixed pattern")
         val fixed = """
             val program = RuntimeShader(HALO_AGSL)
             val brush = object : ShaderBrush() {
@@ -203,6 +208,7 @@ class SoftwareCanvasGuardTest {
     /** A comment mentioning the bad pattern must not fail the guard. */
     @Test
     fun ignoresCommentsAndStrings() {
+        report("self-test: comments and strings")
         val prose = """
             // Old code did Canvas(bmp) with a RuntimeShader — do not repeat it.
             /** Canvas(bmp) plus RuntimeShader(HALO_AGSL) was the crash. */
