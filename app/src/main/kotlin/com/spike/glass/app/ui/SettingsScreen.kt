@@ -52,6 +52,7 @@ fun SettingsScreen(
     onQuality: (GlassQualitySetting) -> Unit,
     onShowTabLabels: (Boolean) -> Unit,
     onVariant: (GlassVariant) -> Unit,
+    onAmbientGradient: (Boolean) -> Unit = {},
     variantSwitchNeedsRestart: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -70,8 +71,15 @@ fun SettingsScreen(
             ToggleRow(
                 title = "Show tab labels",
                 checked = settings.showTabLabels,
-                showDivider = false,
+                showDivider = true,
                 onCheckedChange = onShowTabLabels,
+            )
+            ToggleRow(
+                title = "Ambient gradient",
+                subtitle = "Colours from the current cover",
+                checked = settings.ambientGradient,
+                showDivider = false,
+                onCheckedChange = onAmbientGradient,
             )
         }
 

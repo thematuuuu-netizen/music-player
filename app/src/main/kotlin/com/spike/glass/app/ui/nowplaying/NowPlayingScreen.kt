@@ -78,6 +78,8 @@ fun NowPlayingScreen(
     onShowQueue: () -> Unit,
     onShowLyrics: () -> Unit,
     onMessage: (String) -> Unit,
+    ambient: com.spike.glass.app.ambient.AmbientState,
+    ambientEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
@@ -89,9 +91,14 @@ fun NowPlayingScreen(
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            .background(look.background)
             .testTag("now_playing"),
     ) {
+        // Ambient background: the cover's own palette, never a hand-picked one.
+        com.spike.glass.app.ambient.AmbientGradient(
+            palette = ambient,
+            enabled = ambientEnabled,
+            modifier = Modifier.fillMaxSize(),
+        )
         val layout = NowPlayingLayout.forViewport(maxWidth, maxHeight)
 
         Column(Modifier.fillMaxSize()) {

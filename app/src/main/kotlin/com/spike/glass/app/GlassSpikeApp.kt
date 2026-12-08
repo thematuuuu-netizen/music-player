@@ -113,6 +113,14 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     val settingsScroll = rememberSettingsScroll()
     val covers = rememberCoverPool()
     val playback = remember { PlaybackState() }
+    val paletteCache = remember { com.spike.glass.app.ambient.CoverPaletteCache() }
+    val song = playback.song
+    val ambient = com.spike.glass.app.ambient.rememberAmbientPalette(
+        cache = paletteCache,
+        image = covers.covers[song.coverIndex % covers.covers.size],
+        cacheKey = song.coverIndex,
+        seed = song.id,
+    )
     MockPlayhead(playback)
 
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -145,6 +153,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                     onQuality = { scope.launch { repository.setQuality(it) } },
                     onShowTabLabels = { scope.launch { repository.setShowTabLabels(it) } },
                     onVariant = { scope.launch { repository.setVariant(it) } },
+                    onAmbientGradient = { scope.launch { repository.setAmbientGradient(it) } },
                     variantSwitchNeedsRestart = true,
                 )
                 tab == null -> HomeScreen(
@@ -220,7 +229,8 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                 onShowQueue = { queueOpen = true },
                 onShowLyrics = { lyricsOpen = true },
                 onMessage = notify,
-                modifier = Modifier,
+                ambient = ambient,
+                ambientEnabled = settings.ambientGradient,
             )
         }
 
