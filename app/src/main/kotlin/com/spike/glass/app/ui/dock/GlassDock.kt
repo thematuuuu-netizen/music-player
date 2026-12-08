@@ -21,17 +21,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import com.spike.glass.design.glass.qwea0.CapsuleGlassSpec
-import com.spike.glass.design.glass.qwea0.Qwea0Values
 import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.player.PlaybackState
 import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
 import com.spike.glass.app.ui.AppTab
+import com.spike.glass.design.glass.CapsuleGlassSpec
 import com.spike.glass.design.glass.GlassBackend
 import com.spike.glass.design.glass.GlassWarmup
 import com.spike.glass.design.glass.dockSpec
+import com.spike.glass.design.glass.frostedCapsuleFill
 import com.spike.glass.design.glass.pillSpec
 import com.spike.glass.design.quality.GlassRuntime
 import com.spike.glass.design.quality.GlassTier
@@ -172,18 +172,17 @@ private fun CapsuleSurface(
 ) {
     val tier by runtime.tier
     val lensAllowed = runtime.paramsFor(tier).lens
-    val shortSidePx = with(LocalDensity.current) { DockMetrics.CapsuleHeight.toPx() }
-    val material = remember(shortSidePx) { Qwea0Values.atCapsule(shortSidePx) }
-    val spec = remember(material, lensAllowed) {
-        CapsuleGlassSpec(material = material, lens = lensAllowed)
-    }
-    // Prefer the backend's QWEA0 material over the shared capture; with no
+    val shape = remember { RoundedCornerShape(percent = 50) }
+    // liquidum is the only glass source now. The capsule tint is the app's, on
+    // top of a colourless frost + refraction; `extraFrostDp` stays 0 so the
+    // material is liquidum exactly, and the weak-GPU path is `lens = false`
+    // (a flat frosted fill), never a re-tuned blur.
+    val spec = remember(lensAllowed) { CapsuleGlassSpec(lens = lensAllowed) }
+    // Prefer the backend's liquidum platter over the shared capture; with no
     // capture (Flat/Frosted) fall back to a real frosted fill, never a hole.
-    val surface = backend.capsuleMaterial(spec)
+    val surface = backend.capsuleMaterial(spec, shape)
     Box(
-        modifier.then(
-            surface ?: com.spike.glass.design.glass.qwea0.frostedCapsuleFill(spec.tint),
-        ),
+        modifier.then(surface ?: frostedCapsuleFill(spec.tint)),
     )
 }
 

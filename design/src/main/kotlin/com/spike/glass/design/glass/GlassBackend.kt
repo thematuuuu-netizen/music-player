@@ -80,13 +80,14 @@ interface GlassBackend {
     fun glassSource(): Modifier
 
     /**
-     * The QWEA0 capsule material over this backend's shared capture.
+     * The capsule material over this backend's shared capture.
      *
-     * Returned as a Modifier so no backdrop type leaves :design. `null` when the
-     * backend has no capture (Flat, Frosted) — the caller then draws
-     * [frostedCapsuleFill], never a transparent hole.
+     * liquidum is the single glass source (`docs/specs/liquidum-mapping.md`);
+     * QWEA0 is gone. Returned as a Modifier so no backdrop type leaves :design.
+     * `null` when the backend has no capture (Flat, Frosted) — the caller then
+     * draws [frostedCapsuleFill], never a transparent hole.
      */
-    fun capsuleMaterial(spec: com.spike.glass.design.glass.qwea0.CapsuleGlassSpec): Modifier? = null
+    fun capsuleMaterial(spec: CapsuleGlassSpec, shape: Shape): Modifier? = null
 
     /** پایه مشترک داک (مینی‌پلیر + تب‌بار). */
     fun dockSurface(spec: DockSurfaceSpec): Modifier
