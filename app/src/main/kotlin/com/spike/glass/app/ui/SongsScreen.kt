@@ -113,7 +113,7 @@ fun SongsScreen(
 }
 
 @Composable
-private fun SongRow(song: Song, cover: ImageBitmap?, look: AppLook, onClick: () -> Unit) {
+internal fun SongRow(song: Song, cover: ImageBitmap?, look: AppLook, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

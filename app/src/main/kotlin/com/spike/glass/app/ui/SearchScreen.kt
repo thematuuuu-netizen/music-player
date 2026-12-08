@@ -110,9 +110,10 @@ fun SearchScreen(
                     ) {
                         ArtworkSlot(
                             cover = covers.covers[artist.coverIndex % covers.covers.size],
-                            coverIndex = artist.coverIndex,
-                            size = 44.dp,
-                            shape = RoundedCornerShape(AppTokens.radiusS),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(AppTokens.radiusS)),
+                            corner = AppTokens.radiusS,
                         )
                         Spacer(Modifier.width(AppTokens.space12))
                         Column(Modifier.padding(vertical = AppTokens.space8)) {
@@ -136,9 +137,10 @@ fun SearchScreen(
                     ) {
                         ArtworkSlot(
                             cover = covers.covers[album.third % covers.covers.size],
-                            coverIndex = album.third,
-                            size = 44.dp,
-                            shape = RoundedCornerShape(AppTokens.radiusS),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(AppTokens.radiusS)),
+                            corner = AppTokens.radiusS,
                         )
                         Spacer(Modifier.width(AppTokens.space12))
                         Column(Modifier.padding(vertical = AppTokens.space8)) {
