@@ -32,6 +32,9 @@ import com.spike.glass.design.palette.AmbientPalette
  *    because the motion completes in ~40 s — no need for 120 fps redraws;
  *  - the ticker lives in a `LaunchedEffect`, so leaving composition (screen
  *    closed, lyrics hidden) stops it completely;
+ *  - the drift is **bounded**: it runs for [DRIFT_SECONDS] after a palette
+ *    arrives, then the clock latches and the loop returns, so an idle screen
+ *    schedules zero frames (master prompt: zero tickers/shader work at rest);
  *  - `enabled = false` never schedules a frame at all;
  *  - a palette change cross-fades by mixing colours, no shader rebuild.
  *
@@ -47,10 +50,12 @@ fun AmbientGradient(
 ) {
     val clock = remember { GradientClock() }
     if (enabled) {
-        LaunchedEffect(clock) {
-            while (true) {
-                val now = withFrameNanos { it }
-                clock.tick(now)
+        // Restarts on every palette change (new cover), so the drift animates
+        // when something actually changed and then settles.
+        LaunchedEffect(clock, palette.current.dominant) {
+            clock.restart()
+            while (clock.tick(withFrameNanos { it })) {
+                // tick returns false once the bounded drift window is spent.
             }
         }
     }
@@ -111,18 +116,41 @@ internal class GradientClock {
 
     private var startNanos = 0L
     private var lastPublishNanos = 0L
+    private var drifting = false
     private var shader: RuntimeShader? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    fun tick(nowNanos: Long) {
+    /** Begins a fresh bounded drift window (called when a palette arrives). */
+    fun restart() {
+        startNanos = 0L
+        lastPublishNanos = 0L
+        drifting = true
+    }
+
+    /**
+     * Advances the clock. Returns `false` when the drift window has been spent,
+     * which ends the calling `LaunchedEffect` — at rest there is no ticker.
+     */
+    fun tick(nowNanos: Long): Boolean {
+        if (!drifting) return false
         if (startNanos == 0L) {
             startNanos = nowNanos
             lastPublishNanos = nowNanos
-            return
+            return true
         }
-        if (nowNanos - lastPublishNanos < PUBLISH_INTERVAL_NANOS) return
+        val elapsed = nowNanos - startNanos
+        if (elapsed >= DRIFT_DURATION_NANOS) {
+            drifting = false
+            // Settle on the canonical phase so the resting gradient is the
+            // same picture on every launch (determinism), not wherever the
+            // drift happened to stop.
+            time = 0f
+            return false
+        }
+        if (nowNanos - lastPublishNanos < PUBLISH_INTERVAL_NANOS) return true
         lastPublishNanos = nowNanos
-        time = (nowNanos - startNanos) / 1_000_000_000f
+        time = elapsed / 1_000_000_000f
+        return true
     }
 
     fun draw(
@@ -150,6 +178,13 @@ internal class GradientClock {
 
     private companion object {
         const val PUBLISH_INTERVAL_NANOS = 1_000_000_000L / 12
+
+        /**
+         * How long the gradient drifts after a palette change. 14 s is long
+         * enough to read as alive while the user looks at a new cover, short
+         * enough that an idle device returns to zero frames.
+         */
+        const val DRIFT_DURATION_NANOS = 14_000_000_000L
 
         /**
          * Three soft blobs drifting on slow sine paths over the dominant
