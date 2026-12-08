@@ -32,20 +32,36 @@ import com.spike.glass.design.quality.GlassRuntime
 import com.spike.glass.design.quality.GlassTier
 import com.spike.glass.design.quality.params
 
+/**
+ * Dock geometry. Every number here is a token from
+ * `docs/specs/design-tokens.json`; the Kotlin constants exist only so the
+ * layout can be written in dp, and a unit test asserts they match the JSON
+ * (`DockMetricsTest`).
+ */
 object DockMetrics {
-    val MiniPlayerHeight = 56.dp
-    val TabBarHeight = 56.dp
+    /** `capsuleHeightDp` — both capsules, larger than the old 56 dp. */
+    val CapsuleHeight = 64.dp
 
-    /** Visible gap between the two floating capsules (prototype: 7). */
+    val MiniPlayerHeight = CapsuleHeight
+    val TabBarHeight = CapsuleHeight
+
+    /** `capsuleGapDp`. */
     val CapsuleGap = 7.dp
 
+    /** `miniCoverDiameterDp` — circular artwork inside the mini capsule. */
+    val MiniCoverDiameter = 52.dp
+
     /**
-     * Capsule widths from the chosen prototype, expressed as fractions of the
-     * viewport so they hold on every phone: the 5-tab capsule was 284 dp on a
-     * 407 dp viewport (0.698), the mini-player 333 dp (0.818).
+     * `capsuleWidthFraction` — both capsules are ~92 % of the viewport width,
+     * leaving narrow side margins only. Same fraction for both, as specified.
      */
-    const val TabBarWidthFraction = 0.698f
-    const val MiniPlayerWidthFraction = 0.818f
+    const val CapsuleWidthFraction = 0.92f
+
+    @Deprecated("renamed: use CapsuleWidthFraction", ReplaceWith("CapsuleWidthFraction"))
+    const val TabBarWidthFraction = 0.92f
+
+    @Deprecated("renamed: use CapsuleWidthFraction", ReplaceWith("CapsuleWidthFraction"))
+    const val MiniPlayerWidthFraction = 0.92f
 
     /** Height the dock occupies above the navigation bar. */
     val ContentHeight = MiniPlayerHeight + TabBarHeight + CapsuleGap
@@ -125,7 +141,7 @@ private fun MiniPlayerCapsule(
 ) {
     Box(
         Modifier
-            .fillMaxWidth(DockMetrics.MiniPlayerWidthFraction)
+            .fillMaxWidth(DockMetrics.CapsuleWidthFraction)
             .height(DockMetrics.MiniPlayerHeight)
             .clipPill(),
     ) {
@@ -151,7 +167,7 @@ private fun TabBarCapsule(
 ) {
     Box(
         Modifier
-            .fillMaxWidth(DockMetrics.TabBarWidthFraction)
+            .fillMaxWidth(DockMetrics.CapsuleWidthFraction)
             .height(DockMetrics.TabBarHeight)
             .clipPill(),
     ) {

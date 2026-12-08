@@ -48,4 +48,9 @@ dependencies {
     implementation(libs.androidx.compose.animation.core)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.datastore.preferences)
+
+    // JVM unit tests for the parts that must be provable without a phone:
+    // the P-001 atlas clip geometry, the QWEA0 token mapping, and the bass
+    // response cap. Plain JUnit, no Robolectric — these assert maths, not views.
+    testImplementation(libs.junit)
 }

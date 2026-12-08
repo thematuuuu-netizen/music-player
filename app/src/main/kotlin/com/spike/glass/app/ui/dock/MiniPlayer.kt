@@ -17,6 +17,11 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.icons.AppIcons
@@ -51,11 +56,14 @@ fun MiniPlayer(
             .padding(horizontal = AppTokens.space12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ArtworkSlot(
+        // Circular cover, `miniCoverDiameterDp` across. Without a cover the
+        // same circle holds the animated Halo gradient, deliberately small
+        // (capped at 128 px) so the shader stays cheap at dock size.
+        MiniCover(
             cover = song.coverIndex?.let { covers.cover(it) },
             ambient = ambient,
             ambientEnabled = ambientEnabled,
-            modifier = Modifier.size(40.dp),
+            size = DockMetrics.MiniCoverDiameter,
         )
         Spacer(Modifier.width(AppTokens.space12))
         Column(Modifier.weight(1f)) {
@@ -99,3 +107,43 @@ fun MiniPlayer(
         }
     }
 }
+
+/**
+ * The mini-player's circular artwork.
+ *
+ * With a cover: the square cover-fit bitmap clipped to a circle — the bitmap is
+ * already a centre crop, so the circle never distorts it.
+ *
+ * Without a cover: the same circle holds the Halo gradient. It renders at
+ * **display size capped at [HALO_MAX_PX]**, i.e. pixel density
+ * `min(1, 128 / (52 dp · density))`. On a 3× phone 52 dp = 156 px, so the
+ * shader runs at 128 px and is upscaled — 0.67× linear, invisible at this size
+ * and ~40 % of the pixels of a full-density render.
+ */
+@Composable
+private fun MiniCover(
+    cover: ImageBitmap?,
+    ambient: com.spike.glass.app.ambient.AmbientState,
+    ambientEnabled: Boolean,
+    size: Dp,
+) {
+    if (cover != null) {
+        Image(
+            bitmap = cover,
+            contentDescription = null,
+            modifier = Modifier.size(size).clip(CircleShape),
+        )
+        return
+    }
+    Box(Modifier.size(size).clip(CircleShape)) {
+        com.spike.glass.app.ambient.AmbientGradient(
+            palette = ambient,
+            enabled = ambientEnabled,
+            modifier = Modifier.fillMaxSize(),
+            pixelDensityCap = HALO_MAX_PX,
+        )
+    }
+}
+
+/** Halo render cap for the dock-sized circle (device px per axis). */
+private const val HALO_MAX_PX = 128

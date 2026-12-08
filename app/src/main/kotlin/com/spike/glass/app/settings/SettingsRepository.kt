@@ -25,8 +25,23 @@ import java.io.IOException
  */
 const val DEFAULT_SHOW_TAB_LABELS = false
 
-/** Bump when [DEFAULT_SHOW_TAB_LABELS] changes; the migration writes then. */
+/**
+ * Migration ladder. Each rung is a default-value change that must reach
+ * existing installs exactly once (P-005). Never reorder or reuse a number;
+ * append only.
+ *
+ *  2 — tab labels default OFF
+ *  3 — glass variant default V3 (the QWEA0/liquidum material path); any
+ *      stored V0–V2 value is upgraded, because those variants no longer have a
+ *      selection lens and would ship the P-002 active/rest swap
+ */
+private const val MIGRATION_VERSION = 3
+
+/** First rung: labels off. */
 private const val LABELS_MIGRATION_VERSION = 2
+
+/** Second rung: force the V3 material path once. */
+private const val VARIANT_MIGRATION_VERSION = 3
 
 private val Context.spikeDataStore: DataStore<Preferences> by preferencesDataStore(name = "spike_settings")
 
@@ -53,11 +68,20 @@ class SettingsRepository(context: Context) {
      */
     suspend fun migrate() {
         store.edit { p ->
-            val done = p[MIGRATIONS] ?: 0
+            var done = p[MIGRATIONS] ?: 0
             if (done < LABELS_MIGRATION_VERSION) {
                 p[SHOW_LABELS] = DEFAULT_SHOW_TAB_LABELS
-                p[MIGRATIONS] = LABELS_MIGRATION_VERSION
+                done = LABELS_MIGRATION_VERSION
             }
+            if (done < VARIANT_MIGRATION_VERSION) {
+                // Rung 3: the old variants (V0–V2) draw no cylindrical lens, so
+                // an upgrade that kept them would show the flat-pill defect the
+                // user reported. Write V3 once; the user may still pick another
+                // value afterwards and it will be respected (marker is set).
+                p[VARIANT] = GlassVariant.V3.name
+                done = VARIANT_MIGRATION_VERSION
+            }
+            p[MIGRATIONS] = done
         }
     }
 
@@ -68,6 +92,7 @@ class SettingsRepository(context: Context) {
                 quality = p[QUALITY].toEnum(GlassQualitySetting.Auto),
                 showTabLabels = p[SHOW_LABELS] ?: false,
                 variant = p[VARIANT].toEnum(GlassVariant.V3),
+
                 showBottomBar = p[SHOW_BOTTOM_BAR] ?: true,
                 ambientGradient = p[AMBIENT_GRADIENT] ?: true,
             )
