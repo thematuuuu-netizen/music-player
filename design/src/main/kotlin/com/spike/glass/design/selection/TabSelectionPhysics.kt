@@ -56,13 +56,30 @@ class TabSelectionPhysics(
     val platterSize: Pair<Double, Double> get() = width to height
 
     /**
-     * Width of the resting pill, as UIKit sizes its tab buttons: wider than
-     * the spacing between tabs, so neighbours overlap (overlap 8·(n−1) for
-     * up to three tabs — physics.dart `_overlap`).
+     * Width of the resting pill, as UIKit sizes its tab buttons: wider than the
+     * spacing between tabs, so neighbours overlap.
+     *
+     * Overlap per tab count, transcribed from liquidum `physics.dart:82-89`
+     * (`_overlap`, `search = false` — this app has no search tab):
+     *
+     * | n | liquidum | note |
+     * |---|---|---|
+     * | 1–3 | `8·(n−1)` | already correct here |
+     * | 4 | `40` | |
+     * | 5+ | `33` | **was 40 — fixed** |
+     *
+     * The old code used `40` for every count above three. With five tabs each
+     * pill was 1.4 dp too wide, and because [tabCenter] derives from the pill
+     * width, every centre was pushed outward from the middle. That is the
+     * "pill oversized vs its capsule" the phone verdict named.
      */
     val pillWidth: Double
         get() {
-            val overlap = if (count <= 3) 8.0 * (count - 1) else 40.0
+            val overlap = when {
+                count <= 3 -> 8.0 * (count - 1)
+                count == 4 -> 40.0
+                else -> 33.0
+            }
             val raw = (width - 2 * inset + overlap) / count
             return raw.coerceIn(0.0, width)
         }

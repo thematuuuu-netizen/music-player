@@ -20,6 +20,40 @@ class TabSelectionPhysicsTest {
             layout(BAR_W, BAR_H, 4)
         }
 
+    /**
+     * liquidum sizes a tab's resting pill by overlapping its neighbours, and the
+     * overlap depends on the tab count (`physics.dart:82-89`): `8·(n−1)` up to
+     * three, `40` at four, `33` at five and above.
+     *
+     * The old `pillWidth` used `40` for every count above three. For this app's
+     * five tabs that made each pill 1.4 dp too wide and pushed every centre
+     * outward from the middle — the "pill oversized vs its capsule" the phone
+     * verdict named. This pins the five-tab case, which the four-tab
+     * [tabLayoutMatchesUITabBar] could not catch.
+     */
+    @Test
+    fun fiveTabOverlapMatchesLiquidum() {
+        val p = TabSelectionPhysics(count = 5, selectedIndex = 2).apply {
+            layout(BAR_W, BAR_H, 5)
+        }
+        // (398 - 2·4 + 33) / 5 = 84.6
+        assertClose(84.6, p.pillWidth, 1e-9, "5-tab pillWidth")
+        // Not the four-tab overlap: using 40 here would give 86.0.
+        assertTrue(
+            "five tabs must use liquidum's 33pt overlap, not 40 " +
+                "(40 would give 86.0, got ${p.pillWidth})",
+            abs(p.pillWidth - 86.0) > 0.1,
+        )
+    }
+
+    /** The four-tab overlap stays liquidum's 40 (regression guard on the fix). */
+    @Test
+    fun fourTabOverlapStillUses40() {
+        val p = makePhysics()
+        // (398 - 8 + 40) / 4 = 107.5
+        assertClose(107.5, p.pillWidth, 1e-9, "4-tab pillWidth")
+    }
+
     /** Runs [physics] at 120 Hz from [from] for [seconds]; returns the end time. */
     private fun run(physics: TabSelectionPhysics, from: Double, seconds: Double): Double {
         var t = from
