@@ -433,5 +433,6 @@ deliberately partial (see below); Step 4's measurable part is done.
 ### First job next cycle
 
 Give the lens something to refract: capture the page content *under* the pill
-before the bar's frost pass, per liquidum's "lens's own capture" option
-(`tab_bar.dart:2427`), instead of feeding it `dockExport`.
+before the bar's frost pass, per liquidum's `_lensOwnCapture` path
+(`tab_bar.dart:2036-2040`, selected by `shareBackdrop` — `:1088-1094`), instead
+of feeding the lens `dockExport`, which is already frosted to sigma 2.9.

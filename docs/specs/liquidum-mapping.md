@@ -39,10 +39,10 @@ So this is a rebuild of the glass behind `GlassBackend`, not a retune.
 | Tab (resting pill) height | `54` pt (`62 − 2·4`) | `physics.dart:41` (`tabHeight`) | 52 dp | set 54 |
 | Lens outgrow when lifted | `8` pt each side | `physics.dart:49` (`liftOutset`) | 0 | add |
 | Tab overlap, n ≤ 2 w/ search, n ≤ 3 | `8 · (n−1)` | `physics.dart:83` | `8·(n−1)` for n≤3 | already correct |
-| **Tab overlap, n = 4** | **`40`** | `physics.dart:87` | **`40` for all n > 3** | **bug** |
-| **Tab overlap, n = 5** | **`33`** | `physics.dart:88` (`_`) | **`40`** | **bug — fix** |
-| Tab overlap, n = 3 w/ search | `20` | `physics.dart:85` | n/a | not needed (no search tab) |
-| Tab overlap, n ≥ 4 w/ search | `22` | `physics.dart:86` | n/a | not needed |
+| **Tab overlap, n = 4** | **`40`** | `physics.dart:86` | **`40` for all n > 3** | **bug** |
+| **Tab overlap, n = 5** | **`33`** | `physics.dart:87` (`_`) | **`40`** | **bug — fix** |
+| Tab overlap, n = 3 w/ search | `20` | `physics.dart:84` | n/a | not needed (no search tab) |
+| Tab overlap, n ≥ 4 w/ search | `22` | `physics.dart:85` | n/a | not needed |
 | Pill width | `(width − hPad + overlap) / count`, clamped to width | `physics.dart:76-80` | same formula, wrong overlap | fixed by the row above |
 | Platter rect | centred, scaled by the platter spring | `physics.dart:770-774` | plain rect | add scale |
 
@@ -76,13 +76,13 @@ lines 1–16):
 | Heavy frost sigma | `2.9` pt | `tab_bar.dart:2111` (`_frostHeavySigma`) |
 | Reduced-transparency frost | `20` pt | `tab_bar.dart:2116` |
 | Frost inset inside the platter | `2` px | `tab_bar.dart:2120` |
-| Lens inner refraction amount | `17.5` | `lens_material.glsl:21` (`kLensInner`) |
-| Lens inner refraction height | `7.0` | `lens_material.glsl:22` |
-| Lens SDR holding tone | `0.97` | `lens_material.glsl:23` |
+| Lens inner refraction amount | `17.5` | `lens_material.glsl:22` (`kLensInner`) |
+| Lens inner refraction height | `7.0` | `lens_material.glsl:23` (`kLensInnerHeight`) |
+| Lens SDR holding tone | `0.97` | `lens_material.glsl:24` (`kLensTone`) |
 | Lens vacuum warp, full lift | `9.0` | `lens_material.glsl:18` (`kWarp`) |
 | Warp height | `36.0` | `lens_material.glsl:19` |
-| Dispersion depth | `14` pt | `lens_material.glsl:29` (`kAberrationDepth`) |
-| Dispersion matrix | `mat2(-1.499, 2.235, 5.925, 0.706)` | `lens_material.glsl:30` |
+| Dispersion depth | `14` pt | `lens_material.glsl:31` (`kAberrationDepth`) |
+| Dispersion matrix | `mat2(-1.499, 2.235, 5.925, 0.706)` | `lens_material.glsl:32` (`kAberration`) |
 | Resting selection re-blur | `2.22` (gaussian, radius 2 at quarter scale) | `lens_material.glsl:36` (`kRestBlur`) |
 | Material fade-in rate | `4×` lift progress | `lens_material.glsl:39` |
 | Ovalization (distance field) | `0.5` | `tab_bar.dart:2409` |
@@ -127,9 +127,16 @@ grey-bordered capsule with a flat grey selection pill* — describes what is dra
 
 Point 3 is the one I got wrong twice before reading it carefully, and it matters
 most: **adding refraction strength will not make refraction appear.** The lens
-needs something with structure to refract. That is why liquidum's lens takes its
-*own* capture option, and why the fill is not the culprit I first guessed
-(`pillFill = 0x29FFFFFF`, 16 % alpha — it does not occlude anything).
+needs something with structure to refract.
+
+liquidum has exactly that switch. `_shareBackdrop` (`tab_bar.dart:1088-1094`)
+chooses between `_sharedCapture` — the bar's own already-frosted capture — and
+`_lensOwnCapture`, described in the code as *"lens's own capture, taken after the
+bar's glass"* (`:2419`), selected at `:2036-2040`. We always take the frosted
+one. That is the difference, and it is a one-line choice in the port.
+
+The fill is not the culprit I first guessed: `pillFill = 0x29FFFFFF`, 16 %
+alpha, which cannot occlude anything.
 
 This changes the shape of the work: the job is to stop **occluding** the material
 and to give rest the correct liquidum material (a blurred tinted sample,
@@ -180,8 +187,8 @@ frame."*
 | Value | liquidum | Source |
 |---|---|---|
 | Atlas margin around each slot | `12` pt | `tab_bar.dart:2472` |
-| Slot width | `pillWidth + 2·margin` | `tab_bar.dart:2468` |
-| Slot pitch | `slot + 2` | `tab_bar.dart:2469` |
+| Slot width | `pillWidth + 2·margin` | `tab_bar.dart:2473` (`_atlasSlot`) |
+| Slot pitch | `slot + 2` | `tab_bar.dart:2474` (`_atlasPitch`) |
 | Re-render trigger | tab/layout change only | `tab_bar.dart:2470-2474` |
 
 **Consequence for this rebuild.** The previous cycle added a per-icon swell
