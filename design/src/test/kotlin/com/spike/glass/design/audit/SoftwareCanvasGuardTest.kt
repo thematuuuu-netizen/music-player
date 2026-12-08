@@ -48,6 +48,16 @@ import java.io.File
 class SoftwareCanvasGuardTest {
 
     /**
+     * Reports what the scan saw through a GitHub workflow command, so the state
+     * is visible in the run's annotations. Test output otherwise lives in the
+     * job log, which is not always reachable from where this is maintained; an
+     * annotation is attached to the commit itself.
+     */
+    private fun report(message: String) {
+        println("::error::P-021 guard: $message")
+    }
+
+    /**
      * The repo root.
      *
      * `design/build.gradle.kts` passes it in as `glass.repoRoot`, because the
@@ -116,8 +126,12 @@ class SoftwareCanvasGuardTest {
 
     @Test
     fun noFileDrawsARuntimeShaderIntoABitmapCanvas() {
+        val files = sourceFiles()
+        val withShaders = files.filter { createsRuntimeShader.containsMatchIn(stripNoise(it.readText())) }
+        report("scanned ${files.size} files, ${withShaders.size} create a RuntimeShader: " +
+            withShaders.joinToString { it.name })
         val offenders = mutableListOf<String>()
-        for (file in sourceFiles()) {
+        for (file in files) {
             val code = stripNoise(file.readText())
             if (!createsRuntimeShader.containsMatchIn(code)) continue
             val hasSoftwareCanvas = softwareCanvas.containsMatchIn(code) && makesBitmap.containsMatchIn(code)
@@ -139,6 +153,7 @@ class SoftwareCanvasGuardTest {
     /** The scan must actually find the current shader sites, or it is blind. */
     @Test
     fun theScanSeesTheShaderThatExists() {
+        report("repo root = ${repoRoot().absolutePath}")
         val withShaders = sourceFiles().filter { createsRuntimeShader.containsMatchIn(stripNoise(it.readText())) }
         assertTrue(
             "Expected at least one file creating a RuntimeShader (HaloGradient.kt). " +
