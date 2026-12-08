@@ -13,6 +13,9 @@ mkdir -p app/src/main/assets/covers
 for f in assets-src/default-covers/cover-*.jpg.b64; do
   base64 -d "$f" > "app/src/main/assets/covers/$(basename "$f" .b64)"
 done
+# cover-01 and cover-03 are split into .partNN chunks (upload size limit):
+cat assets-src/default-covers/cover-01.jpg.b64.part* | base64 -d > app/src/main/assets/covers/cover-01.jpg
+cat assets-src/default-covers/cover-03.jpg.b64.part* | base64 -d > app/src/main/assets/covers/cover-03.jpg
 ```
 
 Then assign covers deterministically to albums/songs, crop square with
