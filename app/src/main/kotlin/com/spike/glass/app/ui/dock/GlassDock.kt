@@ -18,6 +18,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import com.spike.glass.app.ui.glass.CapsuleGlassSpec
+import com.spike.glass.app.ui.glass.Qwea0Capsule
+import com.spike.glass.app.ui.glass.Qwea0Values
 import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.player.PlaybackState
@@ -87,8 +92,17 @@ fun GlassDock(
     onExpand: () -> Unit,
     ambient: com.spike.glass.app.ambient.AmbientState,
     ambientEnabled: Boolean,
+    /** The ONE shared capture of the page behind the dock (set by the shell). */
+    sharedCapture: () -> android.graphics.Bitmap?,
     modifier: Modifier = Modifier,
 ) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val tabCount = AppTab.entries.size
+    val selection = remember(tabCount) { TabSelection(selected?.ordinal ?: 0, tabCount, scope) }
+    // ONE swell value scales the whole tab capsule (P-004): surface + lens +
+    // icons all read selection.platterSwell, so icons can never inflate alone.
+    val swell = selection.platterSwell.floatValue
+
     Box(modifier.fillMaxWidth()) {
         if (runtime.profile.blurSupported) {
             key(backend) { DockWarmup(backend, Modifier.align(Alignment.BottomStart)) }
@@ -101,43 +115,63 @@ fun GlassDock(
                 .padding(top = AppTokens.space2, bottom = AppTokens.space4),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            MiniPlayerCapsule(backend, runtime, covers, playback, onExpand, ambient, ambientEnabled)
+            MiniPlayerCapsule(runtime, covers, playback, onExpand, ambient, ambientEnabled, sharedCapture)
             Box(Modifier.height(DockMetrics.CapsuleGap))
-            TabBarCapsule(backend, runtime, selected, showLabels, onSelect)
+            TabBarCapsule(
+                backend = backend,
+                runtime = runtime,
+                selection = selection,
+                swell = swell,
+                selected = selected,
+                showLabels = showLabels,
+                onSelect = onSelect,
+                sharedCapture = sharedCapture,
+            )
         }
     }
 }
 
 /**
- * One capsule surface. Blur animates toward the tier's value; the tint is
- * fixed from the palette and only moves to matte when blur is off. The
- * recomposition during that tween is bounded to this Box.
+ * One capsule surface, QWEA0 material.
+ *
+ * The material is a draw pass over the **one shared capture** (no per-capsule
+ * capture): [Qwea0Capsule] samples the page capture supplied by
+ * [captureProvider] and runs QWEA0's optic chain — SDF, cylindrical thickness,
+ * refraction, dispersion, symmetric rim lobes, inner shadow. Both capsules use
+ * it, at `capsuleHeightDp = 64`, so the resolved optics are identical.
+ *
+ * Degradation (P-002 keeps the *material*, not the cost): a device without the
+ * lens gets the flat frosted fallback inside the same pass — never a different
+ * pill geometry, never a silently disabled selection.
  */
 @Composable
 private fun CapsuleSurface(
-    backend: GlassBackend,
     runtime: GlassRuntime,
+    captureProvider: () -> android.graphics.Bitmap?,
     modifier: Modifier,
 ) {
-    val look = LocalLook.current
+    val density = LocalDensity.current.density
     val tier by runtime.tier
-    val target = runtime.paramsFor(tier).blurRadius.value
-    val blur by animateFloatAsState(target, tween(300), label = "capsuleBlur")
-    val matte by animateFloatAsState(if (target <= 0f) 1f else 0f, tween(300), label = "capsuleMatte")
-    val spec = look.glass.dockSpec(blur.dp, matte)
-    val surface = remember(backend, spec) { backend.dockSurface(spec) }
-    Box(modifier.then(surface))
+    val lensAllowed = runtime.paramsFor(tier).lens
+    val shortSidePx = with(LocalDensity.current) { DockMetrics.CapsuleHeight.toPx() }
+    val material = remember(shortSidePx) { Qwea0Values.atCapsule(shortSidePx) }
+    val spec = remember(material, lensAllowed) {
+        CapsuleGlassSpec(material = material, lensEnabled = lensAllowed)
+    }
+    // Sampled once per draw, not per capsule: both callers pass the same source.
+    val capture = captureProvider()
+    Qwea0Capsule(spec = spec, capture = capture, modifier = modifier)
 }
 
 @Composable
 private fun MiniPlayerCapsule(
-    backend: GlassBackend,
     runtime: GlassRuntime,
     covers: CoverPool,
     playback: PlaybackState,
     onExpand: () -> Unit,
     ambient: com.spike.glass.app.ambient.AmbientState,
     ambientEnabled: Boolean,
+    sharedCapture: () -> android.graphics.Bitmap?,
 ) {
     Box(
         Modifier
@@ -145,7 +179,7 @@ private fun MiniPlayerCapsule(
             .height(DockMetrics.MiniPlayerHeight)
             .clipPill(),
     ) {
-        CapsuleSurface(backend, runtime, Modifier.matchParentSize())
+        CapsuleSurface(runtime, sharedCapture, Modifier.matchParentSize())
         MiniPlayer(
             covers = covers,
             playback = playback,
@@ -161,20 +195,32 @@ private fun MiniPlayerCapsule(
 private fun TabBarCapsule(
     backend: GlassBackend,
     runtime: GlassRuntime,
+    selection: TabSelection,
+    swell: Float,
     selected: AppTab?,
     showLabels: Boolean,
     onSelect: (AppTab) -> Unit,
+    sharedCapture: () -> android.graphics.Bitmap?,
 ) {
     Box(
         Modifier
             .fillMaxWidth(DockMetrics.CapsuleWidthFraction)
             .height(DockMetrics.TabBarHeight)
-            .clipPill(),
+            .clipPill()
+            // P-004: ONE swell value. The capsule, its glass, the lens and the
+            // icons are all inside this layer, so they scale together and no
+            // part can inflate alone. graphicsLayer = transform only, no
+            // recomposition, no layout.
+            .graphicsLayer {
+                scaleX = swell
+                scaleY = swell
+            },
     ) {
-        CapsuleSurface(backend, runtime, Modifier.matchParentSize())
+        CapsuleSurface(runtime, sharedCapture, Modifier.matchParentSize())
         TabBar(
             backend = backend,
             runtime = runtime,
+            selection = selection,
             selected = selected,
             showLabels = showLabels,
             onSelect = onSelect,

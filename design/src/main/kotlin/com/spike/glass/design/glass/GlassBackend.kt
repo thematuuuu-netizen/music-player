@@ -97,6 +97,38 @@ interface GlassBackend {
 }
 
 /**
+ * The ONE shared backdrop capture of the page behind the floating layer.
+ *
+ * The shell records the page into [bitmap] once per content change (never per
+ * capsule, never per frame). QWEA0's capsule material samples this bitmap; the
+ * QWEA0 port therefore needs no capture of its own, which is the performance
+ * law's "one shared capture" in code.
+ *
+ * Not Compose state on purpose: writing a bitmap into state would schedule
+ * recomposition; consumers read it inside the draw phase only.
+ */
+@Stable
+class SharedCapture {
+    @Volatile
+    var bitmap: android.graphics.Bitmap? = null
+        private set
+
+    /** Device-pixel rect of the page region currently in [bitmap]. */
+    @Volatile
+    var scale: Float = 1f
+        private set
+
+    fun publish(source: android.graphics.Bitmap, captureScale: Float) {
+        bitmap = source
+        scale = captureScale
+    }
+
+    fun release() {
+        bitmap = null
+    }
+}
+
+/**
  * گرم‌کردن شیدر بلور و لنز: چند فریم، با alpha تقریباً صفر و در ناحیه داک.
  * اثر واقعی را با FrameTimingMetric اولین تعامل (با و بدون این) بسنج.
  */
