@@ -347,5 +347,9 @@ Full per-phase reports with the 13-item audit: `docs/phase-reports.md`.
 - [x] Open audit item closed: 38 raw `dp` literals folded into `AppTokens`
   geometry (`ef13d71`, fixed import `8070a02`); `grep` for a literal `dp`
   outside token definitions in `ui/*.kt` now returns zero hits.
-- [ ] Drawer destinations Folders / Playing queue / Equalizer / Listening
-  stats / Scan media / About / Donate are listed but disabled ("Soon").
+- [x] Drawer destinations Playing queue (`83f25f9`) and About (`c608f0a`)
+  are real pages.
+- [ ] Drawer destinations Folders / Equalizer / Listening stats / Scan media
+  / Donate are still listed but disabled ("Soon") — not implemented.
+- [x] Favourites are real in-memory state (`a42077c`); Favorites page lists
+  liked ids. Persistence across launches is not built yet.
