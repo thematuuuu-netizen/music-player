@@ -353,3 +353,36 @@ Full per-phase reports with the 13-item audit: `docs/phase-reports.md`.
   / Donate are still listed but disabled ("Soon") — not implemented.
 - [x] Favourites are real in-memory state (`a42077c`); Favorites page lists
   liked ids. Persistence across launches is not built yet.
+
+## Session 2026-12-08 (third) — CORRECTION PROMPT (phone verdict)
+
+Branch `arena/0ba8fb49-music-player`. Receipt at start:
+`git rev-parse HEAD` = `a5e18bbf48eed60c0112b1b1275e342561089e07` = remote
+`refs/heads/arena/0ba8fb49-music-player` ✓, tree `87a5f08…`, clean tree ✓.
+The workspace was behind the remote (user's own skill + asset commits); it was
+fast-forwarded with `git reset --hard origin/arena/…` — no local work lost,
+everything below is built on top of it.
+
+Skill availability (KNOWN-PITFALLS §0): all 14 design skill folders exist but
+each contains **only** `SKILL.md` — no `references/` folders. Per §0 those
+skills are therefore *partially* present: their distilled rules are readable and
+were read, but their reference files are absent and this report says so instead
+of pretending a full skill was followed.
+
+- [x] Phase 1 — covers and library.
+  - Decoded `assets-src/default-covers/` into `app/src/main/assets/covers/`
+    (chunked 01/03 concatenated before decoding). **All 7 SHA-256 values match
+    the manifest exactly** (4a8d1567…, 4063a1a1…, aaa51856…, aedd889c…,
+    8973b737…, a1860a2c…, bf1051fb…); sizes 2102779/110502/1028942/257878/
+    358664/252586/260522 bytes.
+  - Library is **exactly 50 songs** (`SONG_COUNT = 50`), 12 albums, 18 artists.
+  - **Exactly 7 songs carry a cover** (ids 3, 9, 16, 22, 30, 38, 45 → cover-01…07,
+    an explicit table, not a modulus); the other **43 have none**.
+  - `CoverArt.kt`: bitmaps decoded once, centre `Rect` cover-fit crop to a square
+    (never stretched), capped at 1024 px, display-sized at 900 px for the
+    300 dp Now Playing slot at 3×.
+  - Palette extraction per cover already exists (`CoverPaletteCache`, keyed by
+    cover index, 30×30 sample, cached) and now runs on the real covers.
+  - Commits: `3d54e36`, `7ba8d35`, `ea8a823`. CI build **48097100541 → failure**
+    (private constructor, missing import, `AVATAR_DP` removed) → fixed →
+    `ea8a823` build **success**.
