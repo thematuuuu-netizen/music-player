@@ -127,10 +127,10 @@ private fun ComponentSection(covers: CoverPool, look: AppLook) {
         SearchPreview(look)
         SectionLabel("Grouped rows")
         SettingsGroup {
-            ToggleRow("Show tab labels", true, showDivider = true) {}
-            ToggleRow("Ambient gradient", false, showDivider = true) {}
-            OptionRow("Balanced", "Medium frost", selected = true, showDivider = true) {}
-            OptionRow("Lite", "Small frost", selected = false, showDivider = true) {}
+            ToggleRow("Show tab labels", true, showDivider = true, onCheckedChange = {})
+            ToggleRow("Ambient gradient", false, showDivider = true, onCheckedChange = {})
+            OptionRow("Balanced", "Medium frost", selected = true, showDivider = true, onClick = {})
+            OptionRow("Lite", "Small frost", selected = false, showDivider = true, onClick = {})
             ActionRow("Folders", AppIcons.Folder, showDivider = true, onClick = {}, trailing = "Soon", enabled = false)
             ActionRow("Settings", AppIcons.Settings, showDivider = false, onClick = {})
         }
