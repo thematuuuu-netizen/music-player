@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
@@ -82,11 +83,9 @@ fun GlassIconButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.945f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 640f),
-        label = "buttonPress",
-    )
+    // QWEA0/liquidum press feel: liquidum's swell + scale springs for this
+    // exact size (see GlassPress.kt), read only inside graphicsLayer.
+    val (pressScale, wash) = rememberGlassPressScale(spec.size, pressed)
     val rim by animateColorAsState(
         targetValue = if (pressed) spec.rimPressed else spec.rim,
         label = "buttonRim",
@@ -96,11 +95,14 @@ fun GlassIconButton(
         modifier
             .size(spec.size)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = pressScale
+                scaleY = pressScale
             }
             .clip(spec.shape)
             .background(spec.fill, spec.shape)
+            .drawBehind {
+                if (wash > 0.004f) drawCircle(Color.White.copy(alpha = 0.10f * wash))
+            }
             .border(Dp.Hairline, rim, spec.shape)
             .clickable(
                 interactionSource = interaction,

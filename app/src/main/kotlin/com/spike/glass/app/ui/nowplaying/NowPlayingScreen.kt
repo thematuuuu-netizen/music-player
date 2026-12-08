@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -342,11 +343,7 @@ private fun PlayButton(playback: PlaybackState, spec: GlassButtonSpec) {
     val look = LocalLook.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.945f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 640f),
-        label = "playPress",
-    )
+    val (scale, wash) = rememberGlassPressScale(spec.size, pressed)
     val fill by animateColorAsState(
         targetValue = if (pressed) look.accent.copy(alpha = 0.22f) else spec.fill,
         label = "playFill",
@@ -355,6 +352,9 @@ private fun PlayButton(playback: PlaybackState, spec: GlassButtonSpec) {
         Modifier
             .size(spec.size)
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .drawBehind {
+                if (wash > 0.004f) drawCircle(Color.White.copy(alpha = 0.10f * wash))
+            }
             .clip(spec.shape)
             .background(fill, spec.shape)
             .border(Dp.Hairline, spec.rim, spec.shape)
