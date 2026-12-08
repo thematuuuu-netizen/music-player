@@ -19,22 +19,21 @@ tests pass, nothing more.
 | Cylindrical edge refraction over the captured glass, never a flat fill | **shader shipped** (`uBevel`, `uRefract`, `uDispersion`), unverified on device | `qwea0/Qwea0Capsule.kt` AGSL |
 | No press wash | **done** — removed, plus its dead state | `git show 31a6e42` |
 | Capsule, icons, pill share ONE swell | **done** — one `graphicsLayer` on the capsule layer | `GlassDock.TabBarCapsule` |
-| Icon enlarges only when the awakened selection passes over it under touch | **done in physics + tested**; not yet drawn from the atlas | `TabSelectionPhysics.iconEnlargement` |
+| Icon enlarges only when the awakened selection passes over it under touch | **drawn** — atlas re-records on 6 quantised levels | `TabBar.drawTabAtlas`, `TabSelectionPhysics.iconEnlargement` |
 | Capsule motion opposite icon enlargement | **done in physics + tested** | `TabSelectionPhysics.capsuleSwell` |
 | Capsules pill/cylinder per tokens | done | `DockMetrics` + `DockMetricsTest` |
 | Five icon tabs, Songs centred | done (ordinal 2 of 5) | `AppTab` |
 | Mini cover circular per token | done | `DockMetrics.MiniCoverDiameter` |
-| No-cover → animated Halo in the same circle | done, render capped at 128 px | `MiniPlayer.MiniCover` |
+| No-cover → animated Halo in the same circle | done; draws on the hardware canvas (128 px bitmap cap removed with the crash fix) | `MiniPlayer.MiniCover`, `HaloGradient.HaloRenderer` |
 | Stored-settings migration on upgrade | **done + upgrade-path tested** | `MigrationsTest` |
 | P-001 … P-005, P-011 | see the report | — |
 
 ## Still owed before this phase can be called finished
 
-1. **Icon enlargement is computed but not drawn.** The tab atlas is recorded
-   once per geometry change, so a per-frame scale cannot be baked into it. It
-   needs the icons moved out of the baked atlas into a draw-phase pass (or a
-   re-record keyed on the enlargement). The physics value and its tests are
-   already there; only the draw is missing.
+1. ~~Icon enlargement is computed but not drawn.~~ **Fixed.** `TabBar` observes
+   `iconSwell` through `snapshotFlow`, quantises it to six levels and bakes the
+   scale into the atlas; a drag costs a handful of re-records, not one per
+   frame. Not yet seen on a phone — the drag is still owed device evidence.
 2. **No device evidence at all.** Every visual claim above is code reading.
 3. **Bass pipeline does not exist.** `bass.bandHz` / `fftSize` / `smoothing` /
    `brightnessCapPercent` have no producer — no `Visualizer`, no FFT. Phase 5

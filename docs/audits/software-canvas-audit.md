@@ -257,3 +257,81 @@ phase-2 and crash-cycle reports require, against today's code.
 
 Nothing else in the requirements list is silently omitted; the three deferred
 rows name their phase.
+
+---
+
+# 8. Step 4 — everything older than the repo-rules update, audited
+
+The rules changed mid-project, so this is the sweep of everything promised
+*before* that: the original master prompt, the Phase 1–2 acceptance criteria,
+the protection rules, and the open items carried across cycles. Each row is a
+requirement, its status now, and where it lives. `file:line` unless a commit is
+the only honest reference.
+
+Statuses: **done** (code + a test or a proven mechanism), **broken** (was claimed,
+isn't true), **missing** (never built), **deferred** (belongs to a later phase,
+named).
+
+## 8.1 Phase 1 — the shell
+
+| Requirement | Status | Where |
+|---|---|---|
+| One app, one launcher icon, one APK | done | `app/build.gradle.kts:24-36` — `release` is the only build type |
+| Dock with five tabs, Songs centred | done | `AppTab`, `GlassDock` |
+| QWEA0 capsule material on the dock | done (device-unverified) | `design/.../qwea0/Qwea0Capsule.kt` |
+| Settings persistence + upgrade migration | done + tested | `MigrationsTest`, `:app` tests now run in CI |
+| Performance law (no per-frame raster/atlas) | done | `docs/specs/performance.md`, quantised atlas |
+| Crash captured for the next phone run | done, kept | `CrashCapture.kt`, first line of `MainActivity.onCreate` |
+| Gate script blocks known pitfalls | done | `scripts/check-pitfalls.sh`, 24 checks |
+
+## 8.2 Phase 2 — dock capsules, selection lens, labels
+
+| Requirement | Status | Where |
+|---|---|---|
+| Selection entirely liquidum (motion, wake, lens, refraction) | done, device-unverified | `design/.../selection/TabSelectionPhysics.kt` |
+| Capsule base + button glass QWEA0, values per token file | done | `Qwea0ValuesTest` pins the numbers |
+| Atlas clipped to the pill in every state | model proven | `SelectionAtlasClipTest` |
+| ONE selection material in motion and at rest | done | `BackdropBackend.pillActive` (P-002) |
+| **Icon enlarges only under touch, and is actually drawn** | **was broken → fixed this cycle** | `TabBar.kt` `quantisedScales` + `drawTabAtlas(scales)` |
+| Capsule motion opposite icon enlargement | done in physics | `TabSelectionPhysics.capsuleSwell` |
+| `ICON_FALLOFF` comment described the behaviour correctly | **was broken → corrected** | `SelectionValues.kt` — neighbours are outside the falloff at rest (`spacing/pill ≈ 0.87 > 0.75`) |
+| No-cover Halo in the dock circle | **was crashing → fixed** | `HaloGradient.kt`, see §1–§4 |
+| `halo.pixelDensity` token applied | **was dangling → removed** | `design-tokens.json`, `HaloTokens` |
+| `:app` unit tests run in CI | **was missing → wired** | `design/build.gradle.kts` task edge |
+| Labels migration | done, device-unverified | `TabBar.drawTabAtlas` |
+| No press wash | done | commit `31a6e42` |
+
+## 8.3 Protection rules
+
+| Rule | Status | Where |
+|---|---|---|
+| Never edit `.github/workflows/` | held — two workflow files, both untouched by this cycle | `git log -- .github/workflows/` |
+| Save-as-you-go: commit **and** push after every step | held this cycle (11 commits, all pushed) | `git log c81363d..HEAD` |
+| One fix per commit, message names site + mechanism | held | each message names the file and the mechanism |
+| One installable app only | held | `app/build.gradle.kts` |
+| No "fixed on device" claims without a phone retest | held — every claim here is code or CI | this file |
+| Do not start Phase 3 | held | no Phase 3 work in this cycle's commits |
+| Approved look/numbers unchanged | held, except the Halo cap removal recorded in §4 | `design-tokens.json` diff is one deleted line |
+
+## 8.4 Open items carried in, and where they went
+
+| Item | Status | Where |
+|---|---|---|
+| R8 `mapping.txt` unreadable to users (trace is obfuscated) | **deferred — needs your one-line workflow edit** | §7 of this file |
+| Bass pipeline (`bass.bandHz`, `fftSize`, `smoothing`, `brightnessCapPercent`) has no producer | **deferred to Phase 5** — no `Visualizer`, no FFT exists; not half-built | `docs/acceptance/phase-2.md` |
+| Device evidence for every Phase 2 visual claim | **owed by you, not claimable here** | this cycle ends at the phone retest |
+| `SelectionAtlasClipTest` is geometry only | known limit, unchanged | test KDoc |
+| `AgslSyntaxTest` cannot see `:app` shaders | **closed** — the P-021 guard scans `:app` | `SoftwareCanvasGuardTest` |
+
+## 8.5 What this cycle could not do, stated plainly
+
+1. **I cannot read CI job logs.** `gh run view --log` and the test-report
+   artifact both redirect to `productionresultssa13.blob.core.windows.net`, which
+   this environment cannot reach. Everything asserted about CI here comes from
+   *check-run annotations* (`api.github.com`), which do reach me — that is why the
+   guard reports through `::notice::`, and why the run conclusions below are
+   read from the API rather than from a log.
+2. **No local JDK.** No commit in this cycle was compiled locally. Every
+   compile claim is a green CI run at that exact SHA, linked in §9.
+3. **No phone.** The crash fix is not verified on hardware. The cycle ends where
+   it must: you install the APK and launch it.
