@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +66,7 @@ import com.spike.glass.design.quality.GlassRuntime
 import com.spike.glass.design.quality.TierParams
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Icon-only tab bar with the liquidum selection system
@@ -116,7 +118,36 @@ fun TabBar(
     var atlasKey by remember { mutableStateOf(0) }
     var rowSize by remember { mutableStateOf(IntSize.Zero) }
 
-    fun recordAtlases(widthPx: Int, heightPx: Int, labels: Boolean) {
+    /**
+     * Per-tab enlargement as baked into the atlas, quantised to
+     * [ENLARGEMENT_STEPS] levels.
+     *
+     * The physics returns a continuous 0…1 per tab, updated every frame while a
+     * finger is down. Baking that into the atlas means re-recording the atlas,
+     * and re-recording per frame is exactly the "raster/atlas heaviness" the
+     * performance law forbids. Quantising turns a whole drag into a handful of
+     * recordings; the steps are small enough that the growth still reads as
+     * continuous.
+     *
+     * It is observed through `snapshotFlow`, not read in composition: reading the
+     * per-frame swell directly would recompose this row on every frame of a drag
+     * just to discover the quantised value had not changed.
+     */
+    val quantisedScales = remember { mutableStateOf(List(count) { 0f }) }
+    LaunchedEffect(selection, count) {
+        snapshotFlow {
+            List(count) { i ->
+                val raw = selection.iconEnlargement(i)
+                if (raw <= 0f) 0f else (raw * ENLARGEMENT_STEPS).roundToInt() / ENLARGEMENT_STEPS.toFloat()
+            }
+        }
+            .distinctUntilChanged()
+            .collect { quantisedScales.value = it }
+    }
+    val scales = quantisedScales.value
+    val enlargementKey = scales.fold(0) { acc, v -> acc * 7 + (v * ENLARGEMENT_STEPS).roundToInt() }
+
+    fun recordAtlases(widthPx: Int, heightPx: Int, labels: Boolean, scales: List<Float>) {
         val size = IntSize(widthPx, heightPx)
         val pxPerDp = density.density
         fun DrawScope.drawAtlas(selectedStyle: Boolean) {
@@ -130,6 +161,7 @@ fun TabBar(
                 painters = painters,
                 textMeasurer = textMeasurer,
                 pxPerDp = pxPerDp,
+                scales = scales,
             )
         }
         val recordDensity = Density(pxPerDp, density.fontScale)
@@ -139,13 +171,14 @@ fun TabBar(
 
     LaunchedEffect(selected) { selection.select(selected?.ordinal ?: 0) }
 
-    LaunchedEffect(rowSize, showLabels, look.dark) {
+    LaunchedEffect(rowSize, showLabels, look.dark, enlargementKey) {
         if (rowSize == IntSize.Zero) return@LaunchedEffect
         val key = ((rowSize.width * 31 + rowSize.height) * 31 +
-            (if (showLabels) 7 else 0) * 13 + (if (look.dark) 1 else 0))
+            (if (showLabels) 7 else 0) * 13 + (if (look.dark) 1 else 0)) * 31 +
+            enlargementKey
         if (key != atlasKey) {
             atlasKey = key
-            recordAtlases(rowSize.width, rowSize.height, showLabels)
+            recordAtlases(rowSize.width, rowSize.height, showLabels, scales)
         }
     }
 
@@ -332,6 +365,13 @@ private fun DrawScope.drawTabAtlas(
     painters: List<Painter>,
     textMeasurer: TextMeasurer,
     pxPerDp: Float,
+    /**
+     * Per-tab enlargement 0…1 from the physics, already quantised by the caller.
+     * Drawn as an icon-scale multiplier: 0 at rest, non-zero only while a finger
+     * carries the awakened lens over that icon (P-013). The capsule reads the
+     * same value mirrored, so the two can never disagree (P-004).
+     */
+    scales: List<Float>,
 ) {
     val tint = if (selectedStyle) look.accent else look.secondary
     val labelStyle = if (selectedStyle) look.tabLabelSelected else look.tabLabel
@@ -341,9 +381,12 @@ private fun DrawScope.drawTabAtlas(
         val label = if (labels) textMeasurer.measure(tab.label, labelStyle) else null
         val labelH = (label?.size?.height ?: 0).toFloat()
         val top = (size.height - iconPx - labelH) / 2f
-        translate(cx - iconPx / 2f, top) {
+        // Grow about the icon's own centre so the label never shifts.
+        val scale = 1f + IconGrowthAtFullSwell * (scales.getOrElse(i) { 0f })
+        val drawPx = iconPx * scale
+        translate(cx - drawPx / 2f, top + iconPx / 2f - drawPx / 2f) {
             with(painters[i]) {
-                draw(androidx.compose.ui.geometry.Size(iconPx, iconPx), colorFilter = ColorFilter.tint(tint))
+                draw(androidx.compose.ui.geometry.Size(drawPx, drawPx), colorFilter = ColorFilter.tint(tint))
             }
         }
         if (label != null) {
@@ -351,3 +394,20 @@ private fun DrawScope.drawTabAtlas(
         }
     }
 }
+
+/**
+ * How much an icon grows when the awakened lens sits directly over it, at the
+ * physics' full enlargement of 1. Liquidum grows the icon under the finger and
+ * lets the capsule give way; 18 % reads as a response to touch without a bounce.
+ * Only reachable while a finger is down — the physics returns 0 otherwise, so a
+ * programmatic selection cannot inflate anything (P-013).
+ */
+private const val IconGrowthAtFullSwell = 0.18f
+
+/**
+ * Quantisation levels for the enlargement baked into the tab atlas. Each level
+ * costs one atlas re-record, so this is the knob that keeps a drag cheap: 6
+ * levels means the atlas is re-recorded at most a handful of times per gesture
+ * instead of every frame (performance law: no raster/atlas heaviness).
+ */
+private const val ENLARGEMENT_STEPS = 6f

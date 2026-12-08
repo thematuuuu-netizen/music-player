@@ -60,8 +60,13 @@ internal object SelectionValues {
     /**
      * How far the lens's influence reaches, in pill widths. An icon whose centre
      * is closer than this to the lens centre grows; past it the icon is at rest.
-     * 0.75 means the two neighbours of the lensed tab are inside the falloff at
-     * rest, which is what makes a drag read as a wave passing over the row.
+     *
+     * Neighbours are **not** inside the falloff at rest: a five-tab row at
+     * 360–420 dp has `spacing / pillWidth ≈ 0.87`, above 0.75, so only the tab
+     * under the lens can grow, and the two neighbours join in only while a drag
+     * carries the lens between them. That is the intended read — the wave has a
+     * single crest, not a swell over half the row — but the earlier wording
+     * claimed the opposite; corrected in the Phase-2 audit.
      */
     const val ICON_FALLOFF = 0.75
 

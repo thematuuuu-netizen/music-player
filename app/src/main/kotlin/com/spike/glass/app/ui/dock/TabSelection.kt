@@ -57,8 +57,10 @@ class TabSelection(
 
     /**
      * Per-tab icon enlargement, 0…1. Written once per frame tick from the
-     * physics; the atlas draw reads it. Only non-zero while a finger is down
-     * and the awakened lens is over that icon (P-013).
+     * physics. `TabBar` observes it through `snapshotFlow` and bakes the
+     * quantised value into the tab atlas, so this per-frame value never drives
+     * recomposition. Only non-zero while a finger is down and the awakened lens
+     * is over that icon (P-013).
      */
     val iconSwell = kotlin.collections.List(5) { mutableFloatStateOf(0f) }
 

@@ -198,6 +198,38 @@ that produced it.
 - Also: a shader failure on the first frame is invisible to `assemble`, to JVM
   tests and to R8. Every new shader needs the lexical guard plus one phone run.
 
+### P-021 RuntimeShader drawn into a software canvas — launch crash
+- Symptom: fresh install, tap the icon, the process exits before any frame is
+  presented. Same symptom as P-020, so P-020's fix did not stop it.
+- Exact exception (device trace, POCO X6 Pro):
+  `java.lang.IllegalArgumentException: Software rendering doesn't support
+  RuntimeShader` at `android.graphics.BaseCanvas.throwIfHasHwFeaturesInSwMode`
+  ← `BaseCanvas.drawRect` ← `Canvas.drawRect`, then R8-renamed frames.
+- Proven mechanism: `HaloGradient.render()` created a `RuntimeShader`, assigned
+  it to `Paint.shader`, and called `Canvas(bmp).drawRect(...)` where
+  `bmp = Bitmap.createBitmap(...)`. A `Canvas` built from a `Bitmap` is a
+  **software** canvas; Android throws for hardware-only features on it. The dock
+  composes the no-cover mini player on the first frame (song 0 has no cover), so
+  this ran while drawing frame one.
+- Sites found by the full audit (`docs/audits/software-canvas-audit.md`): **one**
+  crashing site — the Halo offscreen render. The QWEA0 capsule and the Kyant
+  backdrop path use `RenderEffect`/`GraphicsLayer` and cannot produce this; the
+  other two `Canvas(bitmap)` sites (`CoverArt`, `CoverPaletteCache`) draw no
+  shader. 12 shader/effect sites were audited in total.
+- Rule: a `RuntimeShader` may only be drawn on a **hardware-accelerated**
+  canvas. Never into `Canvas(Bitmap)`, a `Picture`, or any CPU raster target.
+  In Compose, draw it with `ShaderBrush` inside a `DrawScope` (hardware window
+  canvas) or apply it as a `RenderEffect` on a `GraphicsLayer`. This is what
+  QWEA0 (`renderNode.setRenderEffect`) and Kyant (`RenderEffect` chain) do; the
+  one place we diverged was the Halo, and it crashed.
+- Check: **auto** — `SoftwareCanvasGuardTest` in `:design`
+  (`test-design.yml`) scans `:app` + `:design` sources and fails when a file both
+  creates a `RuntimeShader` and rasterises into a bitmap canvas. Self-tests prove
+  it catches the shipped pattern and accepts the fixed one, and it fails rather
+  than skipping if it cannot find the sources.
+- Not covered: a shader created in one file and drawn in another, or a software
+  canvas reached through a third-party library. Those need the manual audit.
+
 ## 5. Process
 - Work phase by phase, foundation to facade. Finish, audit, commit,
   push and report one phase before the next. A phase with a failed
