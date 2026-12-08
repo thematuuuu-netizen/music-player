@@ -23,10 +23,12 @@ internal object Spike {
 
     const val TAG_SONGS_LIST = "songs_list"
     const val TAG_ARTISTS_GRID = "artists_grid"
-    const val TAG_SETTINGS_LIST = "settings_list"
     const val TAG_TAB_SONGS = "tab_songs"
     const val TAG_TAB_ARTISTS = "tab_artists"
-    const val TAG_TAB_SETTINGS = "tab_settings"
+    // Settings moved to the drawer; the tab row is now the five product tabs.
+    const val TAG_TAB_ALBUMS = "tab_albums"
+    const val TAG_TAB_PLAYLISTS = "tab_playlists"
+    const val TAG_TAB_FAVORITES = "tab_favorites"
 
     const val WAIT_MS = 10_000L
 
@@ -136,6 +138,8 @@ internal fun MacrobenchmarkScope.switchTo(tabTag: String, contentTag: String) {
 internal fun MacrobenchmarkScope.tabRound() {
     switchTo(Spike.TAG_TAB_ARTISTS, Spike.TAG_ARTISTS_GRID)
     switchTo(Spike.TAG_TAB_SONGS, Spike.TAG_SONGS_LIST)
-    switchTo(Spike.TAG_TAB_SETTINGS, Spike.TAG_SETTINGS_LIST)
+    switchTo(Spike.TAG_TAB_ALBUMS, "albums_list")
+    switchTo(Spike.TAG_TAB_PLAYLISTS, "playlists_list")
+    switchTo(Spike.TAG_TAB_FAVORITES, "favorites_list")
     switchTo(Spike.TAG_TAB_SONGS, Spike.TAG_SONGS_LIST)
 }

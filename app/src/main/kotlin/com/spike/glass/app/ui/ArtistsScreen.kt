@@ -24,36 +24,44 @@ import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.Artist
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
 
-/** گرید ساده با آواتار دایره‌ای از پیش‌ماسک‌شده؛ بدون شیشه و بدون clip در زمان draw. */
+/** Artists grid: pre-masked circular avatars, no glass, no clip at draw time. */
 @Composable
 fun ArtistsScreen(
     state: LazyGridState,
     covers: CoverPool,
     contentPadding: PaddingValues,
+    onArtistClick: (Artist) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(112.dp),
         state = state,
         contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(AppTokens.space8),
+        verticalArrangement = Arrangement.spacedBy(AppTokens.space16),
         modifier = modifier.fillMaxSize().testTag("artists_grid"),
     ) {
-        item(key = "title", span = { GridItemSpan(maxLineSpan) }, contentType = "title") { PageHeader("Artists") }
+        item(key = "title", span = { GridItemSpan(maxLineSpan) }, contentType = "title") {
+            PageHeader("Artists")
+        }
         items(SyntheticLibrary.artists, key = { it.id }, contentType = { "artist" }) { artist ->
-            ArtistCell(artist, covers)
+            ArtistCell(artist, covers, onClick = { onArtistClick(artist) })
         }
     }
 }
 
 @Composable
-private fun ArtistCell(artist: Artist, covers: CoverPool) {
+private fun ArtistCell(artist: Artist, covers: CoverPool, onClick: () -> Unit) {
     val look = LocalLook.current
     Column(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 4.dp),
+        Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+            .plainClickable(label = artist.name, onClick = onClick)
+            .padding(horizontal = AppTokens.space4),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(
@@ -66,7 +74,7 @@ private fun ArtistCell(artist: Artist, covers: CoverPool) {
             style = look.artistName,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier.padding(top = AppTokens.space8),
         )
     }
 }

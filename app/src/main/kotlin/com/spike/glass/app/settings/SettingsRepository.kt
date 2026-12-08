@@ -23,9 +23,13 @@ private val Context.spikeDataStore: DataStore<Preferences> by preferencesDataSto
 data class SpikeSettings(
     val quality: GlassQualitySetting = GlassQualitySetting.Auto,
     val showTabLabels: Boolean = false,
-    // FIX 1 (test-only default): launch the liquidum V3 path. The Settings
-    // variant picker still overrides this once the user picks a value.
+    // Test default: launch the liquidum V3 path. The Settings variant picker
+    // still overrides this once the user picks a value.
     val variant: GlassVariant = GlassVariant.V3,
+    /** Navigation bar under the dock; part of the Apple Music layout. */
+    val showBottomBar: Boolean = true,
+    /** Whether the ambient gradient is drawn behind Now Playing / lyrics. */
+    val ambientGradient: Boolean = true,
 )
 
 class SettingsRepository(context: Context) {
@@ -37,7 +41,9 @@ class SettingsRepository(context: Context) {
             SpikeSettings(
                 quality = p[QUALITY].toEnum(GlassQualitySetting.Auto),
                 showTabLabels = p[SHOW_LABELS] ?: false,
-                variant = p[VARIANT].toEnum(GlassVariant.V3),  // FIX 1 test default
+                variant = p[VARIANT].toEnum(GlassVariant.V3),
+                showBottomBar = p[SHOW_BOTTOM_BAR] ?: true,
+                ambientGradient = p[AMBIENT_GRADIENT] ?: true,
             )
         }
         .distinctUntilChanged()
@@ -54,12 +60,28 @@ class SettingsRepository(context: Context) {
         store.edit { it[VARIANT] = value.name }
     }
 
+    suspend fun setShowBottomBar(value: Boolean) {
+        store.edit { it[SHOW_BOTTOM_BAR] = value }
+    }
+
+    suspend fun setAmbientGradient(value: Boolean) {
+        store.edit { it[AMBIENT_GRADIENT] = value }
+    }
+
     private companion object {
         val QUALITY = stringPreferencesKey("glass_quality")
         val SHOW_LABELS = booleanPreferencesKey("show_tab_labels")
         val VARIANT = stringPreferencesKey("glass_variant")
+        val SHOW_BOTTOM_BAR = booleanPreferencesKey("show_bottom_bar")
+        val AMBIENT_GRADIENT = booleanPreferencesKey("ambient_gradient")
     }
 }
 
+/**
+ * Unknown or absent stored values fall back to the default. This is
+ * deliberately explicit: changing a default in code is not a migration
+ * (the V4 "labels ON / flat pill after update" bug), so defaults here are
+ * only read when the key was never written.
+ */
 private inline fun <reified E : Enum<E>> String?.toEnum(default: E): E =
     enumValues<E>().firstOrNull { it.name == this } ?: default

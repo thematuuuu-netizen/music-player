@@ -1,14 +1,21 @@
 package com.spike.glass.app
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -22,21 +29,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.rememberCoverPool
+import com.spike.glass.app.player.MockPlayhead
+import com.spike.glass.app.player.PlaybackState
 import com.spike.glass.app.settings.SettingsRepository
 import com.spike.glass.app.settings.SpikeSettings
 import com.spike.glass.app.theme.AppTheme
+import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
+import com.spike.glass.app.ui.AlbumsScreen
 import com.spike.glass.app.ui.AppTab
 import com.spike.glass.app.ui.ArtistsScreen
+import com.spike.glass.app.ui.FavoritesScreen
+import com.spike.glass.app.ui.HomeScreen
+import com.spike.glass.app.ui.MusicDrawer
+import com.spike.glass.app.ui.PlaylistsScreen
 import com.spike.glass.app.ui.SettingsScreen
 import com.spike.glass.app.ui.SongsScreen
+import com.spike.glass.app.ui.TransientMessage
+import com.spike.glass.app.ui.plainClickable
 import com.spike.glass.app.ui.dock.DockMetrics
 import com.spike.glass.app.ui.dock.GlassDock
+import com.spike.glass.app.ui.nowplaying.NowPlayingHost
+import com.spike.glass.app.ui.nowplaying.NowPlayingScreen
+import com.spike.glass.app.ui.nowplaying.SheetScaffold
 import com.spike.glass.app.ui.rememberSettingsScroll
+import com.spike.glass.app.ui.rememberTransient
 import com.spike.glass.design.glass.rememberGlassBackend
 import com.spike.glass.design.quality.rememberGlassRuntime
 import kotlinx.coroutines.launch
@@ -56,6 +79,9 @@ fun GlassSpikeApp(repository: SettingsRepository, launch: SpikeLaunchConfig) {
     }
 }
 
+/** Page state: Home when no tab is selected; Settings opened from the drawer. */
+private enum class Page { Home, Settings }
+
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, launch: SpikeLaunchConfig) {
@@ -67,35 +93,47 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     val runtime = rememberGlassRuntime(setting = settings.quality, forcedTier = launch.forcedTier)
     val glassSource = remember(backend) { backend.glassSource() }
 
-    // حالت هر تب بالاتر از when(tab) نگه داشته می‌شود؛ تب مخفی هیچ چیزی compose نمی‌کند.
-    var tab by rememberSaveable { mutableStateOf(launch.startTab ?: AppTab.Songs) }
-    var query by rememberSaveable { mutableStateOf("") }
+    var page by rememberSaveable { mutableStateOf(Page.Home) }
+    var tab by rememberSaveable { mutableStateOf(launch.startTab) }
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var nowPlayingOpen by rememberSaveable { mutableStateOf(false) }
+    var queueOpen by rememberSaveable { mutableStateOf(false) }
+    var lyricsOpen by rememberSaveable { mutableStateOf(false) }
+    val message = rememberTransient()
+
     val songsState = rememberLazyListState()
     val artistsState = rememberLazyGridState()
+    val homeState = rememberLazyListState()
+    val albumsState = rememberLazyListState()
+    val playlistsState = rememberLazyListState()
+    val favoritesState = rememberLazyListState()
     val settingsScroll = rememberSettingsScroll()
     val covers = rememberCoverPool()
+    val playback = remember { PlaybackState() }
+    MockPlayhead(playback)
 
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val pagePadding = PaddingValues(top = top + 8.dp, bottom = DockMetrics.ContentHeight + bottom + 8.dp)
+    val pagePadding = PaddingValues(
+        top = top + AppTokens.space8,
+        bottom = DockMetrics.ContentHeight + bottom + AppTokens.space8,
+    )
+
+    val openMenu = { drawerOpen = true }
+    val openSettings = {
+        page = Page.Settings
+        drawerOpen = false
+    }
+    val notify: (String) -> Unit = { message.value = it }
+    val previousTrack = { playback.previous(); Unit }
 
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-        // فقط یک glassSource: ظرف صفحه‌ها. پس‌زمینه بعد از آن می‌آید تا در capture بیفتد.
+        // One glass source: the page container. Its background comes after the
+        // source so it is inside the capture; the dock is outside it and reads
+        // the same capture (never a second one).
         Box(Modifier.fillMaxSize().then(glassSource).background(look.background)) {
-            when (tab) {
-                AppTab.Songs -> SongsScreen(
-                    state = songsState,
-                    query = query,
-                    onQueryChange = { query = it },
-                    covers = covers,
-                    contentPadding = pagePadding,
-                )
-                AppTab.Artists -> ArtistsScreen(
-                    state = artistsState,
-                    covers = covers,
-                    contentPadding = pagePadding,
-                )
-                AppTab.Settings -> SettingsScreen(
+            when {
+                page == Page.Settings -> SettingsScreen(
                     settings = settings,
                     activeVariant = variant,
                     variantLockedByIntent = launch.variant != null,
@@ -104,18 +142,141 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                     onQuality = { scope.launch { repository.setQuality(it) } },
                     onShowTabLabels = { scope.launch { repository.setShowTabLabels(it) } },
                     onVariant = { scope.launch { repository.setVariant(it) } },
+                    variantSwitchNeedsRestart = true,
                 )
+                tab == null -> HomeScreen(
+                    state = homeState,
+                    covers = covers,
+                    contentPadding = pagePadding,
+                    onSongClick = { playback.select(it.id) },
+                    onMenu = openMenu,
+                )
+                else -> when (tab) {
+                    AppTab.Artists -> ArtistsScreen(
+                        state = artistsState,
+                        covers = covers,
+                        contentPadding = pagePadding,
+                        onArtistClick = {},
+                    )
+                    AppTab.Albums -> AlbumsScreen(albumsState, covers, pagePadding)
+                    AppTab.Songs -> SongsScreen(
+                        state = songsState,
+                        query = "",
+                        onQueryChange = {},
+                        covers = covers,
+                        contentPadding = pagePadding,
+                        onSongClick = { playback.select(it.id) },
+                    )
+                    AppTab.Playlists -> PlaylistsScreen(playlistsState, covers, pagePadding)
+                    AppTab.Favorites -> FavoritesScreen(favoritesState, covers, pagePadding)
+                    null -> Unit
+                }
             }
         }
-        // داک خارج از ظرف منبع است تا خودش را capture نکند.
+
+        DrawerOverlay(
+            open = drawerOpen,
+            onClose = { drawerOpen = false },
+            onHome = {
+                tab = null
+                page = Page.Home
+                drawerOpen = false
+            },
+            onSettings = openSettings,
+        )
+
+        // Dock fades out under the Now Playing sheet; it is not removed, so
+        // its capture and selection state survive the round trip.
+        val dockAlpha by animateFloatAsState(
+            targetValue = if (nowPlayingOpen) 0f else 1f,
+            animationSpec = spring(dampingRatio = 1f, stiffness = 600f),
+            label = "dockVisibility",
+        )
         GlassDock(
             backend = backend,
             runtime = runtime,
             covers = covers,
+            playback = playback,
             selected = tab,
             showLabels = settings.showTabLabels,
-            onSelect = { tab = it },
-            modifier = Modifier.align(Alignment.BottomCenter),
+            onSelect = {
+                tab = it
+                page = Page.Home
+            },
+            onExpand = { nowPlayingOpen = true },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .graphicsLayer { alpha = dockAlpha },
+        )
+
+        NowPlayingHost(visible = nowPlayingOpen, onDismiss = { nowPlayingOpen = false }) {
+            NowPlayingScreen(
+                playback = playback,
+                covers = covers,
+                onClose = { nowPlayingOpen = false },
+                onShowQueue = { queueOpen = true },
+                onShowLyrics = { lyricsOpen = true },
+                onMessage = notify,
+                modifier = Modifier,
+            )
+        }
+
+        QueueSheet(open = queueOpen, onClose = { queueOpen = false }, playback = playback)
+        LyricsSheet(open = lyricsOpen, onClose = { lyricsOpen = false })
+
+        TransientMessage(
+            message = message.value,
+            onDismiss = { message.value = null },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = DockMetrics.ContentHeight + bottom + AppTokens.space16),
+        )
+    }
+
+    // The message clears itself after a beat (single place, one ticker only
+    // while a message is visible).
+    com.spike.glass.app.ui.AutoClearMessage(message)
+}
+
+/** Plain list of the surrounding tracks; tapping one selects it. */
+@Composable
+private fun QueueSheet(
+    open: Boolean,
+    onClose: () -> Unit,
+    playback: PlaybackState,
+) {
+    SheetScaffold(visible = open, title = "Playing next", onDismiss = onClose) {
+        val look = LocalLook.current
+        val songs = com.spike.glass.app.data.SyntheticLibrary.songs
+        val start = (playback.index + 1) % songs.size
+        repeat(QUEUE_PREVIEW) { offset ->
+            val song = songs[(start + offset) % songs.size]
+            androidx.compose.foundation.layout.Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = AppTokens.space8)
+                    .plainClickable(label = song.title) { playback.select((start + offset) % songs.size) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.foundation.text.BasicText(
+                    "${offset + 1}",
+                    style = look.micro,
+                    modifier = Modifier.width(AppTokens.space24),
+                )
+                androidx.compose.foundation.text.BasicText(song.title, style = look.rowTitle)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSheet(open: Boolean, onClose: () -> Unit) {
+    SheetScaffold(visible = open, title = "Lyrics", onDismiss = onClose) {
+        // The real lyrics view (with its gradient background) is Phase 4.
+        com.spike.glass.app.ui.EmptyState(
+            icon = com.spike.glass.app.icons.AppIcons.Lyrics,
+            title = "No lyrics for this song",
+            hint = "Embedded lyrics arrive in a later phase.",
         )
     }
 }
+
+private const val QUEUE_PREVIEW = 10

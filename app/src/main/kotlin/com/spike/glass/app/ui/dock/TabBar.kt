@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,19 +18,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -57,10 +56,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import com.spike.glass.app.theme.AppLook
 import com.spike.glass.app.theme.LocalLook
 import com.spike.glass.app.ui.AppTab
@@ -73,25 +70,26 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * تب‌بار آیکونی با سیستم انتخاب liquidum (MIT — `docs/liquidum-selection-values.md`):
+ * Icon-only tab bar with the liquidum selection system
+ * (`docs/liquidum-selection-values.md`):
  *
- *  - **فیزیک**: [TabSelectionPhysics] — فینگر → لنز با فنرهای دقیق UIKit؛
- *    حلقه‌ی فریم فقط هنگام فعالیت می‌چرخد و با سکون کامل متوقف می‌شود.
- *  - **آتلس پیش‌رندرشده**: محتوای تب‌ها دو بار رندر می‌شود (استایل عادی +
- *    استایل انتخاب) و فقط هنگام تغییر تب‌ها/اندازه/تم بازسازی می‌شود؛ بیرون
- *    لنز = عادی، داخل پاس لنز = انتخاب (رنگ با «رسیدن انتخاب» عوض می‌شود).
- *  - **قرص**: در استراحت fill+border روی یخ واقعی داک؛ حین لمس/درگ/تسکین
- *    پاس لنز Backdrop روی همان capture خروجی داک (دو پاس، یک capture).
- *  - **گلو/وش**: دیسک سفید گاوسی و wash فشار، روی آیکن‌ها زیر لنز.
+ *  - physics: [TabSelection] — finger → lens with the exact UIKit springs; the
+ *    frame loop stops completely when the selection settles;
+ *  - pre-rendered atlases: tab content recorded twice (normal / selected
+ *    style) and rebuilt only when content, size or theme change;
+ *  - resting pill: fill + border on the capsule's real frost; while
+ *    pressed/dragging/settling the Backdrop lens pass reads the same export.
  *
- * قراردادهای بنچمارک دست نخورده: testTagها، semantics (Role.Tab/selected/
- * onClick)، ارتفاع ردیف، رفتار انتخاب/ری‌سلکت.
+ * Five tabs, Songs exactly in the centre. Settings is not here (drawer only),
+ * and Home is not here either: it is the launch page and the drawer's first
+ * entry, so the row stays exactly the five product tabs — the physics, atlas
+ * and lens geometry keep their liquidum contract with count = 5.
  */
 @Composable
 fun TabBar(
     backend: GlassBackend,
     runtime: GlassRuntime,
-    selected: AppTab,
+    selected: AppTab?,
     showLabels: Boolean,
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
@@ -101,27 +99,25 @@ fun TabBar(
     val tabs = AppTab.entries
     val count = tabs.size
     val scope = rememberCoroutineScope()
-    val selection = remember(count) { TabSelection(selected.ordinal, count, scope) }
+    val initial = selected?.ordinal ?: 0
+    val selection = remember(count) { TabSelection(initial, count, scope) }
     val currentOnSelect by rememberUpdatedState(onSelect)
 
-    val tier by runtime.tier
-    val params = runtime.paramsFor(tier)
+    val params = runtime.paramsFor(runtime.tier.value)
 
     // ---- pre-rendered atlases: rebuilt only when layout/content change ----
     val normalAtlas = rememberGraphicsLayer()
     val selectedAtlas = rememberGraphicsLayer()
     val textMeasurer = rememberTextMeasurer()
-    val painters = tabs.map { rememberVectorPainter(it.icon) }
+    val painters = remember(tabs) { tabs.map { rememberVectorPainter(it.icon) } }
     var atlasKey by remember { mutableStateOf(0) }
     var rowSize by remember { mutableStateOf(IntSize.Zero) }
 
-    fun recordAtlases(widthPx: Int, heightPx: Int, labels: Boolean, dark: Boolean) {
+    fun recordAtlases(widthPx: Int, heightPx: Int, labels: Boolean) {
         val size = IntSize(widthPx, heightPx)
         val pxPerDp = density.density
         fun DrawScope.drawAtlas(selectedStyle: Boolean) {
-            val centers = List(count) { i ->
-                (selection.physics.tabCenter(i) * pxPerDp).toFloat()
-            }
+            val centers = List(count) { i -> (selection.physics.tabCenter(i) * pxPerDp).toFloat() }
             drawTabAtlas(
                 tabs = tabs,
                 look = look,
@@ -134,33 +130,26 @@ fun TabBar(
             )
         }
         val recordDensity = Density(pxPerDp, density.fontScale)
-        normalAtlas.record(recordDensity, LayoutDirection.Ltr, size) {
-            drawAtlas(selectedStyle = false)
-        }
-        selectedAtlas.record(recordDensity, LayoutDirection.Ltr, size) {
-            drawAtlas(selectedStyle = true)
-        }
+        normalAtlas.record(recordDensity, LayoutDirection.Ltr, size) { drawAtlas(false) }
+        selectedAtlas.record(recordDensity, LayoutDirection.Ltr, size) { drawAtlas(true) }
     }
 
-    LaunchedEffect(selected) { selection.select(selected.ordinal) }
+    LaunchedEffect(selected) { selection.select(selected?.ordinal ?: 0) }
 
-    // Atlases rebuild only when their inputs change (liquidum's contract).
     LaunchedEffect(rowSize, showLabels, look.dark) {
         if (rowSize == IntSize.Zero) return@LaunchedEffect
-        val key =
-            ((rowSize.width * 31 + rowSize.height) * 31 +
-                (if (showLabels) 7 else 0) * 13 +
-                (if (look.dark) 1 else 0))
+        val key = ((rowSize.width * 31 + rowSize.height) * 31 +
+            (if (showLabels) 7 else 0) * 13 + (if (look.dark) 1 else 0))
         if (key != atlasKey) {
             atlasKey = key
-            recordAtlases(rowSize.width, rowSize.height, showLabels, look.dark)
+            recordAtlases(rowSize.width, rowSize.height, showLabels)
         }
     }
 
     Box(
         modifier
             .fillMaxWidth()
-            .height(DockMetrics.TabBarHeight)
+            .fillMaxHeight()
             .onSizeChanged { px ->
                 selection.layout(
                     px.width / density.density.toDouble(),
@@ -180,8 +169,7 @@ fun TabBar(
                     )
                     var dragged = false
                     while (true) {
-                        val change = awaitPointerEvent().changes
-                            .firstOrNull { it.id == down.id } ?: break
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
                         val x = change.position.x
                         if (!dragged && abs(x - down.position.x) > slop) dragged = true
@@ -190,8 +178,7 @@ fun TabBar(
                             selection.pointerMove((x / px).toDouble(), (change.position.y / px).toDouble())
                         }
                     }
-                    val target = selection.pointerUp()
-                    currentOnSelect(tabs[target])
+                    currentOnSelect(tabs[selection.pointerUp()])
                 }
             },
     ) {
@@ -213,7 +200,7 @@ fun TabBar(
     }
 }
 
-/** آیکن‌های استایل عادی، فقط بیرون مستطیل لنز (even-odd). */
+/** Icons in the normal style, only outside the lens rectangle (even-odd). */
 @Composable
 private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
     Box(
@@ -238,20 +225,15 @@ private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
                         ),
                     )
                 }
-                // FIX 2: the EvenOdd path IS the outside-lens region
-                // (row − lens), so the default Intersect clip keeps the
-                // atlas only there. The old ClipOp.Difference inverted it
-                // and drew the atlas ONLY under the pill.
-                clipPath(path) {
-                    drawLayer(atlas)
-                }
+                // The EvenOdd path IS the outside-lens region (row − lens).
+                clipPath(path) { drawLayer(atlas) }
             },
     )
 }
 
 /**
- * wash فشار + گلوی نوک انگشت (liquidum `_paintGlow`: دیسک سفید σ≈۴۶٫۵pt،
- * سایز ۹۳pt · سیگنال، اوپاسیتی ۰٫۲۸۴۵·رسیدن؛ روی پلاستر، زیر لنز).
+ * Press wash + fingertip glow (liquidum `_paintGlow`: white disk σ≈46.5 pt,
+ * size 93 pt · signal, opacity 0.2845 · press; over the platter, under lens).
  */
 @Composable
 private fun PressWashAndGlow(selection: TabSelection) {
@@ -260,11 +242,9 @@ private fun PressWashAndGlow(selection: TabSelection) {
     Box(
         Modifier
             .fillMaxSize()
-            .clipToBounds()
             .drawBehind {
                 val press = selection.press.floatValue
                 if (press > 0.004f) {
-                    // kWash ≈ 0.8448 · 0.05 (نوردهی کامل) + افزایش کنتراست.
                     drawRect(Color.White.copy(alpha = 0.042f * press))
                 }
                 val alpha = selection.glowAlpha
@@ -274,10 +254,7 @@ private fun PressWashAndGlow(selection: TabSelection) {
                     if (abs(sigma - lastSigma[0]) > 0.01f) {
                         lastSigma[0] = sigma
                         glowPaint.nativePaint.maskFilter =
-                            android.graphics.BlurMaskFilter(
-                                sigma,
-                                android.graphics.BlurMaskFilter.Blur.NORMAL,
-                            )
+                            android.graphics.BlurMaskFilter(sigma, android.graphics.BlurMaskFilter.Blur.NORMAL)
                     }
                     glowPaint.color = Color.White.copy(alpha = alpha)
                     val radius = selection.glowSize * density / 2f
@@ -288,7 +265,7 @@ private fun PressWashAndGlow(selection: TabSelection) {
     )
 }
 
-/** قرص انتخاب: استراحت = fill+border؛ فعال = پاس لنز + آتلس انتخاب داخل افکت. */
+/** Resting pill = fill + border; active = lens pass + selected atlas inside it. */
 @Composable
 private fun SelectionPill(
     selection: TabSelection,
@@ -304,7 +281,6 @@ private fun SelectionPill(
             atlasOffset = selection.atlasOffsetState,
         )
     }
-    // فعال‌شدن فقط با تغییر active/params (نه هر فریم — lift از State می‌خواند).
     val activeGlass = if (selection.active && params.lens) backend.pillActive(spec) else null
     val glass = activeGlass ?: backend.pillRest(spec)
     val atlasInEffect = activeGlass != null && backend.pillRendersAtlas
@@ -326,25 +302,20 @@ private fun SelectionPill(
             .then(glass),
     ) {
         if (!atlasInEffect) {
-            // آتلس انتخاب روی قرص استراحت؛ پاس لنز خودش داخل افکت رسم می‌کند.
             Box(
                 Modifier
                     .matchParentSize()
-                    .clip(PillShape)
                     .drawBehind {
                         val o = selection.atlasOffset
-                        // FIX 3: atlasOffset is already the row→pill
-                        // translation — apply it as-is (no second negation).
-                        translate(o.x * density, o.y * density) {
-                            drawLayer(selectedAtlas)
-                        }
+                        // atlasOffset is already the row→pill translation.
+                        translate(o.x * density, o.y * density) { drawLayer(selectedAtlas) }
                     },
             )
         }
     }
 }
 
-/** جعبه‌ی نامرئیِ semantics/testTag برای هر تب (قرارداد بنچمارک). */
+/** Invisible semantics/testTag box for each tab (benchmark contract). */
 @Composable
 private fun RowScope.SemanticTab(tab: AppTab, selected: Boolean, onSelect: (AppTab) -> Unit) {
     Box(
@@ -362,8 +333,8 @@ private fun RowScope.SemanticTab(tab: AppTab, selected: Boolean, onSelect: (AppT
 }
 
 /**
- * رسم محتوای تب‌ها در آتلس: آیکن ۲۶dp وسط‌چین و لیبل ۱۰sp زیرش (وقتی
- * روشن است) — همان چیدمان تب‌بار، با رنگ استایل [selectedStyle].
+ * Draws tab content into the atlas: 26 dp icon centred, 10 sp label under it
+ * when labels are on. Selected style = accent tint, heavier label weight.
  */
 private fun DrawScope.drawTabAtlas(
     tabs: List<AppTab>,
@@ -384,16 +355,13 @@ private fun DrawScope.drawTabAtlas(
         val labelH = (label?.size?.height ?: 0).toFloat()
         val top = (size.height - iconPx - labelH) / 2f
         translate(cx - iconPx / 2f, top) {
-            // Painter.draw is a member-extension: needs both receivers.
             with(painters[i]) {
                 draw(Size(iconPx, iconPx), colorFilter = ColorFilter.tint(tint))
             }
         }
         if (label != null) {
-            drawText(
-                label,
-                topLeft = Offset(cx - label.size.width / 2f, top + iconPx),
-            )
+            drawText(label, topLeft = Offset(cx - label.size.width / 2f, top + iconPx))
         }
     }
 }
+

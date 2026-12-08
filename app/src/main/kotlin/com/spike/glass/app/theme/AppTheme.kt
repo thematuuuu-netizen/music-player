@@ -13,7 +13,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import com.spike.glass.design.glass.GlassPalette
 
-/** رنگ و استایل متن یکجا؛ TextStyleها از پیش ساخته می‌شوند تا هنگام اسکرول چیزی alloc نشود. */
+/**
+ * Colour and text styles in one place. TextStyles are built once per theme so
+ * scrolling allocates nothing; sizes and weights come from the token scale in
+ * `docs/design-tokens.md`.
+ */
 @Immutable
 class AppLook(
     val dark: Boolean,
@@ -26,11 +30,15 @@ class AppLook(
     val group: Color,
     val glass: GlassPalette,
     val largeTitle: TextStyle,
+    val titleLarge: TextStyle,
+    val titleMedium: TextStyle,
     val rowTitle: TextStyle,
     val rowSub: TextStyle,
     val body: TextStyle,
+    val bodyMedium: TextStyle,
     val placeholder: TextStyle,
     val section: TextStyle,
+    val micro: TextStyle,
     val tabLabel: TextStyle,
     val tabLabelSelected: TextStyle,
     val artistName: TextStyle,
@@ -60,11 +68,15 @@ private fun buildLook(dark: Boolean): AppLook {
         group = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
         glass = if (dark) GlassPalette.Dark else GlassPalette.Light,
         largeTitle = TextStyle(color = primary, fontSize = 34.sp, fontWeight = FontWeight.Bold),
+        titleLarge = TextStyle(color = primary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
+        titleMedium = TextStyle(color = primary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
         rowTitle = TextStyle(color = primary, fontSize = 16.sp),
         rowSub = TextStyle(color = secondary, fontSize = 13.sp),
         body = TextStyle(color = primary, fontSize = 16.sp),
+        bodyMedium = TextStyle(color = primary, fontSize = 15.sp),
         placeholder = TextStyle(color = secondary, fontSize = 16.sp),
         section = TextStyle(color = secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+        micro = TextStyle(color = secondary, fontSize = 11.sp, fontWeight = FontWeight.Medium),
         tabLabel = TextStyle(color = secondary, fontSize = 10.sp, fontWeight = FontWeight.Medium),
         tabLabelSelected = TextStyle(color = accent, fontSize = 10.sp, fontWeight = FontWeight.Medium),
         artistName = TextStyle(color = primary, fontSize = 13.sp, textAlign = TextAlign.Center),

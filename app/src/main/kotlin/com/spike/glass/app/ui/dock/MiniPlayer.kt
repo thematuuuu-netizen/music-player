@@ -10,13 +10,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -24,66 +20,77 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.icons.AppIcons
+import com.spike.glass.app.player.PlaybackState
+import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
 import com.spike.glass.app.ui.plainClickable
+import com.spike.glass.app.ui.progressRing
+import com.spike.glass.app.ui.trackColor
 
-private val tracks = listOf(
-    "Neon Harbor" to "Aster Vale",
-    "Silent Orbit" to "Nova Reed",
-    "Golden Echo" to "Milo Hart",
-    "Lunar Parade" to "Iris Lowe",
-    "Velvet Signal" to "Kai Frost",
-    "Distant River" to "Wren Quinn",
-)
-
-/** فقط ظاهری: وضعیت پخش و آهنگ فعلی محلی است و فقط همین composable را دوباره می‌سازد. */
+/**
+ * Mini-player content on the capsule's glass: cover, title/artist, a compact
+ * play control and next. The play control's ring shows the mock progress so
+ * the capsule carries state without a second progress element.
+ */
 @Composable
-fun MiniPlayer(covers: CoverPool, modifier: Modifier = Modifier) {
+fun MiniPlayer(
+    covers: CoverPool,
+    playback: PlaybackState,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val look = LocalLook.current
-    var playing by remember { mutableStateOf(false) }
-    var index by remember { mutableIntStateOf(0) }
-    val track = tracks[index]
-
+    val song = playback.song
     Row(
-        modifier.padding(horizontal = 16.dp),
+        modifier
+            .semantics { contentDescription = "Open Now Playing" }
+            .plainClickable(label = "Open Now Playing", onClick = onExpand)
+            .padding(horizontal = AppTokens.space12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(
-            bitmap = covers.covers[(index * 5 + 3) % covers.covers.size],
+            bitmap = covers.covers[song.coverIndex % covers.covers.size],
             contentDescription = null,
-            modifier = Modifier.size(CoverPool.COVER_DP.dp),
+            modifier = Modifier.size(40.dp),
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(AppTokens.space12))
         Column(Modifier.weight(1f)) {
-            BasicText(track.first, style = look.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BasicText(track.second, style = look.rowSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicText(song.title, style = look.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicText(song.artist, style = look.rowSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(
             Modifier
-                .size(48.dp)
-                .plainClickable(label = if (playing) "Pause" else "Play") { playing = !playing }
-                .semantics { contentDescription = if (playing) "Pause" else "Play" },
+                .size(AppTokens.minTouch)
+                .semantics { contentDescription = if (playback.playing) "Pause" else "Play" }
+                .plainClickable(label = if (playback.playing) "Pause" else "Play") { playback.togglePlay() },
             contentAlignment = Alignment.Center,
         ) {
-            Image(
-                imageVector = if (playing) AppIcons.Pause else AppIcons.Play,
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(look.primary),
-                modifier = Modifier.size(28.dp),
-            )
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .drawBehind { progressRing(trackColor(look.dark), look.accent, playback.progress.floatValue, 2.5.dp.toPx()) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    imageVector = if (playback.playing) AppIcons.Pause else AppIcons.Play,
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(look.primary),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
         Box(
             Modifier
-                .size(48.dp)
-                .plainClickable(label = "Next") { index = (index + 1) % tracks.size }
-                .semantics { contentDescription = "Next" },
+                .size(AppTokens.minTouch)
+                .semantics { contentDescription = "Next" }
+                .plainClickable(label = "Next") { playback.next() },
             contentAlignment = Alignment.Center,
         ) {
             Image(
                 imageVector = AppIcons.Next,
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(look.primary),
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
     }

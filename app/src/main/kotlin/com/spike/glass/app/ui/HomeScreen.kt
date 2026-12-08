@@ -1,0 +1,181 @@
+package com.spike.glass.app.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.spike.glass.app.data.CoverPool
+import com.spike.glass.app.data.Song
+import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.icons.AppIcons
+import com.spike.glass.app.theme.AppTokens
+import com.spike.glass.app.theme.LocalLook
+
+/**
+ * Home: an Apple Music-style shelf page — recently played, top picks, an
+ * artist row. Opaque, plain, keyed rows; no glass anywhere near it.
+ */
+@Composable
+fun HomeScreen(
+    state: LazyListState,
+    covers: CoverPool,
+    contentPadding: PaddingValues,
+    onSongClick: (Song) -> Unit,
+    onMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val look = LocalLook.current
+    val recent = remember { SyntheticLibrary.songs.subList(0, 10) }
+    val picks = remember { SyntheticLibrary.songs.subList(40, 46) }
+    val artists = remember { SyntheticLibrary.artists.subList(0, 12) }
+    LazyColumn(
+        state = state,
+        contentPadding = contentPadding,
+        modifier = modifier.fillMaxSize().testTag("home_list"),
+    ) {
+        item(key = "header", contentType = "header") {
+            PageHeader(
+                title = "Home",
+                trailing = {
+                    Image(
+                        imageVector = AppIcons.Menu,
+                        contentDescription = "Menu",
+                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(look.primary),
+                        modifier = Modifier
+                            .size(AppTokens.minTouch)
+                            .padding(AppTokens.space12)
+                            .plainClickable(label = "Menu", onClick = onMenu),
+                    )
+                },
+            )
+        }
+        item(key = "recent-title", contentType = "section") {
+            SectionLabel("Recently played", Modifier.padding(top = AppTokens.space4))
+        }
+        item(key = "recent", contentType = "shelf") {
+            Shelf {
+                items(recent, key = { it.id }) { song ->
+                    AlbumTile(song, covers.covers[song.coverIndex % covers.covers.size]) { onSongClick(song) }
+                }
+            }
+        }
+        item(key = "picks-title", contentType = "section") { SectionLabel("Made for you") }
+        item(key = "picks", contentType = "shelf") {
+            Shelf {
+                items(picks, key = { it.id }) { song ->
+                    AlbumTile(song, covers.covers[song.coverIndex % covers.covers.size]) { onSongClick(song) }
+                }
+            }
+        }
+        item(key = "artists-title", contentType = "section") { SectionLabel("Artists") }
+        item(key = "artists", contentType = "shelf") {
+            Shelf {
+                items(artists, key = { it.id }) { artist ->
+                    ArtistTile(artist.name, covers.avatars[artist.coverIndex % covers.avatars.size])
+                }
+            }
+        }
+        item(key = "tail", contentType = "gap") { Spacer(Modifier.height(AppTokens.space16)) }
+    }
+}
+
+@Composable
+private fun Shelf(content: @Composable androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = AppTokens.space16),
+        horizontalArrangement = Arrangement.spacedBy(AppTokens.space12),
+        content = content,
+    )
+}
+
+@Composable
+private fun AlbumTile(song: Song, cover: ImageBitmap, onClick: () -> Unit) {
+    val look = LocalLook.current
+    Column(
+        Modifier
+            .width(148.dp)
+            .plainClickable(label = song.title, onClick = onClick),
+    ) {
+        Image(
+            bitmap = cover,
+            contentDescription = null,
+            modifier = Modifier
+                .size(148.dp)
+                .clip(RoundedCornerShape(AppTokens.radiusS)),
+        )
+        BasicText(
+            song.title,
+            style = look.rowTitle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = AppTokens.space6),
+        )
+        BasicText(
+            song.artist,
+            style = look.rowSub,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ArtistTile(name: String, avatar: ImageBitmap) {
+    val look = LocalLook.current
+    Column(
+        Modifier.width(104.dp).plainClickable(label = name) {},
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Image(bitmap = avatar, contentDescription = null, modifier = Modifier.size(104.dp))
+        BasicText(
+            name,
+            style = look.artistName,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = AppTokens.space6),
+        )
+    }
+}
+
+/** Small menu affordance reused by tab pages without their own header action. */
+@Composable
+fun MenuButton(onMenu: () -> Unit, modifier: Modifier = Modifier) {
+    val look = LocalLook.current
+    Box(
+        modifier
+            .size(AppTokens.minTouch)
+            .plainClickable(label = "Menu", onClick = onMenu),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            imageVector = AppIcons.Menu,
+            contentDescription = null,
+            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(look.primary),
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}

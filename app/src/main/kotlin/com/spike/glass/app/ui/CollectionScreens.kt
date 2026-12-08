@@ -1,0 +1,165 @@
+package com.spike.glass.app.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.spike.glass.app.data.CoverPool
+import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.icons.AppIcons
+import com.spike.glass.app.theme.AppTokens
+import com.spike.glass.app.theme.LocalLook
+
+/**
+ * Albums, Playlists and Favorites share one grouped plain-list layout. Each
+ * entry point keeps its own test tag so benchmarks and TalkBack address them
+ * independently, and Favorites has a designed empty state.
+ */
+@Composable
+fun AlbumsScreen(
+    state: LazyListState,
+    covers: CoverPool,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val rows = remember { albumsRows() }
+    LaidOutList("Albums", "albums_list", rows, covers, state, contentPadding, modifier)
+}
+
+@Composable
+fun PlaylistsScreen(
+    state: LazyListState,
+    covers: CoverPool,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val rows = remember { playlistRows() }
+    LaidOutList("Playlists", "playlists_list", rows, covers, state, contentPadding, modifier)
+}
+
+@Composable
+fun FavoritesScreen(
+    state: LazyListState,
+    covers: CoverPool,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val rows: List<CollectionRow> = emptyList()
+    LaidOutList(
+        title = "Favorites",
+        tag = "favorites_list",
+        rows = rows,
+        covers = covers,
+        state = state,
+        contentPadding = contentPadding,
+        modifier = modifier,
+        empty = EmptySpec(
+            icon = AppIcons.Favorite,
+            title = "No favourites yet",
+            hint = "Tap the heart on a song or in Now Playing to keep it here.",
+        ),
+    )
+}
+
+private class EmptySpec(val icon: ImageVector, val title: String, val hint: String)
+
+private class CollectionRow(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val coverIndex: Int,
+)
+
+@Composable
+private fun LaidOutList(
+    title: String,
+    tag: String,
+    rows: List<CollectionRow>,
+    covers: CoverPool,
+    state: LazyListState,
+    contentPadding: PaddingValues,
+    modifier: Modifier,
+    empty: EmptySpec? = null,
+) {
+    LazyColumn(
+        state = state,
+        contentPadding = contentPadding,
+        modifier = modifier.fillMaxSize().testTag(tag),
+    ) {
+        item(key = "title", contentType = "title") { PageHeader(title) }
+        if (rows.isEmpty() && empty != null) {
+            item(key = "empty", contentType = "empty") {
+                EmptyState(empty.icon, empty.title, empty.hint)
+            }
+        }
+        rows.forEach { row ->
+            item(key = row.key, contentType = "collection") {
+                CollectionRowView(row, covers.covers[row.coverIndex % covers.covers.size])
+            }
+        }
+        item(key = "tail", contentType = "gap") { Spacer(Modifier.height(AppTokens.space16)) }
+    }
+}
+
+@Composable
+private fun CollectionRowView(row: CollectionRow, cover: ImageBitmap) {
+    val look = LocalLook.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AppTokens.space16, vertical = AppTokens.space6)
+            .plainClickable(label = row.title) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(bitmap = cover, contentDescription = null, modifier = Modifier.size(56.dp))
+        Spacer(Modifier.width(AppTokens.space12))
+        Column(Modifier.weight(1f)) {
+            BasicText(row.title, style = look.rowTitle, maxLines = 1)
+            BasicText(row.subtitle, style = look.rowSub, maxLines = 1)
+        }
+    }
+}
+
+/** Placeholder album set derived from the synthetic artists. */
+private fun albumsRows(): List<CollectionRow> =
+    SyntheticLibrary.artists.take(24).mapIndexed { i, a ->
+        CollectionRow(
+            key = "album-$i",
+            title = "${a.name} — Collection ${i + 1}",
+            subtitle = if (i % 2 == 0) "2019 · 12 songs" else "2023 · 9 songs",
+            coverIndex = a.coverIndex,
+        )
+    }
+
+/** Placeholder playlists referenced by the future Favorites and library features. */
+private fun playlistRows(): List<CollectionRow> =
+    listOf(
+        "Late Night Drive", "Morning Coffee", "Focus Deep Work", "Golden Hour",
+        "Rainy Window", "Sunday Slow", "Neon City", "Quiet Piano",
+    ).mapIndexed { i, name ->
+        CollectionRow(
+            key = "playlist-$i",
+            title = name,
+            subtitle = "${8 + i * 3} songs",
+            coverIndex = (i * 5 + 3),
+        )
+    }

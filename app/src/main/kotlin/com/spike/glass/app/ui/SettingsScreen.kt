@@ -17,15 +17,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.spike.glass.app.settings.SpikeSettings
+import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
 import com.spike.glass.design.glass.GlassVariant
 import com.spike.glass.design.quality.GlassQualitySetting
 
 private val qualityOptions = listOf(
     GlassQualitySetting.Auto to ("Auto" to "Adapts to this device"),
-    GlassQualitySetting.High to ("High" to "Largest blur, lens while touching"),
-    GlassQualitySetting.Balanced to ("Balanced" to "Medium blur"),
-    GlassQualitySetting.Lite to ("Lite" to "Small blur, no lens"),
+    GlassQualitySetting.High to ("High" to "Largest frost, lens while touching"),
+    GlassQualitySetting.Balanced to ("Balanced" to "Medium frost"),
+    GlassQualitySetting.Lite to ("Lite" to "Small frost, no lens"),
     GlassQualitySetting.Matte to ("Matte" to "Opaque surface, no blur"),
 )
 
@@ -37,6 +38,10 @@ private val variantOptions = listOf(
     GlassVariant.V4 to ("V4 · Frosted surface" to "Translucent, no blur"),
 )
 
+/**
+ * Settings (reached from the drawer, never from the tab bar). Sections follow
+ * the product order: Appearance first, then the diagnostic glass controls.
+ */
 @Composable
 fun SettingsScreen(
     settings: SpikeSettings,
@@ -47,6 +52,7 @@ fun SettingsScreen(
     onQuality: (GlassQualitySetting) -> Unit,
     onShowTabLabels: (Boolean) -> Unit,
     onVariant: (GlassVariant) -> Unit,
+    variantSwitchNeedsRestart: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
@@ -61,7 +67,12 @@ fun SettingsScreen(
 
         SectionLabel("Appearance")
         SettingsGroup {
-            ToggleRow("Show tab labels", settings.showTabLabels, showDivider = false, onCheckedChange = onShowTabLabels)
+            ToggleRow(
+                title = "Show tab labels",
+                checked = settings.showTabLabels,
+                showDivider = false,
+                onCheckedChange = onShowTabLabels,
+            )
         }
 
         SectionLabel("Glass quality")
@@ -93,14 +104,25 @@ fun SettingsScreen(
                 }
             }
         }
+        if (variantSwitchNeedsRestart) {
+            BasicText(
+                "Changing the glass variant applies on the next launch.",
+                style = look.rowSub,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppTokens.space32, vertical = AppTokens.space6),
+            )
+        }
         if (variantLockedByIntent) {
             BasicText(
                 "Variant is currently set by the launch intent.",
                 style = look.rowSub,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppTokens.space32, vertical = AppTokens.space8),
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(AppTokens.space24))
     }
 }
 

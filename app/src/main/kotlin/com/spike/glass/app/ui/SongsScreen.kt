@@ -30,10 +30,16 @@ import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.theme.AppLook
+import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
 
-/** لیست ساده: هیچ شیشه، سایه یا افکتی روی ردیف‌ها نیست. */
+/**
+ * Songs list: plain rows, one glass layer nowhere near it. Rows carry a
+ * stable key and content type, covers come from the prebuilt pool, and the
+ * separator is drawn behind the row instead of adding layout nodes.
+ */
 @Composable
 fun SongsScreen(
     state: LazyListState,
@@ -41,13 +47,17 @@ fun SongsScreen(
     onQueryChange: (String) -> Unit,
     covers: CoverPool,
     contentPadding: PaddingValues,
+    onSongClick: (Song) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
     val all = SyntheticLibrary.songs
     val songs = remember(query) {
         if (query.isBlank()) all
-        else all.filter { it.title.contains(query, ignoreCase = true) || it.artist.contains(query, ignoreCase = true) }
+        else all.filter {
+            it.title.contains(query, ignoreCase = true) ||
+                it.artist.contains(query, ignoreCase = true)
+        }
     }
     LazyColumn(
         state = state,
@@ -56,40 +66,56 @@ fun SongsScreen(
     ) {
         item(key = "title", contentType = "title") { PageHeader("Songs") }
         item(key = "search", contentType = "search") {
-            SearchField(query, onQueryChange, Modifier.padding(horizontal = 16.dp))
+            SearchField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = "Artists, songs, albums",
+                modifier = Modifier.padding(horizontal = AppTokens.space16),
+            )
         }
+        item(key = "gap", contentType = "gap") { Spacer(Modifier.height(AppTokens.space8)) }
         if (songs.isEmpty()) {
             item(key = "empty", contentType = "empty") {
-                BasicText("No songs", style = look.rowSub, modifier = Modifier.padding(16.dp))
+                EmptyState(
+                    icon = AppIcons.Search,
+                    title = "No results",
+                    hint = "Try another artist or song name.",
+                )
             }
         }
         items(songs, key = { it.id }, contentType = { "song" }) { song ->
-            SongRow(song, covers.covers[song.coverIndex % covers.covers.size], look)
+            SongRow(
+                song = song,
+                cover = covers.covers[song.coverIndex % covers.covers.size],
+                look = look,
+                onClick = { onSongClick(song) },
+            )
         }
     }
 }
 
 @Composable
-private fun SongRow(song: Song, cover: ImageBitmap, look: AppLook) {
+private fun SongRow(song: Song, cover: ImageBitmap, look: AppLook, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
             .height(64.dp)
             .semantics(mergeDescendants = true) {}
+            .plainClickable(label = song.title, onClick = onClick)
             .drawBehind {
                 val inset = 76.dp.toPx()
                 drawRect(look.separator, Offset(inset, size.height - 1f), Size(size.width - inset, 1f))
             }
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = AppTokens.space16),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(bitmap = cover, contentDescription = null, modifier = Modifier.size(48.dp))
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(AppTokens.space12))
         Column(Modifier.weight(1f)) {
             BasicText(song.title, style = look.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicText(song.artist, style = look.rowSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(AppTokens.space12))
         BasicText(song.duration, style = look.rowSub)
     }
 }
