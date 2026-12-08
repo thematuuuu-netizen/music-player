@@ -3,11 +3,12 @@
 ```
 Receipt:    branch arena/0ba8fb49-music-player
             HEAD before  0fac7ad  (the SHA the prompt named — verified)
-            HEAD after   b9fff2f + this report commit
-            working tree clean, 17 commits this cycle, all pushed
-            build-spike  run 48177124182 @ d26186c — success
-            test-design  run 48177124164 @ d26186c — success
+            HEAD after   60b25ed (this file's commit)
+            working tree clean, 18 commits this cycle, all pushed
+            build-spike  run 48176871964 @ 60b25ed — success
+            test-design  run 48176809772 @ 60b25ed — success
             artifact     glass-spike-release
+            gate         check-pitfalls.sh 2 -> OK (phase 2, 24 checks)
 ```
 
 **Nothing here is a device claim. No screen was measured, no frame timed, no
@@ -149,7 +150,7 @@ anywhere I can observe.
 ## 8. Next step
 
 Install `glass-spike-release` from run
-[48177124182](https://github.com/thematuuuu-netizen/music-player/actions/runs/48177124182).
+[48176871964](https://github.com/thematuuuu-netizen/music-player/actions/runs/48176871964).
 
 Check, in this order:
 1. **Does the gradient still show a hard square edge?** It should now soften to
