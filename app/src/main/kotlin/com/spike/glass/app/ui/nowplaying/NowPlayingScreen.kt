@@ -1,6 +1,7 @@
 package com.spike.glass.app.ui.nowplaying
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.PlaybackState
@@ -320,13 +323,7 @@ private fun BottomGlassRow(
     ) {
         val spec = glassButtonSpec(look.dark, layout.touchTarget, layout.rowIcon)
         GlassIconButton(AppIcons.Lyrics, "Lyrics", spec, onClick = onShowLyrics)
-        GlassIconButton(
-            icon = if (playback.liked) AppIcons.Heart else AppIcons.Favorite,
-            label = if (playback.liked) "Unlike" else "Like",
-            spec = spec,
-            onClick = { playback.toggleLike() },
-            tint = if (playback.liked) look.accent else look.primary,
-        )
+        LikeButton(playback, spec, look)
         GlassIconButton(AppIcons.Sleep, "Sleep timer", spec, onClick = { onMessage("Sleep timer is a later phase") })
         GlassIconButton(AppIcons.Queue, "Playing queue", spec, onClick = onShowQueue)
         GlassIconButton(AppIcons.More, "More", spec, onClick = { onMessage("More is a later phase") })
@@ -385,3 +382,62 @@ private fun Modifier.clickableNoRipple(
         onClick = onClick,
     ),
 )
+
+/**
+ * Like control with liquidum's like motion: on a flip to *liked* a single
+ * ring expands from the glyph and fades (spreading spring 0.53 s / 0.96),
+ * while the glyph itself pops on the lift spring. Everything is written into
+ * `graphicsLayer`/`drawBehind` — the row never recomposes.
+ *
+ * Note: liquidum's shipped demo uses a filled heart swap plus a scale pop;
+ * the expanding ring is **our** composition of its spreading spring, so this
+ * is described as ported spring values with a first-party ring, not as a
+ * verified copy of a liquidum widget.
+ */
+@Composable
+private fun LikeButton(
+    playback: PlaybackState,
+    spec: GlassButtonSpec,
+    look: com.spike.glass.app.theme.AppLook,
+) {
+    val burst = remember { Animatable(0f) }
+    val glyphScale = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    val onToggle = {
+        val liked = !playback.liked
+        playback.toggleLike()
+        if (liked) {
+            scope.launch {
+                burst.snapTo(0f)
+                glyphScale.snapTo(1f)
+                launch { burst.animateTo(1f, spring(dampingRatio = 0.96f, stiffness = 352f), initialVelocity = 6f) }
+                launch { glyphScale.animateTo(1.14f, spring(dampingRatio = 0.625f, stiffness = 541.54f)) }
+                launch { glyphScale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 541.54f)) }
+            }
+        }
+    }
+    Box(contentAlignment = Alignment.Center) {
+        // Ring: drawn only while the burst is in flight.
+        Box(
+            Modifier
+                .size(spec.size)
+                .drawBehind {
+                    val t = burst.value
+                    if (t <= 0f || t >= 1f) return@drawBehind
+                    drawCircle(
+                        color = look.accent.copy(alpha = 0.45f * (1f - t)),
+                        radius = size.minDimension * (0.5f + 0.55f * t),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
+                    )
+                },
+        )
+        GlassIconButton(
+            icon = if (playback.liked) AppIcons.Heart else AppIcons.Favorite,
+            label = if (playback.liked) "Unlike" else "Like",
+            spec = spec,
+            onClick = onToggle,
+            tint = if (playback.liked) look.accent else look.primary,
+            glyphScale = glyphScale.asState(),
+        )
+    }
+}

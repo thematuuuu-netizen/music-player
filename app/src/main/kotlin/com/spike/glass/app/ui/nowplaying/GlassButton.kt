@@ -1,8 +1,6 @@
 package com.spike.glass.app.ui.nowplaying
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -80,6 +79,8 @@ fun GlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = LocalLook.current.primary,
+    /** Optional glyph scale source, read only in graphicsLayer (liquidum like pop). */
+    glyphScale: State<Float>? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -117,7 +118,14 @@ fun GlassIconButton(
             imageVector = icon,
             contentDescription = null,
             colorFilter = ColorFilter.tint(tint),
-            modifier = Modifier.size(spec.iconSize),
+            modifier = Modifier
+                .size(spec.iconSize)
+                .graphicsLayer {
+                    val g = glyphScale?.value ?: 1f
+                    scaleX = g
+                    scaleY = g
+                },
         )
     }
 }
+
