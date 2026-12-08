@@ -50,4 +50,4 @@ Then the distilled rules. Keep each file under about 150 lines.
 - `docs/agent-skills/design/ambient-artwork/SKILL.md`
 - `docs/agent-skills/design/shadergradient/SKILL.md`
 - `docs/agent-skills/design/shader-dev/SKILL.md`
-- `docs/agent-skills/docs/agent-skills/agsl/SKILL.md/SKILL.md`
+- `docs/agent-skills/agsl-SKILL.md`
