@@ -138,7 +138,7 @@ fun TabBar(
         snapshotFlow {
             List(count) { i ->
                 val raw = selection.iconEnlargement(i)
-                if (raw <= 0f) 0f else (raw * ENLARGEMENT_STEPS).roundToInt() / ENLARGEMENT_STEPS.toFloat()
+                if (raw <= 0f) 0f else (raw * ENLARGEMENT_STEPS).roundToInt() / ENLARGEMENT_STEPS
             }
         }
             .distinctUntilChanged()
