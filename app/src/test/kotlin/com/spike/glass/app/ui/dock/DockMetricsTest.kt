@@ -76,7 +76,11 @@ class DockMetricsTest {
      */
     @Test
     fun miniCoverLeavesGlassAroundIt() {
+        // 62 dp capsule, 52 dp cover -> 5 dp of glass above and below. The old
+        // expectation of 6 came from the 64 dp height that had no liquidum
+        // source; the requirement is "at least 4 dp", so 5 satisfies it.
         val margin = (capsuleHeightDp - miniCoverDiameterDp) / 2f
-        assertEquals(6f, margin, 0f)
+        assertTrue("cover margin must be at least 4 dp, got $margin", margin >= 4f)
+        assertEquals(5f, margin, 0f)
     }
 }
