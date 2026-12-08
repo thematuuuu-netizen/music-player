@@ -13,9 +13,10 @@ checked.
   integration, quality, testing, research audit) plus external Compose
   references. The main `SKILL.md` there is stale (View-system era); the
   app is Kotlin/Compose.
-- Visual-design, anti-slop, gradient and micro-interaction skills are
-  added as full folders (including their `references/`) under
-  `docs/agent-skills/design/`. A skill whose reference files are missing
+- Visual-design, anti-slop, gradient and micro-interaction skills must
+  be present as full folders (including their `references/`) under
+  `docs/agent-skills/design/` before any design phase starts. Until a
+  folder is actually there, that skill is absent. A skill whose reference files are missing
   is NOT present — never claim to have followed a skill you could not read
   in full. If a named skill is absent from the repo, say so in the phase
   report instead of improvising.
