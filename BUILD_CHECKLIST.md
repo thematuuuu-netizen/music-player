@@ -57,6 +57,21 @@ Update this file in the same commits as the work.
     the pill edge. CI pending → box stays unchecked.
 - [ ] Cause 4 — pill/lens fits inside the 56 dp row, never cut off.
   Verify: geometry check + run-id evidence.
+  - Verified at `7581567`: `GlassDock.kt:32` `TabBarHeight = 56.dp`;
+    `TabSelectionPhysics.kt:71` `pillHeight = height − 2·inset = 48`;
+    `:640-641` `up = down = LIFT_OUTSET(8)·g` → lens 64 dp at full lift;
+    `lensInPlatter` centres it at `tabMiddle = 28` → rect −4..60 in a
+    56 dp row (pressed platter scale ×1.0355 makes it 66). Muse's cause
+    is correct. Resting pill alone fits (4..52, 4 dp margins).
+  - Fixed: display-layer clamp in `TabSelection.sync()` — all four edges
+    coerced into `[0,rowW]×[0,rowH]` (atlasOffset computed from the
+    clamped rect, so pill, icon clip and atlas stay aligned). Physics
+    keeps the liquidum-exact geometry → `TabSelectionPhysicsTest`
+    expectations untouched.
+  - Expected screenshot: pill fully inside the dock at all times (bottom
+    edge never sliced), resting pill with margins top and bottom; while
+    lifted the lens reaches at most the row edges. CI pending → box
+    stays unchecked.
 - [ ] CI green with run links recorded here.
 - [ ] Report: per cause file:line verified, files/commits, SKILLS USED,
   RULES COMPLIANCE — then stop and wait for the user's phone verdict.

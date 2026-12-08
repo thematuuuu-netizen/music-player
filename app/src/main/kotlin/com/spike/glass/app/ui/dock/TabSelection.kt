@@ -65,6 +65,10 @@ class TabSelection(
 
     private var ticking = false
 
+    /** Row size in dp — the drawn lens rect is clamped inside it (FIX 4). */
+    private var rowW = 0f
+    private var rowH = 0f
+
     private fun now(): Double = SystemClock.uptimeMillis() / 1000.0
 
     /** Starts the frame loop if it is not already running. */
@@ -86,6 +90,8 @@ class TabSelection(
     }
 
     fun layout(widthDp: Double, heightDp: Double) {
+        rowW = widthDp.toFloat()
+        rowH = heightDp.toFloat()
         physics.layout(widthDp, heightDp)
         sync()
     }
@@ -119,8 +125,18 @@ class TabSelection(
 
     private fun sync() {
         val r = physics.lensRect
-        lens = RectF(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
-        atlasOffsetState.value = Offset(-r.left.toFloat(), -r.top.toFloat())
+        // FIX 4 — the lifted lens is 64 dp tall (48 dp pill + 2×8 dp growth)
+        // in a 56 dp row, so its raw rect runs -4..60 and gets cut off at
+        // the bottom edge. Clamp the DRAWN rect to the row on all four
+        // sides: the resting pill already fits (4..52, 4 dp margins) and
+        // the lift now grows only within the row. The physics keeps its
+        // liquidum-exact geometry (tests untouched); only display clamps.
+        val left = r.left.toFloat().coerceIn(0f, rowW)
+        val top = r.top.toFloat().coerceIn(0f, rowH)
+        val right = r.right.toFloat().coerceIn(left, rowW)
+        val bottom = r.bottom.toFloat().coerceIn(top, rowH)
+        lens = RectF(left, top, right, bottom)
+        atlasOffsetState.value = Offset(-left, -top)
         lift.floatValue = physics.liftProgress.toFloat()
         press.floatValue = physics.pressAmount.toFloat()
         active = physics.isActive
