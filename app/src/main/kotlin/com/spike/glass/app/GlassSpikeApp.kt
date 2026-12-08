@@ -97,6 +97,10 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     val backend = rememberGlassBackend(variant)
     val runtime = rememberGlassRuntime(setting = settings.quality, forcedTier = launch.forcedTier)
     val glassSource = remember(backend) { backend.glassSource() }
+    // The ONE shared capture: the page container records into it, the two
+    // capsules sample it. Nothing else captures anything.
+    val sharedCapture = remember { com.spike.glass.design.glass.SharedCapture() }
+    val pageCapture = com.spike.glass.app.ui.glass.rememberPageCapture(sharedCapture)
 
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     var tab by rememberSaveable { mutableStateOf(launch.startTab) }
@@ -161,7 +165,13 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
         // One glass source: the page container. Its background comes after the
         // source so it is inside the capture; the dock is outside it and reads
         // the same capture (never a second one).
-        Box(Modifier.fillMaxSize().then(glassSource).background(look.background)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(pageCapture.modifier())
+                .then(glassSource)
+                .background(look.background),
+        ) {
             when {
                 page == Page.Queue -> QueueScreen(
                     playback = playback,
@@ -317,6 +327,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
             onExpand = { nowPlayingOpen = true },
             ambient = ambient,
             ambientEnabled = settings.ambientGradient,
+            sharedCapture = { sharedCapture.bitmap },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .graphicsLayer { alpha = dockAlpha },
