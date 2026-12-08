@@ -16,6 +16,9 @@ class MainActivity : ComponentActivity() {
     private var launchConfig by mutableStateOf(SpikeLaunchConfig.EMPTY)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // First thing in the process that can fail: install the crash capture
+        // before any Compose, shader or DataStore work. See CrashCapture.
+        com.spike.glass.app.CrashCapture.install(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         launchConfig = SpikeLaunchConfig.from(intent)

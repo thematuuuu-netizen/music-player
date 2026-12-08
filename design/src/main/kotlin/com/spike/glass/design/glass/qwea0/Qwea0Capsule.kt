@@ -107,17 +107,19 @@ internal val QWEA0_CAPSULE_AGSL = """
     }
 
     half4 main(float2 coord) {
-        float2 half = uSize * 0.5;
-        float radius = min(half.x, half.y);
-        float2 p = coord - half;
+        // Not named h-a-l-f: that is an SkSL type keyword, and using it as a
+        // name makes the program fail to compile. See P-020.
+        float2 halfSize = uSize * 0.5;
+        float radius = min(halfSize.x, halfSize.y);
+        float2 p = coord - halfSize;
 
-        float d = sdRoundBox(p, half, radius);
+        float d = sdRoundBox(p, halfSize, radius);
         float cov = clamp(0.5 - d / 1.5, 0.0, 1.0);
         if (cov <= 0.004) { return half4(0.0); }
 
         float2 n = float2(
-            sdRoundBox(p + float2(1.0, 0.0), half, radius) - sdRoundBox(p - float2(1.0, 0.0), half, radius),
-            sdRoundBox(p + float2(0.0, 1.0), half, radius) - sdRoundBox(p - float2(0.0, 1.0), half, radius)
+            sdRoundBox(p + float2(1.0, 0.0), halfSize, radius) - sdRoundBox(p - float2(1.0, 0.0), halfSize, radius),
+            sdRoundBox(p + float2(0.0, 1.0), halfSize, radius) - sdRoundBox(p - float2(0.0, 1.0), halfSize, radius)
         );
         float nl = length(n);
         n = nl > 0.0001 ? n / nl : float2(0.0, -1.0);
