@@ -24,6 +24,8 @@ import com.spike.glass.app.theme.LocalLook
 fun MusicDrawer(
     onHome: () -> Unit,
     onSettings: () -> Unit,
+    onQueue: () -> Unit = {},
+    onAbout: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
@@ -47,7 +49,7 @@ fun MusicDrawer(
         SettingsGroup {
             ActionRow("Home", AppIcons.Home, showDivider = true, onClick = onHome)
             ActionRow("Folders", AppIcons.Folder, showDivider = true, onClick = {}, trailing = "Soon", enabled = false)
-            ActionRow("Playing queue", AppIcons.Queue, showDivider = true, onClick = {}, trailing = "Soon", enabled = false)
+            ActionRow("Playing queue", AppIcons.Queue, showDivider = true, onClick = onQueue)
             ActionRow("Equalizer", AppIcons.Equalizer, showDivider = true, onClick = {}, trailing = "Soon", enabled = false)
             ActionRow("Listening stats", AppIcons.Stats, showDivider = false, onClick = {}, trailing = "Soon", enabled = false)
         }
@@ -56,7 +58,7 @@ fun MusicDrawer(
         SettingsGroup {
             ActionRow("Scan media", AppIcons.Scan, showDivider = true, onClick = {}, trailing = "Soon", enabled = false)
             ActionRow("Settings", AppIcons.Settings, showDivider = true, onClick = onSettings)
-            ActionRow("About", AppIcons.Info, showDivider = true, onClick = {}, trailing = "Soon", enabled = false)
+            ActionRow("About", AppIcons.Info, showDivider = true, onClick = onAbout)
             ActionRow("Donate", AppIcons.Donate, showDivider = false, onClick = {}, trailing = "Soon", enabled = false)
         }
         Spacer(Modifier.height(AppTokens.space24))

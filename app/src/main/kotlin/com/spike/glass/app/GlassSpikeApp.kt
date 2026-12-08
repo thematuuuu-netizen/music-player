@@ -83,7 +83,7 @@ fun GlassSpikeApp(repository: SettingsRepository, launch: SpikeLaunchConfig) {
 }
 
 /** Page state: Home when no tab is selected; Settings opened from the drawer. */
-private enum class Page { Home, Settings }
+private enum class Page { Home, Settings, Queue, About }
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -118,6 +118,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     val playlistsState = rememberLazyListState()
     val favoritesState = rememberLazyListState()
     val searchState = rememberLazyListState()
+    val queueState = rememberLazyListState()
     val settingsScroll = rememberSettingsScroll()
     val covers = rememberCoverPool()
     val playback = remember { PlaybackState() }
@@ -143,6 +144,14 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
         page = Page.Settings
         drawerOpen = false
     }
+    val openQueue = {
+        page = Page.Queue
+        drawerOpen = false
+    }
+    val openAbout = {
+        page = Page.About
+        drawerOpen = false
+    }
     val notify: (String) -> Unit = { message.value = it }
     val previousTrack = { playback.previous(); Unit }
 
@@ -152,6 +161,17 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
         // the same capture (never a second one).
         Box(Modifier.fillMaxSize().then(glassSource).background(look.background)) {
             when {
+                page == Page.Queue -> QueueScreen(
+                    playback = playback,
+                    state = queueState,
+                    covers = covers,
+                    contentPadding = pagePadding,
+                    onClose = { page = Page.Home },
+                )
+                page == Page.About -> AboutScreen(
+                    contentPadding = pagePadding,
+                    onBack = { page = Page.Home },
+                )
                 page == Page.Settings -> SettingsScreen(
                     settings = settings,
                     activeVariant = variant,
@@ -268,6 +288,8 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                 drawerOpen = false
             },
             onSettings = openSettings,
+            onQueue = openQueue,
+            onAbout = openAbout,
         )
 
         // Dock fades out under the Now Playing sheet; it is not removed, so
@@ -384,6 +406,8 @@ private fun DrawerOverlay(
     onClose: () -> Unit,
     onHome: () -> Unit,
     onSettings: () -> Unit,
+    onQueue: () -> Unit,
+    onAbout: () -> Unit,
 ) {
     val look = LocalLook.current
     val progress by animateFloatAsState(
@@ -409,7 +433,12 @@ private fun DrawerOverlay(
                 .background(look.background)
                 .pointerInput(Unit) {},
         ) {
-            MusicDrawer(onHome = onHome, onSettings = onSettings)
+            MusicDrawer(
+            onHome = onHome,
+            onSettings = onSettings,
+            onQueue = onQueue,
+            onAbout = onAbout,
+        )
         }
     }
 }
