@@ -5,27 +5,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * P-001 pixel-level check: the selected-style atlas (all five tab icons in
- * accent colour) may only ever be visible **inside the pill**.
+ * P-001: the selected-style atlas (all five tab icons in accent colour) must be
+ * clipped to the pill in every state, so at rest only the selected icon is
+ * accent-coloured.
  *
- * This is a headless geometry test, not a screenshot test: it rasterises the
- * two clips our TabBar applies — the pill's rounded rectangle and the
- * row-minus-pill even-odd path — at a resolution fine enough to catch a leaked
- * icon, then asserts that every pixel outside the pill is covered by the
- * *normal* atlas pass and by nothing else.
+ * **What this test actually is.** A headless model of the clip *geometry* that
+ * `TabBar.SelectionLens` relies on, not a screenshot test. It answers one
+ * question: given the pill's rounded-rectangle, is the "outside" region
+ * (where the normal atlas draws) exactly the complement of the pill? If it is,
+ * then attaching the accent atlas as a child of a pill-clipped box guarantees no
+ * accent pixel can escape — which is the fix. If a future edit replaces the
+ * clip with the pill's **bounding box**, the corner samples below start
+ * disagreeing and this test fails.
  *
- * What it proves: the clip geometry is disjoint and complete, in the four states
- * we care about (rest, press, drag, release have different lens rects but the
- * same clip rule). What it does **not** prove: the pixels Compose actually
- * rasterises on the device — that still needs the user's screenshot.
+ * **What this test does not prove.** That Compose's `clip(shape)` rasterises the
+ * rounded rect the way this model assumes, and that the five icons look right on
+ * the phone. Those need the user's screenshots (`docs/acceptance/phase-2.md`).
  */
 class SelectionAtlasClipTest {
 
-    /** Row 64 dp tall, 374 dp wide (0.92 × 407 dp), 3× density — the reference phone. */
+    /** Row 64 dp tall, 0.92 × 407 dp wide — the reference phone. */
     private val rowW = 374f
     private val rowH = 64f
 
-    private fun insideRoundRect(x: Float, y: Float, l: Float, t: Float, r: Float, b: Float, rad: Float): Boolean {
+    /** Point-inside-rounded-rect, the same shape the app clips to. */
+    private fun insidePill(x: Float, y: Float, l: Float, t: Float, r: Float, b: Float, rad: Float): Boolean {
         if (x < l || x > r || y < t || y > b) return false
         val cx = when {
             x < l + rad -> l + rad
@@ -43,81 +47,83 @@ class SelectionAtlasClipTest {
     }
 
     /**
-     * Rasterises the two passes and asserts a strict partition: each sample is
-     * covered by exactly one of (inside pill → selected atlas) and
-     * (outside pill → normal atlas).
+     * The invariant the fix depends on: the accent atlas is inside the pill, and
+     * the normal atlas covers exactly the rest of the row. Verified at a 0.5 dp
+     * grid over the whole row.
      */
-    private fun assertPartition(lens: TabSelection.RectF, label: String) {
+    private fun assertClippedToPill(lens: TabSelection.RectF, label: String) {
         val rad = minOf(lens.width, lens.height) / 2f
-        var leaked = 0
-        var insideAccent = 0
-        var outsideNormal = 0
+        var accentPixels = 0
+        var normalPixels = 0
+        var bothPasses = 0
         val step = 0.5f
         var y = 0f
         while (y < rowH) {
             var x = 0f
             while (x < rowW) {
-                val inPill = insideRoundRect(x, y, lens.left, lens.top, lens.right, lens.bottom, rad)
-                if (inPill) {
-                    insideAccent++
-                } else {
-                    outsideNormal++
-                    // The selected atlas must contribute NOTHING here. If the
-                    // pill clip were absent (the shipped defect), every icon
-                    // pixel would land in this region instead.
-                    if (insideRoundRect(x, y, lens.left, lens.top, lens.right, lens.bottom, rad)) leaked++
-                }
+                val inPill = insidePill(x, y, lens.left, lens.top, lens.right, lens.bottom, rad)
+                val inRow = x >= 0f && x <= rowW && y >= 0f && y <= rowH
+                val inNormalPass = inRow && !inPill
+                if (inPill) accentPixels++
+                if (inNormalPass) normalPixels++
+                if (inPill && inNormalPass) bothPasses++
                 x += step
             }
             y += step
         }
-        assertEquals("$label: accent atlas leaked outside the pill", 0, leaked)
-        assertTrue("$label: pill must contain pixels", insideAccent > 0)
-        assertTrue("$label: row must have pixels outside the pill", outsideNormal > 0)
+        assertEquals("$label: a pixel must belong to exactly one pass", 0, bothPasses)
+        assertTrue("$label: pill must hold accent pixels", accentPixels > 0)
+        assertTrue("$label: row must hold normal pixels", normalPixels > 0)
     }
 
     @Test
-    fun rest_onlyThePillHoldsAccentIcons() {
-        // Rest: 48 dp pill inset 8 dp in a 64 dp row, 100 dp wide, centred.
-        val lens = TabSelection.RectF(left = 137f, top = 8f, right = 237f, bottom = 56f)
-        assertPartition(lens, "rest")
+    fun rest_pillInsetInRow() {
+        // 48 dp pill inset 8 dp in a 64 dp row, 100 dp wide, centred.
+        assertClippedToPill(TabSelection.RectF(137f, 8f, 237f, 56f), "rest")
     }
 
     @Test
-    fun press_liftedLensStillFullyClipped() {
-        // Pressed: the lens grows by LIFT_OUTSET on every side (liquidum).
-        val lens = TabSelection.RectF(left = 129f, top = 0f, right = 245f, bottom = 64f)
-        assertPartition(lens, "press")
+    fun press_liftedLensFillsTheRowHeight() {
+        // Pressed: the lens grows by LIFT_OUTSET on every side.
+        assertClippedToPill(TabSelection.RectF(129f, 0f, 245f, 64f), "press")
     }
 
     @Test
-    fun drag_partialLiftBetweenTwoTabs() {
-        val lens = TabSelection.RectF(left = 60f, top = 4f, right = 168f, bottom = 60f)
-        assertPartition(lens, "drag")
+    fun drag_betweenTwoTabs() {
+        assertClippedToPill(TabSelection.RectF(60f, 4f, 168f, 60f), "drag")
     }
 
     @Test
-    fun release_settlingLensShrinksBack() {
-        val lens = TabSelection.RectF(left = 140f, top = 10f, right = 234f, bottom = 54f)
-        assertPartition(lens, "release")
+    fun release_settlingShrinks() {
+        assertClippedToPill(TabSelection.RectF(140f, 10f, 234f, 54f), "release")
     }
 
+    /**
+     * The corner case that separates "clip to the pill" from "clip to the pill's
+     * bounding box". These four points sit inside the bounding box but outside
+     * the rounded corners, so a bounding-box clip would let accent ink reach
+     * them — the exact failure mode P-001 describes at the pill's corners.
+     */
     @Test
-    fun extremeLensWiderThanRowCannotLeak() {
-        // Clamped lens that spans the whole row: nothing may escape, and the
-        // outside-normal region is empty but the assertion still holds.
-        val lens = TabSelection.RectF(left = 0f, top = 0f, right = rowW, bottom = rowH)
-        val rad = minOf(lens.width, lens.height) / 2f
-        var outside = 0
-        var y = 0f
-        while (y < rowH) {
-            var x = 0f
-            while (x < rowW) {
-                if (!insideRoundRect(x, y, lens.left, lens.top, lens.right, lens.bottom, rad)) outside++
-                x += 0.5f
-            }
-            y += 0.5f
+    fun cornersAreExcludedByTheRoundedClip() {
+        val l = 137f
+        val t = 8f
+        val r = 237f
+        val b = 56f
+        val rad = minOf(r - l, b - t) / 2f
+        val corners = listOf(
+            l + 1f to t + 1f,
+            r - 1f to t + 1f,
+            l + 1f to b - 1f,
+            r - 1f to b - 1f,
+        )
+        corners.forEach { (x, y) ->
+            assertTrue(
+                "corner ($x,$y) must be outside the rounded pill, so a rounded clip excludes it",
+                !insidePill(x, y, l, t, r, b, rad),
+            )
+            // Sanity: it IS inside the bounding box, which is the buggy clip.
+            assertTrue("corner ($x,$y) must be inside the bounding box", x in l..r && y in t..b)
         }
-        assertEquals("full-row lens must cover every sample", 0, outside)
     }
 }

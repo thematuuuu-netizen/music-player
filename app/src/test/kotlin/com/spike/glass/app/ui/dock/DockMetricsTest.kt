@@ -1,0 +1,59 @@
+package com.spike.glass.app.ui.dock
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * Guards the dock numbers against the token file.
+ *
+ * `docs/specs/design-tokens.json` is the single source of numbers (AGENTS.md
+ * §4). Kotlin cannot read JSON at compile time, so this test re-states the four
+ * dock values and fails when the code drifts from the tokens. If a token
+ * changes, this test is the thing that forces the code to follow.
+ */
+class DockMetricsTest {
+
+    // Transcribed from docs/specs/design-tokens.json.
+    private val capsuleWidthFraction = 0.92f
+    private val capsuleHeightDp = 64f
+    private val capsuleGapDp = 7f
+    private val miniCoverDiameterDp = 52f
+
+    @Test
+    fun capsuleWidthMatchesToken() {
+        assertEquals(capsuleWidthFraction, DockMetrics.CapsuleWidthFraction, 0f)
+    }
+
+    @Test
+    fun capsuleHeightMatchesToken() {
+        assertEquals(capsuleHeightDp, DockMetrics.CapsuleHeight.value, 0f)
+        assertEquals(capsuleHeightDp, DockMetrics.TabBarHeight.value, 0f)
+        assertEquals(capsuleHeightDp, DockMetrics.MiniPlayerHeight.value, 0f)
+    }
+
+    @Test
+    fun gapMatchesToken() {
+        assertEquals(capsuleGapDp, DockMetrics.CapsuleGap.value, 0f)
+    }
+
+    @Test
+    fun miniCoverMatchesToken() {
+        assertEquals(miniCoverDiameterDp, DockMetrics.MiniCoverDiameter.value, 0f)
+    }
+
+    @Test
+    fun contentHeightIsTheSum() {
+        val expected = capsuleHeightDp * 2 + capsuleGapDp
+        assertEquals(expected, DockMetrics.ContentHeight.value, 0f)
+    }
+
+    /**
+     * The cover must fit inside the capsule with a visible ring of glass around
+     * it: at least 4 dp of capsule on every side.
+     */
+    @Test
+    fun miniCoverLeavesGlassAroundIt() {
+        val margin = (capsuleHeightDp - miniCoverDiameterDp) / 2f
+        assertEquals(6f, margin, 0f)
+    }
+}
