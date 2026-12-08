@@ -36,7 +36,6 @@ import com.spike.glass.app.data.SyntheticLibrary
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
-import kotlin.math.min
 
 /** What an album, artist or playlist page shows. One shape for all three. */
 @Immutable
@@ -141,7 +140,7 @@ fun DetailScreen(
 private fun BigArtwork(cover: ImageBitmap) {
     val look = LocalLook.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val side = min(maxWidth, 300.dp)
+        val side = if (maxWidth < 300.dp) maxWidth else 300.dp
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.Image(
                 bitmap = cover,

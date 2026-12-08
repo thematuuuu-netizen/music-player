@@ -43,7 +43,7 @@ fun AlbumsScreen(
     modifier: Modifier = Modifier,
 ) {
     val rows = remember { albumsRows() }
-    LaidOutList("Albums", "albums_list", rows, covers, state, contentPadding, modifier) { onAlbumClick(it) }
+    LaidOutList("Albums", "albums_list", rows, covers, state, contentPadding, modifier, onRowClick = onAlbumClick)
 }
 
 @Composable
@@ -55,7 +55,7 @@ fun PlaylistsScreen(
     modifier: Modifier = Modifier,
 ) {
     val rows = remember { playlistRows() }
-    LaidOutList("Playlists", "playlists_list", rows, covers, state, contentPadding, modifier) { onPlaylistClick(it) }
+    LaidOutList("Playlists", "playlists_list", rows, covers, state, contentPadding, modifier, onRowClick = onPlaylistClick)
 }
 
 @Composable
@@ -65,7 +65,7 @@ fun FavoritesScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
-    val rows: List<CollectionRow> = emptyList()
+    val rows: List<CollectionRowView> = emptyList()
     LaidOutList(
         title = "Favorites",
         tag = "favorites_list",
@@ -97,7 +97,7 @@ class CollectionRowView internal constructor(
 private fun LaidOutList(
     title: String,
     tag: String,
-    rows: List<CollectionRow>,
+    rows: List<CollectionRowView>,
     covers: CoverPool,
     state: LazyListState,
     contentPadding: PaddingValues,
@@ -145,7 +145,7 @@ private fun CollectionRow(row: CollectionRowView, cover: ImageBitmap, onClick: (
 }
 
 /** Placeholder album set derived from the synthetic artists. */
-private fun albumsRows(): List<CollectionRow> =
+private fun albumsRows(): List<CollectionRowView> =
     SyntheticLibrary.artists.take(24).mapIndexed { i, a ->
         CollectionRowView(
             key = "album-$i",
@@ -156,7 +156,7 @@ private fun albumsRows(): List<CollectionRow> =
     }
 
 /** Placeholder playlists referenced by the future Favorites and library features. */
-private fun playlistRows(): List<CollectionRow> =
+private fun playlistRows(): List<CollectionRowView> =
     listOf(
         "Late Night Drive", "Morning Coffee", "Focus Deep Work", "Golden Hour",
         "Rainy Window", "Sunday Slow", "Neon City", "Quiet Piano",
