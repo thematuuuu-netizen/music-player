@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * Verification values are UIKit's (iOS 26.5 simulator), logged every frame
@@ -258,5 +259,49 @@ class TabSelectionPhysicsTest {
     private companion object {
         const val BAR_W = 398.0
         const val BAR_H = 62.0
+    }
+
+    /**
+     * P-013: a selection that arrives from **outside** the tab bar (deep link,
+     * restored state, a "next tab" gesture, a programmatic jump) must move the
+     * lens without inflating anything. Icons only enlarge while a finger is
+     * down and the awakened selection passes over them, exactly as liquidum.
+     */
+    @Test
+    fun programmaticSelectionDoesNotInflateTheSwell() {
+        val p = makePhysics(selected = 0)
+        // Settle at rest first.
+        val t = run(p, 0.0, 1.5)
+        assertClose(1.0, p.platterScale, 1e-4, "swell at rest")
+
+        // No pointerDown: this is the programmatic path.
+        p.select(3)
+        var now = t
+        var maxSwell = 1.0
+        repeat(240) {
+            now += 1.0 / 120.0
+            p.tick(now)
+            maxSwell = max(maxSwell, p.platterScale)
+        }
+
+        assertClose(1.0, maxSwell, 1e-4, "programmatic select must never swell")
+        assertClose(0.0, p.pressAmount, 1e-9, "programmatic select must not press")
+        assertClose(1.0, p.platterScale, 1e-4, "swell back at rest after the jump")
+        assertEquals("the lens must still land on the new tab", 3, p.selectedIndex)
+    }
+
+    /** The contrast: with a finger down the same jump DOES swell (touch only). */
+    @Test
+    fun touchDrivenSelectionIsTheOnlyThingThatSwells() {
+        val p = makePhysics(selected = 0)
+        var t = run(p, 0.0, 1.0)
+        p.pointerDown(50.0, BAR_H / 2.0, t)
+        var maxSwell = 1.0
+        repeat(120) {
+            t += 1.0 / 120.0
+            p.tick(t)
+            maxSwell = max(maxSwell, p.platterScale)
+        }
+        assertTrue("a held finger must grow the platter, got $maxSwell", maxSwell > 1.005)
     }
 }
