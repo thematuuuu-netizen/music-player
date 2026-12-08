@@ -53,6 +53,13 @@ fun AppTheme(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalLook provides look, content = content)
 }
 
+/** Forces one look (light or dark) for the debug showcase's side-by-side rows. */
+@Composable
+fun ProvideLook(dark: Boolean, content: @Composable () -> Unit) {
+    val look = remember(dark) { buildLook(dark) }
+    CompositionLocalProvider(LocalLook provides look, content = content)
+}
+
 private fun buildLook(dark: Boolean): AppLook {
     val primary = if (dark) Color.White else Color.Black
     val secondary = Color(0xFF8E8E93)

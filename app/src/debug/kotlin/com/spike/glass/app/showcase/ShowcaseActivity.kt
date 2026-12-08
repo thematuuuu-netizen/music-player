@@ -24,7 +24,15 @@ class ShowcaseActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 val covers: CoverPool = rememberCoverPool()
-                ShowcaseScreen(covers = covers)
+                androidx.compose.foundation.layout.Box {
+                    com.spike.glass.app.theme.ProvideLook(dark = false) {
+                        ShowcaseScreen(covers = covers)
+                    }
+                    // Debug-only frame meter (never compiled into release).
+                    com.spike.glass.app.debug.FrameJankMeter(
+                        modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopEnd),
+                    )
+                }
             }
         }
     }

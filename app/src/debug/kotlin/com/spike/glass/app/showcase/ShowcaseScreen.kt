@@ -64,11 +64,19 @@ fun ShowcaseScreen(covers: CoverPool) {
         verticalArrangement = Arrangement.spacedBy(AppTokens.space20),
     ) {
         BasicText("Design system showcase (debug only)", style = look.titleLarge)
+        listOf(true, false).forEach { dark ->
+            com.spike.glass.app.theme.ProvideLook(dark = dark) {
+                val rowLook = LocalLook.current
+                Column(verticalArrangement = Arrangement.spacedBy(AppTokens.space12)) {
+                    BasicText(if (dark) "Dark" else "Light", style = rowLook.section)
+                    ComponentSection(covers, rowLook)
+                    StatesSection(rowLook)
+                }
+            }
+        }
         TokenSection()
-        ComponentSection(covers, look)
         ViewportSection(covers, look)
         PlaybackSection(covers, look)
-        StatesSection(look)
     }
 }
 

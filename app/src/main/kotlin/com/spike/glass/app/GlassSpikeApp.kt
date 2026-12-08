@@ -387,5 +387,6 @@ private val DRAWER_WIDTH = 300.dp
 
 private const val QUEUE_PREVIEW = 10
 
+
 /** Cache slot for songs without artwork; their palette is seed-derived. */
 private const val NO_COVER_KEY = -1
