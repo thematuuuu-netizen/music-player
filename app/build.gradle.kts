@@ -52,3 +52,18 @@ dependencies {
     // response cap. Plain JUnit, no Robolectric — these assert maths, not views.
     testImplementation(libs.junit)
 }
+
+/**
+ * Test failure detail must reach the step output. The job log lives on blob
+ * storage that is not reachable from every environment this is maintained in,
+ * while the step's stdout becomes a commit annotation. Without this, a failing
+ * `:app` test reports only "There were failing tests" and the reason is
+ * unreadable.
+ */
+tasks.withType<Test>().configureEach {
+    testLogging {
+        showStandardStreams = true
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
