@@ -63,9 +63,18 @@ fun FavoritesScreen(
     state: LazyListState,
     covers: CoverPool,
     contentPadding: PaddingValues,
+    likedIds: List<Int> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
-    val rows: List<CollectionRowView> = emptyList()
+    val rows: List<CollectionRowView> = likedIds.map { id ->
+        val song = com.spike.glass.app.data.SyntheticLibrary.songs.firstOrNull { it.id == id }
+        CollectionRowView(
+            key = "fav-$id",
+            title = song?.title ?: "Song $id",
+            subtitle = song?.artist ?: "",
+            coverIndex = song?.coverIndex ?: 0,
+        )
+    }
     LaidOutList(
         title = "Favorites",
         tag = "favorites_list",

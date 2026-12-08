@@ -42,9 +42,15 @@ class PlaybackState(initialIndex: Int = 0) {
     var shuffle by mutableStateOf(false)
         private set
 
-    /** Favourites are UI state in this phase; there is no favourites store yet. */
-    var liked by mutableStateOf(false)
-        private set
+    /** Whether the *current* track is marked as loved (see [likedIds]). */
+    val liked: Boolean get() = song.id in likedIds
+
+    /**
+     * Loved tracks, keyed by song id, so a like survives transport moves and
+     * the Favorites page has something real to show. In-memory in this build
+     * (there is no persistence layer yet — stated, not hidden).
+     */
+    val likedIds = androidx.compose.runtime.mutableStateListOf<Int>()
 
     /** Progress within the current song, 0…1 (mock, not audio-backed). */
     val progress = mutableFloatStateOf(0f)
@@ -60,7 +66,6 @@ class PlaybackState(initialIndex: Int = 0) {
     fun select(newIndex: Int) {
         index = ((newIndex % songs.size) + songs.size) % songs.size
         progress.floatValue = 0f
-        liked = false
     }
 
     fun seekTo(fraction: Float) {
@@ -94,7 +99,8 @@ class PlaybackState(initialIndex: Int = 0) {
     }
 
     fun toggleLike() {
-        liked = !liked
+        val id = song.id
+        if (!likedIds.remove(id)) likedIds.add(id)
     }
 
     companion object {

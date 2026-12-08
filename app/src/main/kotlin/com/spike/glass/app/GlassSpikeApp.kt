@@ -236,7 +236,12 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                             detail = com.spike.glass.app.ui.DetailTarget.playlist(row.title, row.subtitle, row.coverIndex)
                         },
                     )
-                    AppTab.Favorites -> FavoritesScreen(favoritesState, covers, pagePadding)
+                    AppTab.Favorites -> FavoritesScreen(
+                        state = favoritesState,
+                        covers = covers,
+                        contentPadding = pagePadding,
+                        likedIds = playback.likedIds.toList(),
+                    )
                     null -> Unit
                 }
             }
