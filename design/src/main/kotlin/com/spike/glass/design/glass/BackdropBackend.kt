@@ -112,22 +112,29 @@ internal class BackdropBackend(
             backdrop = dockExport,
             shape = { shape },
             effects = {
-                val lift = liftState.value
-                if (lift > 0f) {
-                    // liquidum warp: sag(depth, 36 pt) · 9 pt · lift —
-                    // Backdrop's lens uses the identical circleMap sag.
-                    lens(
-                        refractionHeight = SelectionValues.WARP_HEIGHT.toFloat() * density,
-                        refractionAmount = SelectionValues.WARP.toFloat() * density * lift,
-                        chromaticAberration = true,
-                    )
-                }
+                // P-002: the lens is ALWAYS here. Rest is the same material at
+                // rest parameters, not a different drawing — so the refraction
+                // exists at rest (weak, resting pill) and grows with lift; the
+                // pass never disappears. `lift` only scales displacement.
+                val lift = liftState.value.coerceIn(0f, 1f)
+                // liquidum warp: sag(depth, 36 pt) · 9 pt · lift —
+                // Backdrop's lens uses the identical circleMap sag. The
+                // displacement lerps REST_REFRACTION → 1.0, so rest is the same
+                // lens at a quiet amount, never a missing pass.
+                val amount = REST_REFRACTION + (1f - REST_REFRACTION) * lift
+                lens(
+                    refractionHeight = SelectionValues.WARP_HEIGHT.toFloat() * density,
+                    refractionAmount = SelectionValues.WARP.toFloat() * density * amount,
+                    chromaticAberration = true,
+                )
             },
             highlight = {
                 // Rim: 1 pt band, key light from up-left (45°) — kRimHeight,
                 // kLight, lens curvature 0.8 ≈ falloff 1 (doc §11 deltas).
-                val fade = materialFade(liftState.value)
-                if (fade <= 0f) null else Highlight(
+                // P-002: the rim is part of the one material, so it is present
+                // at rest at REST_RIM and brightens with lift.
+                val fade = REST_RIM + (1f - REST_RIM) * materialFade(liftState.value)
+                Highlight(
                     width = 1.dp,
                     alpha = fade,
                     style = com.kyant.backdrop.highlight.HighlightStyle.Default(
@@ -138,8 +145,8 @@ internal class BackdropBackend(
             },
             shadow = {
                 // kLensShadow = (7.0, 5.49, 0.05), strength 0.1086 (lens_material.glsl:49-50).
-                val fade = materialFade(liftState.value)
-                if (fade <= 0f) null else Shadow(
+                val fade = REST_RIM + (1f - REST_RIM) * materialFade(liftState.value)
+                Shadow(
                     radius = 5.49.dp,
                     offset = DpOffset(0.dp, 7.dp),
                     color = Color.Black,
@@ -147,10 +154,12 @@ internal class BackdropBackend(
                 )
             },
             onDrawSurface = {
-                // Resting selection over the glass, fading out as the clear
-                // material fades in at 4× lift (kMaterialFade).
-                val fade = materialFade(liftState.value)
-                drawRect(fill.copy(alpha = fill.alpha * (1f - fade)))
+                // P-002: ONE fill, always drawn. Lift modulates its alpha
+                // between the resting tint and the lifted tint; it never swaps
+                // the material or removes the fill, which is what produced the
+                // "flat pill at rest" defect.
+                val lift = liftState.value.coerceIn(0f, 1f)
+                drawRect(fill.copy(alpha = fill.alpha * (1f - LIFTED_FILL_DROP * lift)))
             },
             onDrawBackdrop = { draw ->
                 draw()
@@ -170,6 +179,16 @@ internal class BackdropBackend(
         (SelectionValues.MATERIAL_FADE.toFloat() * lift).coerceIn(0f, 1f)
 
     private companion object {
+        /**
+         * P-002 rest parameters. The resting pill is the same lens and the same
+         * fill as the lifted one, just quieter: a third of the displacement and
+         * a rim at half strength. No value here is a drawing of its own.
+         */
+        const val REST_REFRACTION = 0.34f
+        const val REST_RIM = 0.5f
+        /** How far the resting fill fades toward the lifted tint at full lift. */
+        const val LIFTED_FILL_DROP = 0.45f
+
         /**
          * Two blurs of ONE capture, quarter-scale heavy — a direct port of
          * liquidum's frost (`tab_bar.dart:_paintFrost`, `backdrop.frag`
