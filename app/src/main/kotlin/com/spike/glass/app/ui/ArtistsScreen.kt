@@ -65,7 +65,7 @@ private fun ArtistCell(artist: Artist, covers: CoverPool, onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(
-            bitmap = covers.avatars[artist.coverIndex % covers.avatars.size],
+            bitmap = covers.avatar(artist.coverIndex)!!,
             contentDescription = null,
             modifier = Modifier.size(CoverPool.AVATAR_DP.dp),
         )

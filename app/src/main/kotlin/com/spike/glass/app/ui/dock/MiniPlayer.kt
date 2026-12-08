@@ -52,7 +52,7 @@ fun MiniPlayer(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtworkSlot(
-            cover = song.coverIndex?.let { covers.covers[it % covers.covers.size] },
+            cover = song.coverIndex?.let { covers.cover(it) },
             ambient = ambient,
             ambientEnabled = ambientEnabled,
             modifier = Modifier.size(40.dp),

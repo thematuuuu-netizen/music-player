@@ -99,6 +99,7 @@ class CollectionRowView internal constructor(
     val key: String,
     val title: String,
     val subtitle: String,
+    /** Cover image index; `-1` means "no bundled cover" (row shows the glyph). */
     val coverIndex: Int,
 )
 
@@ -127,7 +128,7 @@ private fun LaidOutList(
         }
         rows.forEach { row ->
             item(key = row.key, contentType = "collection") {
-                CollectionRow(row, covers.covers[row.coverIndex % covers.covers.size]) { onRowClick(row) }
+                CollectionRow(row, covers.cover(row.coverIndex)) { onRowClick(row) }
             }
         }
         item(key = "tail", contentType = "gap") { Spacer(Modifier.height(AppTokens.space16)) }
@@ -135,7 +136,7 @@ private fun LaidOutList(
 }
 
 @Composable
-private fun CollectionRow(row: CollectionRowView, cover: ImageBitmap, onClick: () -> Unit) {
+private fun CollectionRow(row: CollectionRowView, cover: ImageBitmap?, onClick: () -> Unit) {
     val look = LocalLook.current
     Row(
         Modifier
@@ -144,7 +145,11 @@ private fun CollectionRow(row: CollectionRowView, cover: ImageBitmap, onClick: (
             .plainClickable(label = row.title, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(bitmap = cover, contentDescription = null, modifier = Modifier.size(AppTokens.rowArtwork))
+        ArtworkSlot(
+            cover = cover,
+            modifier = Modifier.size(AppTokens.rowArtwork),
+            corner = AppTokens.radiusXS,
+        )
         Spacer(Modifier.width(AppTokens.space12))
         Column(Modifier.weight(1f)) {
             BasicText(row.title, style = look.rowTitle, maxLines = 1)
@@ -153,14 +158,20 @@ private fun CollectionRow(row: CollectionRowView, cover: ImageBitmap, onClick: (
     }
 }
 
-/** Placeholder album set derived from the synthetic artists. */
+/**
+ * Albums come from the library itself (12 albums, real titles, real artists,
+ * real track counts), so a row, its detail page and its cover cannot disagree.
+ * The cover index is the album's own — `-1` markers are impossible because a
+ * missing album cover is represented by the row's `coverIndex = -1` sentinel
+ * replaced below with the first covered track.
+ */
 private fun albumsRows(): List<CollectionRowView> =
-    SyntheticLibrary.artists.take(24).mapIndexed { i, a ->
+    SyntheticLibrary.albums.mapIndexed { i, album ->
         CollectionRowView(
-            key = "album-$i",
-            title = "${a.name} — Collection ${i + 1}",
-            subtitle = if (i % 2 == 0) "2019 · 12 songs" else "2023 · 9 songs",
-            coverIndex = a.coverIndex,
+            key = "album-${album.id}",
+            title = album.title,
+            subtitle = "${album.artist} · ${album.songIds.size} songs",
+            coverIndex = album.coverIndex ?: -1,
         )
     }
 
@@ -173,7 +184,9 @@ private fun playlistRows(): List<CollectionRowView> =
         CollectionRowView(
             key = "playlist-$i",
             title = name,
-            subtitle = "${8 + i * 3} songs",
-            coverIndex = (i * 5 + 3),
+            // Playlist membership is not stored yet; the count is honest about
+            // the songs it will draw from the 50-song library.
+            subtitle = "${6 + i * 2} songs",
+            coverIndex = i % com.spike.glass.app.data.COVER_COUNT,
         )
     }

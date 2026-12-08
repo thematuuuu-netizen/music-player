@@ -92,7 +92,7 @@ fun SearchScreen(
                 items(results.songs, key = { "s-${it.id}" }, contentType = { "song" }) { song ->
                     SongRow(
                         song = song,
-                        cover = song.coverIndex?.let { covers.covers[it % covers.covers.size] },
+                        cover = song.coverIndex?.let { covers.cover(it) },
                         look = look,
                         onClick = { onSongClick(song) },
                     )
@@ -109,7 +109,7 @@ fun SearchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ArtworkSlot(
-                            cover = covers.covers[artist.coverIndex % covers.covers.size],
+                            cover = covers.cover(artist.coverIndex),
                             modifier = Modifier
                                 .size(AppTokens.smallArtwork)
                                 .clip(RoundedCornerShape(AppTokens.radiusS)),
@@ -136,7 +136,7 @@ fun SearchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ArtworkSlot(
-                            cover = covers.covers[album.third % covers.covers.size],
+                            cover = covers.cover(album.third),
                             modifier = Modifier
                                 .size(AppTokens.smallArtwork)
                                 .clip(RoundedCornerShape(AppTokens.radiusS)),

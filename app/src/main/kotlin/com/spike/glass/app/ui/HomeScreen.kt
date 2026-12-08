@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.spike.glass.app.data.Album
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
@@ -45,15 +46,17 @@ fun HomeScreen(
     covers: CoverPool,
     contentPadding: PaddingValues,
     onSongClick: (Song) -> Unit,
-    onAlbumClick: (Song) -> Unit,
+    onAlbumClick: (Album) -> Unit,
     onMenu: () -> Unit,
     onSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
-    val recent = remember { SyntheticLibrary.songs.subList(0, 10) }
-    val picks = remember { SyntheticLibrary.songs.subList(40, 46) }
-    val artists = remember { SyntheticLibrary.artists.subList(0, 12) }
+    // Shelves read the library's own albums and artists (12 and 18), never
+    // ad-hoc slices of a longer list.
+    val recent = remember { SyntheticLibrary.albums }
+    val picks = remember { SyntheticLibrary.albums.reversed() }
+    val artists = remember { SyntheticLibrary.artists }
     LazyColumn(
         state = state,
         contentPadding = contentPadding,
@@ -91,16 +94,16 @@ fun HomeScreen(
         }
         item(key = "recent", contentType = "shelf") {
             Shelf {
-                items(recent, key = { it.id }) { song ->
-                    AlbumTile(song, song.coverIndex?.let { covers.covers[it % covers.covers.size] }) { onAlbumClick(song) }
+                items(recent, key = { it.id }) { album ->
+                    AlbumTile(album, covers.cover(album.coverIndex)) { onAlbumClick(album) }
                 }
             }
         }
         item(key = "picks-title", contentType = "section") { SectionLabel("Made for you") }
         item(key = "picks", contentType = "shelf") {
             Shelf {
-                items(picks, key = { it.id }) { song ->
-                    AlbumTile(song, song.coverIndex?.let { covers.covers[it % covers.covers.size] }) { onAlbumClick(song) }
+                items(picks, key = { it.id }) { album ->
+                    AlbumTile(album, covers.cover(album.coverIndex)) { onAlbumClick(album) }
                 }
             }
         }
@@ -108,7 +111,7 @@ fun HomeScreen(
         item(key = "artists", contentType = "shelf") {
             Shelf {
                 items(artists, key = { it.id }) { artist ->
-                    ArtistTile(artist.name, covers.avatars[artist.coverIndex % covers.avatars.size])
+                    ArtistTile(artist.name, covers.avatar(artist.coverIndex))
                 }
             }
         }
@@ -126,12 +129,12 @@ private fun Shelf(content: androidx.compose.foundation.lazy.LazyListScope.() -> 
 }
 
 @Composable
-private fun AlbumTile(song: Song, cover: ImageBitmap?, onClick: () -> Unit) {
+private fun AlbumTile(album: Album, cover: ImageBitmap?, onClick: () -> Unit) {
     val look = LocalLook.current
     Column(
         Modifier
             .width(AppTokens.shelfTile)
-            .plainClickable(label = song.title, onClick = onClick),
+            .plainClickable(label = album.title, onClick = onClick),
     ) {
         ArtworkSlot(
             cover = cover,
@@ -140,14 +143,14 @@ private fun AlbumTile(song: Song, cover: ImageBitmap?, onClick: () -> Unit) {
                 .clip(RoundedCornerShape(AppTokens.radiusS)),
         )
         BasicText(
-            song.title,
+            album.title,
             style = look.rowTitle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = AppTokens.space6),
         )
         BasicText(
-            song.artist,
+            album.artist,
             style = look.rowSub,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -156,13 +159,23 @@ private fun AlbumTile(song: Song, cover: ImageBitmap?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ArtistTile(name: String, avatar: ImageBitmap) {
+private fun ArtistTile(name: String, avatar: ImageBitmap?) {
     val look = LocalLook.current
     Column(
         Modifier.width(AppTokens.artistAvatar).plainClickable(label = name) {},
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(bitmap = avatar, contentDescription = null, modifier = Modifier.size(AppTokens.artistAvatar))
+        androidx.compose.foundation.layout.Box(
+            Modifier.size(AppTokens.artistAvatar).clip(RoundedCornerShape(percent = 50)).background(look.group),
+        ) {
+            if (avatar != null) {
+                Image(
+                    bitmap = avatar,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(percent = 50)),
+                )
+            }
+        }
         BasicText(
             name,
             style = look.artistName,

@@ -128,7 +128,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     val song = playback.song
     val ambient = com.spike.glass.app.ambient.rememberAmbientPalette(
         cache = paletteCache,
-        image = song.coverIndex?.let { covers.covers[it % covers.covers.size] },
+        image = song.coverIndex?.let { covers.cover(it) },
         cacheKey = song.coverIndex ?: NO_COVER_KEY,
         seed = song.id,
     )
@@ -191,12 +191,8 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                     covers = covers,
                     contentPadding = pagePadding,
                     onSongClick = { playback.select(it.id) },
-                    onAlbumClick = { song ->
-                        detail = com.spike.glass.app.ui.DetailTarget.album(
-                            title = song.title,
-                            subtitle = song.artist,
-                            coverIndex = song.coverIndex ?: 0,
-                        )
+                    onAlbumClick = { album ->
+                        detail = com.spike.glass.app.ui.DetailTarget.fromAlbum(album)
                     },
                     onMenu = openMenu,
                     onSearch = { searchOpen = true },
@@ -283,6 +279,7 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
                     playback.togglePlay()
                 },
                 modifier = Modifier.background(look.background),
+                ambient = ambient,
             )
         }
 

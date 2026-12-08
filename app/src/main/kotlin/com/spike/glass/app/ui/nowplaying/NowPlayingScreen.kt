@@ -130,7 +130,7 @@ fun NowPlayingScreen(
                     .height(layout.cover),
                 contentAlignment = Alignment.Center,
             ) {
-                val cover = song.coverIndex?.let { covers.covers[it % covers.covers.size] }
+                val cover = song.coverIndex?.let { covers.cover(it) }
                 if (cover != null) {
                     FeatheredArtwork(bitmap = cover, modifier = Modifier.fillMaxSize())
                 } else {

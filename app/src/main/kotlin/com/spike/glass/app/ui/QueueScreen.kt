@@ -85,7 +85,7 @@ fun QueueScreen(
                     )
                     Box(Modifier.size(AppTokens.smallArtwork).clip(RoundedCornerShape(AppTokens.radiusXS))) {
                         ArtworkSlot(
-                            cover = song.coverIndex?.let { covers.covers[it % covers.covers.size] },
+                            cover = song.coverIndex?.let { covers.cover(it) },
                             modifier = Modifier.fillMaxSize(),
                             corner = AppTokens.radiusXS,
                         )

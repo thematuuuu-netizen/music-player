@@ -96,7 +96,7 @@ fun SongsScreen(
         items(songs, key = { it.id }, contentType = { "song" }) { song ->
             SongRow(
                 song = song,
-                cover = song.coverIndex?.let { covers.covers[it % covers.covers.size] },
+                cover = song.coverIndex?.let { covers.cover(it) },
                 look = look,
                 onClick = { onSongClick(song) },
             )

@@ -49,8 +49,37 @@ data class DetailTarget(
     enum class Kind { Album, Artist, Playlist }
 
     companion object {
-        fun album(title: String, subtitle: String, coverIndex: Int): DetailTarget =
-            DetailTarget(Kind.Album, title, subtitle, coverIndex, SyntheticLibrary.songs.take(12))
+        /** A real library album: its own cover (or none), its own tracks. */
+        fun fromAlbum(album: com.spike.glass.app.data.Album): DetailTarget {
+            val tracks = album.songIds.mapNotNull { SyntheticLibrary.song(it) }
+            return DetailTarget(
+                kind = Kind.Album,
+                title = album.title,
+                subtitle = album.artist,
+                coverIndex = album.coverIndex ?: NO_COVER,
+                songs = tracks,
+            )
+        }
+
+        /**
+         * Album by title (from the Albums list or a search hit). Resolves to the
+         * real library album so tracks and cover agree; an unknown title falls
+         * back to the songs that share it, then to an empty page.
+         */
+        fun album(title: String, subtitle: String, coverIndex: Int): DetailTarget {
+            val known = SyntheticLibrary.albums.firstOrNull { it.title == title }
+            if (known != null) {
+                return fromAlbum(known).copy(subtitle = subtitle.ifBlank { known.artist })
+            }
+            val tracks = SyntheticLibrary.songs.filter { it.album == title }
+            return DetailTarget(
+                kind = Kind.Album,
+                title = title,
+                subtitle = subtitle,
+                coverIndex = coverIndex,
+                songs = tracks,
+            )
+        }
 
         fun artist(name: String, coverIndex: Int): DetailTarget =
             DetailTarget(
@@ -58,11 +87,24 @@ data class DetailTarget(
                 name,
                 "Artist",
                 coverIndex,
-                SyntheticLibrary.songs.filter { it.artist == name }.ifEmpty { SyntheticLibrary.songs.take(10) },
+                SyntheticLibrary.songs.filter { it.artist == name },
             )
 
-        fun playlist(title: String, subtitle: String, coverIndex: Int): DetailTarget =
-            DetailTarget(Kind.Playlist, title, subtitle, coverIndex, SyntheticLibrary.songs.take(9))
+        /**
+         * A playlist is a deterministic slice of the 50-song library until
+         * real playlist storage exists; the order is stable per title so the
+         * same playlist always opens with the same songs.
+         */
+        fun playlist(title: String, subtitle: String, coverIndex: Int): DetailTarget {
+            val songs = SyntheticLibrary.songs
+            val start = (title.hashCode() and Int.MAX_VALUE) % songs.size
+            val count = minOf(10, songs.size)
+            val slice = List(count) { i -> songs[(start + i) % songs.size] }
+            return DetailTarget(Kind.Playlist, title, subtitle, coverIndex, slice)
+        }
+
+        /** Sentinel for "this collection has no bundled cover". */
+        const val NO_COVER = -1
     }
 }
 
@@ -80,15 +122,16 @@ fun DetailScreen(
     onSongClick: (Song) -> Unit,
     onPlayAll: () -> Unit,
     modifier: Modifier = Modifier,
+    ambient: com.spike.glass.app.ambient.AmbientState? = null,
 ) {
     val look = LocalLook.current
-    val cover = covers.covers[target.coverIndex % covers.covers.size]
+    val cover = covers.cover(target.coverIndex)
     Box(modifier.fillMaxSize().testTag("detail_page")) {
         LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
             item(key = "header", contentType = "header") {
                 Column(Modifier.padding(horizontal = AppTokens.space16)) {
                     Spacer(Modifier.height(AppTokens.space8))
-                    BigArtwork(cover)
+                    BigArtwork(cover, ambient)
                     Spacer(Modifier.height(AppTokens.space16))
                     BasicText(
                         target.title,
@@ -136,23 +179,24 @@ fun DetailScreen(
     }
 }
 
+/**
+ * Header art. With a cover it is the square-cropped bitmap; without one the
+ * same slot shows the ambient gradient (via [ArtworkSlot]), never an empty
+ * hole — this is the "no square boundary" rule applied to the page header too.
+ */
 @Composable
-private fun BigArtwork(cover: ImageBitmap) {
-    val look = LocalLook.current
+private fun BigArtwork(cover: ImageBitmap?, ambient: com.spike.glass.app.ambient.AmbientState?) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val side = if (maxWidth < AppTokens.detailArtMax) maxWidth else AppTokens.detailArtMax
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            androidx.compose.foundation.Image(
-                bitmap = cover,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(side)
-                    .clip(RoundedCornerShape(AppTokens.radiusM)),
+            ArtworkSlot(
+                cover = cover,
+                ambient = ambient,
+                corner = AppTokens.radiusM,
+                modifier = Modifier.size(side),
             )
         }
     }
-    Spacer(Modifier.height(AppTokens.space4))
-    BasicText("", style = look.micro)
 }
 
 @Composable
@@ -166,7 +210,7 @@ private fun DetailSongRow(song: Song, covers: CoverPool, onClick: () -> Unit) {
             .padding(horizontal = AppTokens.space16),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SongArtwork(song.coverIndex?.let { covers.covers[it % covers.covers.size] }, look)
+        SongArtwork(song.coverIndex?.let { covers.cover(it) }, look)
         Spacer(Modifier.width(AppTokens.space12))
         Column(Modifier.weight(1f)) {
             BasicText(song.title, style = look.rowTitle, maxLines = 1)
