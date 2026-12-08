@@ -376,7 +376,7 @@ private fun DrawScope.drawTabAtlas(
     tabs.forEachIndexed { i, tab ->
         val cx = centers[i]
         val label = if (labels) textMeasurer.measure(tab.label, labelStyle) else null
-        val labelH = label?.size?.height ?: 0f
+        val labelH = (label?.size?.height ?: 0).toFloat()
         val top = (size.height - iconPx - labelH) / 2f
         translate(cx - iconPx / 2f, top) {
             painters[i].draw(
