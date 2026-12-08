@@ -25,10 +25,12 @@ import com.spike.glass.design.palette.AmbientPalette
  * none, and the lyrics background. Never behind a cover, never behind lists.
  *
  * Three cost rules, all enforced here:
- *  1. **Bounded time.** The drift runs only within [DRIFT_SECONDS] of a palette
- *     change, then the loop exits. An idle screen schedules no frames
- *     (P-019). The clock freezes at its current animation phase — it is never
- *     reset to zero, which would be a visible jump (P-008).
+ *  1. **Continuous motion, bounded work.** The drift never stops while it is
+ *     enabled — a halo that freezes reads as a still image, not as ambient
+ *     light. What is bounded is the frame rate: state is published at 12 Hz,
+ *     so the shader runs 12 times a second however fast the display is
+ *     (P-019). The phase wraps at [DRIFT_SECONDS] and the clock is never reset
+ *     to zero, so a pause/resume resumes from where it stopped (P-008).
  *  2. **Capped resolution.** Rendered offscreen at `pixelDensity` (token 0.4)
  *     or at [pixelDensityCap] when the caller wants a smaller target, then
  *     upscaled by the draw. The shader cost follows the square of that scale.
@@ -137,8 +139,13 @@ internal class GradientClock {
     }
 
     /**
-     * Advances the clock. Returns `false` when the window is spent, which ends
-     * the calling `LaunchedEffect` — at rest there is no ticker.
+     * Advances the clock. Returns `false` only when the caller unfroze it.
+     *
+     * The drift is **continuous**, not a 14 s window that ends: the halo is the
+     * visual for "this track has no artwork", so it must still be moving when
+     * the user looks at it a minute later. What is bounded is the *work*, not
+     * the motion — [PUBLISH_INTERVAL_NANOS] publishes 12 states a second, so a
+     * 120 Hz display does not drive 120 shader frames.
      */
     fun tick(nowNanos: Long): Boolean {
         if (!drifting) return false
@@ -147,15 +154,16 @@ internal class GradientClock {
             lastPublishNanos = nowNanos
             return true
         }
-        val elapsed = nowNanos - startNanos
-        if (elapsed >= (DRIFT_SECONDS * 1_000_000_000L).toLong()) {
-            drifting = false
-            return false
-        }
         if (nowNanos - lastPublishNanos < PUBLISH_INTERVAL_NANOS) return true
         lastPublishNanos = nowNanos
-        time = elapsedBase + elapsed / 1_000_000_000f
+        val elapsed = (nowNanos - startNanos) / 1_000_000_000f
+        time = (elapsedBase + elapsed) % DRIFT_SECONDS
         return true
+    }
+
+    /** Freezes the clock where it stands; [restart] resumes from the same phase. */
+    fun stop() {
+        drifting = false
     }
 
     private companion object {
