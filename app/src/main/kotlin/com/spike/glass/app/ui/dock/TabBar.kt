@@ -333,7 +333,9 @@ private fun SelectionPill(
                     .clip(PillShape)
                     .drawBehind {
                         val o = selection.atlasOffset
-                        translate(-o.x * density, -o.y * density) {
+                        // FIX 3: atlasOffset is already the row→pill
+                        // translation — apply it as-is (no second negation).
+                        translate(o.x * density, o.y * density) {
                             drawLayer(selectedAtlas)
                         }
                     },

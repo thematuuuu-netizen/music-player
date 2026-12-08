@@ -42,6 +42,19 @@ Update this file in the same commits as the work.
     icon bleeding. CI pending → box stays unchecked.
 - [ ] Cause 3 — atlas offset negated exactly once. Verify: selected icon
   centred in pill + run-id evidence.
+  - Verified at `7581567`: `TabSelection.kt:115` stored
+    `Offset(-lens.left, -lens.top)` (already the row→pill translation),
+    while `TabBar.kt:333` (rest pill) and `BackdropBackend.kt:151`
+    (lens effect layer) both did `translate(-o.x, -o.y)` — a second
+    negation shifting the atlas by `+lens.left/+lens.top`, i.e. out of
+    the pill, where `clip(PillShape)` cut it away. Muse's cause is correct.
+  - Fixed: negation lives ONLY in `TabSelection.sync()`; both draw sites
+    now apply `translate(o.x * density, o.y * density)` as-is. The meaning
+    is documented at the declaration (`TabSelection.kt`) and on
+    `PillSpec.atlasOffset` (`GlassBackend.kt`).
+  - Expected screenshot: the selected icon centred inside the pill
+    (equal margins all round), accent-coloured; no ghost icon outside
+    the pill edge. CI pending → box stays unchecked.
 - [ ] Cause 4 — pill/lens fits inside the 56 dp row, never cut off.
   Verify: geometry check + run-id evidence.
 - [ ] CI green with run links recorded here.

@@ -53,7 +53,9 @@ data class PillSpec(
      */
     val atlas: GraphicsLayer? = null,
     /**
-     * The atlas's origin relative to the pill's top-left corner, in pixels.
+     * Translation taking the row-coordinate atlas into the pill's local
+     * space, in row dp: `(-lens.left, -lens.top)` — already negated by its
+     * owner; apply it as-is at the draw site (never negate twice).
      * Read in the draw phase (moves with the lens; no recomposition).
      */
     val atlasOffset: State<Offset> = RestAtlasOffset,

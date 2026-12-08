@@ -147,8 +147,10 @@ internal class BackdropBackend(
                 // The tabs' atlas, inside the effect layer: the lens warps
                 // it with the glass (icons bend while passing — doc §7/§11).
                 if (atlas != null) {
+                    // FIX 3: atlasOffset already carries the negation —
+                    // apply as-is so the icon lands centred in the pill.
                     val o = offsetState.value
-                    translate(-o.x * density, -o.y * density) { drawLayer(atlas) }
+                    translate(o.x * density, o.y * density) { drawLayer(atlas) }
                 }
             },
         )

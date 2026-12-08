@@ -32,7 +32,15 @@ class TabSelection(
     var lens by mutableStateOf(phyRect())
         private set
 
-    /** Atlas origin relative to the pill's top-left, in row dp (draw phase). */
+    /**
+     * Translation that takes the **row-coordinate** atlas into the pill's
+     * local space, in row dp: `(-lens.left, -lens.top)`.
+     *
+     * Negated EXACTLY ONCE, here. Every draw site must apply it as-is
+     * (`translate(o.x * density, o.y * density)`), never negate again —
+     * a second negation shifted the selected icon out of the pill (FIX 3).
+     * Read in the draw phase only.
+     */
     val atlasOffsetState = mutableStateOf(Offset.Zero)
     val atlasOffset: Offset get() = atlasOffsetState.value
 
