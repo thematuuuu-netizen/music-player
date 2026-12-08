@@ -116,3 +116,17 @@ checked.
 - The coding agent receives no images. Every requirement must be an
   exact, self-contained specification (order, proportions, spacing,
   states, numbers) verifiable from code and layout values.
+
+## Pitfall IDs
+- P-001 selection atlas unclipped at rest (all icons accent)
+- P-002 active/rest material swap, flat pill, press wash
+- P-003 weak frost capsule, no cylindrical refraction
+- P-004 capsule/icon swell scale mismatch
+- P-005 stored settings overriding new defaults
+- P-006 bass reaction blinking/flashing
+- P-007 per-surface backdrop captures, raster/atlas heaviness
+- P-008 flat-blob gradient, time-reset jump
+- P-009 dead navigation (Home/Settings unreachable)
+- P-010 naming skills absent from repo
+- P-011 deleted archisvaze rim returning
+- P-012 Material components returning
