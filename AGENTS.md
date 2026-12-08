@@ -99,3 +99,10 @@ For user:   items from docs/acceptance/phase-<N>.md needing screenshots
 ```
 
 Always read: AGENTS.md + docs/KNOWN-PITFALLS.md. Everything else: only the current phase slice.
+
+## Self-verification before user phone check
+Before asking the user to test, run every automated check yourself:
+`scripts/check-pitfalls.sh`, unit/pixel tests, synthetic-signal tests,
+benchmark p95 frame time, contrast calculation, golden screenshots
+where the toolchain allows. Report numbers, not adjectives. The
+user's phone is the final visual acceptance, not the first test.

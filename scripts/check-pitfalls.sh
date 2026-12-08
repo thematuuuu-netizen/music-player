@@ -9,3 +9,5 @@ for f in performance backdrop optics agsl; do
  ls docs/agent-skills/*$f* >/dev/null 2>&1 || echo "note: engineering skill $f path check skipped"; done
 for n in 1 2 3 4 5; do [ -f "docs/acceptance/phase-$n.md" ] || { echo "FAIL acceptance phase-$n"; fail=1; }; done
 [ $fail -eq 0 ] && echo "check-pitfalls: OK"; exit $fail
+# P-015 raw colour literals in screen code (best-effort grep)
+if grep -rnE "Color\(0x[0-9A-Fa-f]{6,8}\)" app/src/main/java 2>/dev/null | grep -qi "screen\|page"; then echo "P-015 FAIL raw colour literal"; fail=1; fi
