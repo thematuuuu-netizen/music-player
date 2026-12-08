@@ -3,6 +3,30 @@
 Resume from the first unchecked box. `[x]` only when the verify line is met.
 Update this file in the same commits as the work.
 
+## FIX 1: tab bar broken on the phone (build #67) — 2026-12-08
+
+- [x] Phase 0 — repo/branch/HEAD receipt. Verify: exact branch + HEAD SHA recorded.
+  - Repo: `thematuuuu-netizen/music-player` (origin verified).
+  - Branch: `arena/5f186ed5-music-player` (only push target).
+  - Prompt expects live HEAD `7581567c79a87b2e9434e36887b1057a403eb854`.
+  - Verified 2026-12-08: local HEAD = `7581567c79a87b2e9434e36887b1057a403eb854`
+    ✓, tree clean ✓. Matches the prompt — proceeding.
+  - Scope guard: repair Causes 1–4 only; Songs/Artists/Settings/data,
+    testTags, extras and `.github/workflows/` untouched; the selection
+    system is repaired, not rebuilt.
+- [ ] Cause 1 — app must launch in V3 for this test build (default variant
+  V1 meant the liquidum path never ran). Verify: SettingsRepository default
+  = V3 + run-id evidence.
+- [ ] Cause 2 — normal icons drawn OUTSIDE the lens (clip fixed). Verify:
+  all three icons visible at rest + run-id evidence.
+- [ ] Cause 3 — atlas offset negated exactly once. Verify: selected icon
+  centred in pill + run-id evidence.
+- [ ] Cause 4 — pill/lens fits inside the 56 dp row, never cut off.
+  Verify: geometry check + run-id evidence.
+- [ ] CI green with run links recorded here.
+- [ ] Report: per cause file:line verified, files/commits, SKILLS USED,
+  RULES COMPLIANCE — then stop and wait for the user's phone verdict.
+
 ## Task: tab-bar selection replacement (liquidum) — 2026-12-08
 
 Scope: ONLY the tab-bar selection system (liquidum selection, real blur).
