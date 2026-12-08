@@ -17,6 +17,17 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
+/**
+ * The default tab-label state for this build. Changing it is a **migration**:
+ * existing installs get the new value once (see [SettingsRepository.migrate]),
+ * because the V4 bug — an upgrade keeping the old labels ON — proved that
+ * changing a default is not a migration.
+ */
+const val DEFAULT_SHOW_TAB_LABELS = false
+
+/** Bump when [DEFAULT_SHOW_TAB_LABELS] changes; the migration writes then. */
+private const val LABELS_MIGRATION_VERSION = 2
+
 private val Context.spikeDataStore: DataStore<Preferences> by preferencesDataStore(name = "spike_settings")
 
 @Immutable
@@ -34,6 +45,21 @@ data class SpikeSettings(
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.spikeDataStore
+
+    /**
+     * Applies default-value migrations exactly once per install. Called before
+     * the settings flow is first read; the marker key records completion so a
+     * user's later choice is never overwritten on the next launch.
+     */
+    suspend fun migrate() {
+        store.edit { p ->
+            val done = p[MIGRATIONS] ?: 0
+            if (done < LABELS_MIGRATION_VERSION) {
+                p[SHOW_LABELS] = DEFAULT_SHOW_TAB_LABELS
+                p[MIGRATIONS] = LABELS_MIGRATION_VERSION
+            }
+        }
+    }
 
     val settings: Flow<SpikeSettings> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
@@ -74,6 +100,7 @@ class SettingsRepository(context: Context) {
         val VARIANT = stringPreferencesKey("glass_variant")
         val SHOW_BOTTOM_BAR = booleanPreferencesKey("show_bottom_bar")
         val AMBIENT_GRADIENT = booleanPreferencesKey("ambient_gradient")
+        val MIGRATIONS = androidx.datastore.preferences.core.intPreferencesKey("migrations_version")
     }
 }
 

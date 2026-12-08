@@ -47,6 +47,14 @@ class TabSelection(
     /** Lens lift 0…1 (read inside the backend's effect chain). */
     val lift = mutableFloatStateOf(0f)
 
+    /**
+     * The platter's swell, as drawn: liquidum grows the bar by 3.55 % while
+     * pressed (`PRESSED_SCALE`) and returns on release. Read in the draw
+     * phase (graphicsLayer), so the whole tab capsule widens without
+     * recomposing anything.
+     */
+    val platterSwell = mutableFloatStateOf(1f)
+
     /** Press amount 0…1 (wash + glow). */
     val press = mutableFloatStateOf(0f)
 
@@ -138,6 +146,7 @@ class TabSelection(
         lens = RectF(left, top, right, bottom)
         atlasOffsetState.value = Offset(-left, -top)
         lift.floatValue = physics.liftProgress.toFloat()
+        platterSwell.floatValue = physics.platterScale.toFloat()
         press.floatValue = physics.pressAmount.toFloat()
         active = physics.isActive
         val g = physics.glowCenter

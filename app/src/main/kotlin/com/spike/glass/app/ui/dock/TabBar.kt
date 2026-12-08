@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -101,6 +102,10 @@ fun TabBar(
     val scope = rememberCoroutineScope()
     val initial = selected?.ordinal ?: 0
     val selection = remember(count) { TabSelection(initial, count, scope) }
+    // The platter swell (liquidum PRESSED_SCALE 1.0355) scales the whole tab
+    // capsule about its centre while pressed. Read in graphicsLayer: no
+    // recomposition, no layout pass, translation/scale only.
+    val swell = selection.platterSwell.floatValue
     val currentOnSelect by rememberUpdatedState(onSelect)
 
     val params = runtime.paramsFor(runtime.tier.value)
@@ -151,6 +156,10 @@ fun TabBar(
         modifier
             .fillMaxWidth()
             .fillMaxHeight()
+            .graphicsLayer {
+                scaleX = swell
+                scaleY = swell
+            }
             .onSizeChanged { px ->
                 selection.layout(
                     px.width / density.density.toDouble(),

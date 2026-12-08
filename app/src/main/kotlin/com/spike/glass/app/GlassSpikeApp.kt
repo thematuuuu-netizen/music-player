@@ -68,6 +68,9 @@ import kotlinx.coroutines.launch
 fun GlassSpikeApp(repository: SettingsRepository, launch: SpikeLaunchConfig) {
     AppTheme {
         val look = LocalLook.current
+        // One-time default migrations run before the first read, so an
+        // existing install gets the intended tab-label state exactly once.
+        androidx.compose.runtime.LaunchedEffect(repository) { repository.migrate() }
         val flow = remember(repository) { repository.settings }
         val loaded by flow.collectAsState(initial = null)
         val settings = loaded

@@ -39,8 +39,13 @@ object DockMetrics {
     /** Visible gap between the two floating capsules (prototype: 7). */
     val CapsuleGap = 7.dp
 
-    /** Horizontal inset of each capsule from the screen edge. */
-    val CapsuleInset = 16.dp
+    /**
+     * Capsule widths from the chosen prototype, expressed as fractions of the
+     * viewport so they hold on every phone: the 5-tab capsule was 284 dp on a
+     * 407 dp viewport (0.698), the mini-player 333 dp (0.818).
+     */
+    const val TabBarWidthFraction = 0.698f
+    const val MiniPlayerWidthFraction = 0.818f
 
     /** Height the dock occupies above the navigation bar. */
     val ContentHeight = MiniPlayerHeight + TabBarHeight + CapsuleGap
@@ -74,11 +79,9 @@ fun GlassDock(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(
-                    start = DockMetrics.CapsuleInset,
-                    end = DockMetrics.CapsuleInset,
-                    bottom = AppTokens.space8,
-                ),
+                .padding(horizontal = AppTokens.space8)
+                .padding(top = AppTokens.space2, bottom = AppTokens.space4),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             MiniPlayerCapsule(backend, runtime, covers, playback, onExpand)
             Box(Modifier.height(DockMetrics.CapsuleGap))
@@ -118,7 +121,7 @@ private fun MiniPlayerCapsule(
 ) {
     Box(
         Modifier
-            .fillMaxWidth()
+            .fillMaxWidth(DockMetrics.MiniPlayerWidthFraction)
             .height(DockMetrics.MiniPlayerHeight)
             .clipPill(),
     ) {
@@ -142,7 +145,7 @@ private fun TabBarCapsule(
 ) {
     Box(
         Modifier
-            .fillMaxWidth()
+            .fillMaxWidth(DockMetrics.TabBarWidthFraction)
             .height(DockMetrics.TabBarHeight)
             .clipPill(),
     ) {
