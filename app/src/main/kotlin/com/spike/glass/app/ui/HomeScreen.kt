@@ -104,7 +104,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Shelf(content: @Composable androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+private fun Shelf(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = AppTokens.space16),
         horizontalArrangement = Arrangement.spacedBy(AppTokens.space12),

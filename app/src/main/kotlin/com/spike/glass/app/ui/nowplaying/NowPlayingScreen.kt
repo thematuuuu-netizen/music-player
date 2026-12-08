@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -301,7 +302,7 @@ private fun BottomGlassRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val spec = glassButtonSpec(look.dark, layout.touchTarget, layout.rowIcon)
-        GlassIconButton(AppIcons.Lyrics, "Lyrics", spec, onShowLyrics)
+        GlassIconButton(AppIcons.Lyrics, "Lyrics", spec, onClick = onShowLyrics)
         GlassIconButton(
             icon = if (playback.liked) AppIcons.Heart else AppIcons.Favorite,
             label = if (playback.liked) "Unlike" else "Like",
@@ -309,9 +310,9 @@ private fun BottomGlassRow(
             onClick = { playback.toggleLike() },
             tint = if (playback.liked) look.accent else look.primary,
         )
-        GlassIconButton(AppIcons.Sleep, "Sleep timer", spec) { onMessage("Sleep timer is a later phase") }
-        GlassIconButton(AppIcons.Queue, "Playing queue", spec, onShowQueue)
-        GlassIconButton(AppIcons.More, "More", spec) { onMessage("More is a later phase") }
+        GlassIconButton(AppIcons.Sleep, "Sleep timer", spec, onClick = { onMessage("Sleep timer is a later phase") })
+        GlassIconButton(AppIcons.Queue, "Playing queue", spec, onClick = onShowQueue)
+        GlassIconButton(AppIcons.More, "More", spec, onClick = { onMessage("More is a later phase") })
     }
 }
 
@@ -324,7 +325,7 @@ private fun BottomGlassRow(
 private fun PlayButton(playback: PlaybackState, spec: GlassButtonSpec) {
     val look = LocalLook.current
     val interaction = remember { MutableInteractionSource() }
-    val pressed by collectIsPressedAsState(interaction)
+    val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.945f else 1f,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 640f),

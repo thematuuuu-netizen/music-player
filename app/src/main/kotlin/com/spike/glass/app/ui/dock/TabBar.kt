@@ -109,7 +109,8 @@ fun TabBar(
     val normalAtlas = rememberGraphicsLayer()
     val selectedAtlas = rememberGraphicsLayer()
     val textMeasurer = rememberTextMeasurer()
-    val painters = remember(tabs) { tabs.map { rememberVectorPainter(it.icon) } }
+    // rememberVectorPainter must run in composition, not inside a lambda.
+    val painters = tabs.map { rememberVectorPainter(it.icon) }
     var atlasKey by remember { mutableStateOf(0) }
     var rowSize by remember { mutableStateOf(IntSize.Zero) }
 

@@ -279,4 +279,48 @@ private fun LyricsSheet(open: Boolean, onClose: () -> Unit) {
     }
 }
 
+
+/**
+ * The hamburger drawer: a plain surface (never glass) sliding in from the
+ * left. It is translated in the draw phase, so opening or closing it
+ * recomposes only the overlay container, never the pages beneath.
+ */
+@Composable
+private fun DrawerOverlay(
+    open: Boolean,
+    onClose: () -> Unit,
+    onHome: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val look = LocalLook.current
+    val progress by animateFloatAsState(
+        targetValue = if (open) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = 380f),
+        label = "drawer",
+    )
+    if (!open && progress <= 0.001f) return
+    Box(Modifier.fillMaxSize()) {
+        // Scrim: closes the drawer on tap. Plain colour, no blur pass.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = progress * 0.35f }
+                .background(look.primary)
+                .pointerInput(Unit) { detectTapGestures(onTap = { onClose() }) },
+        )
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .width(DRAWER_WIDTH)
+                .graphicsLayer { translationX = (progress - 1f) * size.width }
+                .background(look.background)
+                .pointerInput(Unit) {},
+        ) {
+            MusicDrawer(onHome = onHome, onSettings = onSettings)
+        }
+    }
+}
+
+private val DRAWER_WIDTH = 300.dp
+
 private const val QUEUE_PREVIEW = 10
