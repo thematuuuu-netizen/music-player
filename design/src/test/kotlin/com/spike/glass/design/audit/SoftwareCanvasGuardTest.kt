@@ -1,0 +1,191 @@
+package com.spike.glass.design.audit
+
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+
+/**
+ * P-021 guard: a `RuntimeShader` must never be drawn into a **software**
+ * canvas.
+ *
+ * ## What shipped
+ *
+ * `HaloGradient.kt` built `RuntimeShader(HALO_AGSL)`, assigned it to
+ * `Paint.shader`, and called `Canvas(bmp).drawRect(...)` on an
+ * `ARGB_8888` `Bitmap`. A `Canvas` created from a `Bitmap` is a **software**
+ * canvas, and Android refuses hardware-only features on it:
+ *
+ * ```
+ * java.lang.IllegalArgumentException:
+ *     Software rendering doesn't support RuntimeShader
+ *   at android.graphics.BaseCanvas.throwIfHasHwFeaturesInSwMode
+ *   at android.graphics.BaseCanvas.drawRect
+ * ```
+ *
+ * That is the launch crash. The dock composes the no-cover mini player on the
+ * first frame, so the process died while drawing frame one.
+ *
+ * ## What this test does
+ *
+ * It reads the Kotlin sources of `:design` **and** `:app`, strips comments and
+ * string literals, and fails if any file both creates a `RuntimeShader` and
+ * rasterises into a bitmap-backed canvas in the same file. That is the shape of
+ * the defect: the shader and the software target have to meet in one place.
+ *
+ * It is a **source-shape check**, not a proof about runtime behaviour. It
+ * cannot see a shader created in one file and drawn in another through a
+ * property, and it cannot see a software canvas reached through a library. See
+ * `docs/audits/software-canvas-audit.md` for the manual audit that covers those.
+ *
+ * ## Why the path resolution is strict
+ *
+ * The `:app` sources are in a sibling module, so the path is resolved relative
+ * to the test's working directory (Gradle runs tests from the project dir,
+ * `design/`). If no candidate path exists the test **fails** rather than
+ * skipping: a guard that silently does nothing is worse than no guard.
+ */
+class SoftwareCanvasGuardTest {
+
+    /** Candidates for the repo root, in the order Gradle is likely to run us. */
+    private val rootCandidates = listOf(
+        File(".."),                 // design/ -> repo root
+        File("."),                  // repo root
+        File("../.."),              // deeper working dir
+    )
+
+    private fun repoRoot(): File {
+        for (candidate in rootCandidates) {
+            if (File(candidate, "settings.gradle.kts").isFile) return candidate.canonicalFile
+        }
+        fail(
+            "Could not locate the repo root from ${File(".").canonicalPath}. " +
+                "The P-021 guard needs to read :app sources; refusing to pass " +
+                "without looking at them.",
+        )
+        error("unreachable")
+    }
+
+    private fun sourceFiles(): List<File> {
+        val root = repoRoot()
+        val dirs = listOf(
+            File(root, "app/src/main/kotlin"),
+            File(root, "design/src/main/kotlin"),
+        )
+        val files = dirs.filter { it.isDirectory }
+            .flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+        if (files.isEmpty()) {
+            fail("No Kotlin sources found under $dirs — the guard cannot verify anything.")
+        }
+        return files
+    }
+
+    /**
+     * Removes comments and string/char literals so that prose about shaders
+     * (including this file's own KDoc quoting the crash) is not scanned, and so
+     * that an AGSL body cannot be mistaken for Kotlin code.
+     */
+    private fun stripNoise(source: String): String {
+        val noBlockComments = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL).replace(source, " ")
+        val noTripleQuotes = Regex("\"\"\"(?s).*?\"\"\"").replace(noBlockComments, "\"\"")
+        val noStrings = Regex(""""(?:\\.|[^"\\])*""").replace(noTripleQuotes, "\"\"")
+        val noChars = Regex("""'(?:\\.|[^'\\])'""").replace(noStrings, "''")
+        return noChars.lineSequence().joinToString("\n") { it.substringBefore("//") }
+    }
+
+    /** Creates a RuntimeShader (any spelling: `RuntimeShader(` / `RuntimeShader (`). */
+    private val createsRuntimeShader = Regex("""\bRuntimeShader\s*\(""")
+
+    /**
+     * Rasterises into a bitmap-backed canvas. Both spellings that shipped or
+     * could ship: `Canvas(bitmap)` anywhere, and `Bitmap.createBitmap` in the
+     * same file (which is how the bitmap was made).
+     */
+    private val softwareCanvas = Regex("""\bCanvas\s*\(\s*\w+\s*\)""")
+
+    private val makesBitmap = Regex("""\bBitmap\s*\.\s*createBitmap\s*\(""")
+
+    @Test
+    fun noFileDrawsARuntimeShaderIntoABitmapCanvas() {
+        val offenders = mutableListOf<String>()
+        for (file in sourceFiles()) {
+            val code = stripNoise(file.readText())
+            if (!createsRuntimeShader.containsMatchIn(code)) continue
+            val hasSoftwareCanvas = softwareCanvas.containsMatchIn(code) && makesBitmap.containsMatchIn(code)
+            if (hasSoftwareCanvas) {
+                offenders += file.path
+            }
+        }
+        assertTrue(
+            "These files create a RuntimeShader and also draw into a bitmap-backed " +
+                "(software) Canvas. Android throws 'Software rendering doesn't support " +
+                "RuntimeShader' at draw time and the process dies (P-021). Draw the " +
+                "shader through Compose (ShaderBrush in a DrawScope) or a RenderEffect " +
+                "instead, or move the software raster into a separate file that has no " +
+                "shader. Offenders:\n" + offenders.joinToString("\n"),
+            offenders.isEmpty(),
+        )
+    }
+
+    /** The scan must actually find the current shader sites, or it is blind. */
+    @Test
+    fun theScanSeesTheShaderThatExists() {
+        val withShaders = sourceFiles().filter { createsRuntimeShader.containsMatchIn(stripNoise(it.readText())) }
+        assertTrue(
+            "Expected at least one file creating a RuntimeShader (HaloGradient.kt). " +
+                "If the scan finds none it is not looking at the right sources and the " +
+                "guard above would pass vacuously.",
+            withShaders.isNotEmpty(),
+        )
+    }
+
+    /** Self-test: the shipped pattern must be caught. */
+    @Test
+    fun catchesTheShippedPattern() {
+        val shipped = """
+            val program = RuntimeShader(HALO_AGSL)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            paint.shader = program
+            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        """
+        val code = stripNoise(shipped)
+        assertTrue(
+            "the guard must catch the shipped pattern",
+            createsRuntimeShader.containsMatchIn(code) &&
+                softwareCanvas.containsMatchIn(code) &&
+                makesBitmap.containsMatchIn(code),
+        )
+    }
+
+    /** Self-test: the fixed pattern must pass. */
+    @Test
+    fun acceptsTheFixedPattern() {
+        val fixed = """
+            val program = RuntimeShader(HALO_AGSL)
+            val brush = object : ShaderBrush() {
+                override fun createShader(size: Size) = program
+            }
+            scope.drawRect(brush = brush)
+        """
+        val code = stripNoise(fixed)
+        assertTrue("the fixed pattern creates a shader", createsRuntimeShader.containsMatchIn(code))
+        assertTrue(
+            "the fixed pattern must have no bitmap canvas",
+            !(softwareCanvas.containsMatchIn(code) && makesBitmap.containsMatchIn(code)),
+        )
+    }
+
+    /** A comment mentioning the bad pattern must not fail the guard. */
+    @Test
+    fun ignoresCommentsAndStrings() {
+        val prose = """
+            // Old code did Canvas(bmp) with a RuntimeShader — do not repeat it.
+            /** Canvas(bmp) plus RuntimeShader(HALO_AGSL) was the crash. */
+            val s = "Bitmap.createBitmap and Canvas(bmp) and RuntimeShader("
+            val safe = 1
+        """
+        val code = stripNoise(prose)
+        assertTrue("comment must not create a shader", !createsRuntimeShader.containsMatchIn(code))
+    }
+}
