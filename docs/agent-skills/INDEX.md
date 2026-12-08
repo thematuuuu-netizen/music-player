@@ -1,6 +1,53 @@
 # Skill index by phase
-- Phase 1 covers/library: design/ambient-artwork, design/shadergradient, design/better-colors
-- Phase 2 tab bar: design/liquid-glass-physics, design/apple-design, performance, backdrop, optics
-- Phase 3 navigation: design/mobile-ios-design, design/refactoring-ui, design/impeccable
-- Phase 4 Now Playing: design/emil-animate, design/emil-design-engineering, design/antislop-ui, design/frontend-design
-- Phase 5 artwork/gradient: design/ambient-artwork, design/shadergradient, design/shader-dev, agsl
+
+Full paths only. Read only the current phase's skills, in full.
+Every phase also reads `docs/KNOWN-PITFALLS.md` and
+`docs/specs/performance.md` (see `AGENTS.md`).
+`scripts/check-pitfalls.sh` fails if a path below does not exist or
+a design skill is missing from this file.
+
+## Distilled design skill format
+
+Each `docs/agent-skills/design/<name>/SKILL.md` starts with:
+
+```
+source: <repo or URL> @ <commit or version>
+verified: <YYYY-MM-DD>
+conflicts: <rules that clash with the product brief, and who wins>
+applies-when: <phases / situations>
+not-when: <situations where it must not be used>
+```
+
+Then the distilled rules. Keep each file under about 150 lines.
+
+## Phases
+
+### Phase 1 — covers / library
+- `docs/agent-skills/design/ambient-artwork/SKILL.md`
+- `docs/agent-skills/design/shadergradient/SKILL.md`
+- `docs/agent-skills/design/better-colors/SKILL.md`
+
+### Phase 2 — tab bar
+- `docs/agent-skills/design/liquid-glass-physics/SKILL.md`
+- `docs/agent-skills/design/apple-design/SKILL.md`
+- `docs/agent-skills/performance/SKILL.md`
+- `docs/agent-skills/backdrop/SKILL.md`
+- `docs/agent-skills/optics/SKILL.md`
+
+### Phase 3 — navigation
+- `docs/agent-skills/design/mobile-ios-design/SKILL.md`
+- `docs/agent-skills/design/refactoring-ui/SKILL.md`
+- `docs/agent-skills/design/impeccable/SKILL.md`
+- `docs/agent-skills/design/ui-ux-pro-max/SKILL.md`
+
+### Phase 4 — Now Playing
+- `docs/agent-skills/design/emil-animate/SKILL.md`
+- `docs/agent-skills/design/emil-design-engineering/SKILL.md`
+- `docs/agent-skills/design/antislop-ui/SKILL.md`
+- `docs/agent-skills/design/frontend-design/SKILL.md`
+
+### Phase 5 — artwork / gradient
+- `docs/agent-skills/design/ambient-artwork/SKILL.md`
+- `docs/agent-skills/design/shadergradient/SKILL.md`
+- `docs/agent-skills/design/shader-dev/SKILL.md`
+- `docs/agent-skills/docs/agent-skills/agsl/SKILL.md/SKILL.md`

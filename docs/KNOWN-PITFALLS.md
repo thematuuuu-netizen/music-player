@@ -1,132 +1,187 @@
 # Known pitfalls — read before every phase
 
-This file is the project's memory of problems already paid for. If you hit
-one of these, the answer is here; do not rediscover it, do not work around
-it silently, and do not ship a phase that reintroduces it. Every phase
-report must state, with evidence, that each applicable item below was
-checked.
+This file is the project's memory of problems already paid for. If you
+hit one of these, the answer is here; do not rediscover it, do not work
+around it silently, and do not ship a phase that reintroduces it.
+Every phase report must list each applicable ID with its check and the
+evidence (see `AGENTS.md`, report format).
 
-## 0. Skills: what is actually in this repo
+Check types: **auto** = `scripts/check-pitfalls.sh` covers it;
+**manual** = the agent gives test output or file:line evidence, and the
+user verifies on a phone where marked.
+Numbers live in `docs/specs/design-tokens.json`, not here.
 
-- `docs/agent-skills/` contains engineering skills only (glass engine,
-  AGSL, backdrop, optics, performance, architecture, modular architecture,
-  integration, quality, testing, research audit) plus external Compose
-  references. The main `SKILL.md` there is stale (View-system era); the
-  app is Kotlin/Compose.
-- Visual-design, anti-slop, gradient and micro-interaction skills must
-  be present as full folders (including their `references/`) under
-  `docs/agent-skills/design/` before any design phase starts. Until a
-  folder is actually there, that skill is absent. A skill whose reference files are missing
-  is NOT present — never claim to have followed a skill you could not read
-  in full. If a named skill is absent from the repo, say so in the phase
-  report instead of improvising.
-- Read only the current phase's skills, in full, before writing code for
-  that phase. Name in the report which skill produced which decision.
-- Conflicts are resolved by the product brief, in this order: user
-  decisions > performance law > skill defaults. In particular: anti-slop
-  glass-dose caps do not delete the capsules/buttons; generic animation
-  timing tables do not override liquidum selection/toggle/share motion or
-  QWEA0 press feel; no Material components; the archisvaze specular rim
-  stays deleted.
+## 0. Skills (what is actually in this repo)
+
+### P-010 Skill named in a prompt but absent from the repo
+- Rule: a skill named in a prompt must exist as a file at its path in
+  `docs/agent-skills/INDEX.md`. If absent, report it. Never improvise.
+- Rule: a design skill is a distilled `SKILL.md` with `source:`,
+  `verified:` and `conflicts:` lines. A skill you could not read in
+  full is absent; never claim to have followed it.
+- Check: **auto**.
+
+Conflicts between sources are resolved by the order in `AGENTS.md`
+section 3. Specifically: anti-slop glass-dose caps do not delete the
+capsules/buttons; generic animation timing tables do not override
+liquidum selection/toggle/share motion or QWEA0 press feel; no Material
+components (P-012); the archisvaze specular rim stays deleted (P-011).
 
 ## 1. Selection / tab bar (phone-verified defects, 2026-12-08)
 
-- The selected-style icon atlas contains ALL tabs in accent colour. It
-  must be clipped to the pill shape in EVERY state: motion, rest, press,
-  drag, release, quality-tier change. Drawing it unclipped at rest made
-  every icon turn accent-coloured ~1-2 s after settling. This is a
-  release-blocking bug; verify with a pixel-level check, not by eye.
-- One selection material only. Switching between an active lens and a
-  flat resting pill changes the background and kills refraction at rest.
-  Rest is the same material at rest parameters, not a different drawing.
-- Capsule surface, icons and pill swell with ONE shared scale value.
-  Scaling only the tab content while the glass surface stays still reads
-  as icons inflating inside a dead capsule.
-- Icon enlargement happens only when the awakened selection passes over
-  that icon under touch, exactly as liquidum. Programmatic selection
-  changes must not inflate icons.
-- Selection/motion source is liquidum only. Capsule glass material and
-  all button glass + touch feel are QWEA0/Liquid-Glass-Android. Only the
+### P-001 Selection atlas unclipped at rest — release-blocking
+- Symptom: every icon turned accent-coloured about 1-2 s after the
+  selection settled.
+- Cause: the selected-style icon atlas holds ALL tabs in accent
+  colour and was drawn unclipped at rest.
+- Rule: clip it to the pill shape in EVERY state: motion, rest,
+  press, drag, release, quality-tier change.
+- Check: **manual**. Pixel-level test per state, not by eye.
+  User confirms on phone.
+
+### P-002 Active/rest material swap
+- Symptom: switching between an active lens and a flat resting pill
+  (or a press wash) changes the background and kills refraction at
+  rest.
+- Rule: one selection material. Rest is the same material at rest
+  parameters, not a different drawing.
+- Check: **manual**. Show the single draw path in code and a test
+  that rest and motion use the same material.
+
+### P-003 Weak frost capsule, no cylindrical refraction
+- Symptom: text readable through the capsule over a white page.
+- Rule: capsule glass needs cylindrical edge refraction/reflection,
+  real backdrop blur and saturation from the QWEA0 parameter model
+  (`qwea0.*` tokens; map units from QWEA0 source, do not copy
+  demo-scene numbers). Capsule glass is not a clipped rectangle.
+- Check: **manual**. Token values used (file:line) + user screenshot
+  over a white page.
+
+### P-004 Capsule/icon swell scale mismatch
+- Symptom: icons inflate inside a dead capsule.
+- Rule: capsule surface, icons and pill swell with ONE shared scale
+  value.
+- Check: **manual**. Show the single scale variable driving all three.
+
+### P-013 Programmatic selection inflates icons
+- Rule: icon enlargement happens only when the awakened selection
+  passes over that icon under touch, exactly as liquidum.
+  Programmatic selection changes must not inflate icons.
+- Check: **manual**. Test: programmatic select leaves icon scale at 1.
+
+### P-014 Mixed motion/material sources per element
+- Rule: selection/motion source is liquidum only. Capsule glass
+  material, all button glass and touch feel are QWEA0. Only the
   share-button go/return animation and toggle animation come from
-  liquidum. Do not mix sources per element.
-- Capsule glass is not a clipped rectangle: it needs cylindrical edge
-  refraction/reflection, real backdrop blur and saturation from the
-  QWEA0 parameter model (map units from QWEA0 source; do not blind-copy
-  demo-scene numbers). Weak frost over a white page (text readable
-  through the capsule) is a failure.
-- Stored settings override new defaults. Changing a default is not a
-  migration; ship an explicit one-time migration and test upgrade state,
-  not only fresh install. (Paid for twice: variant and tab labels.)
+  liquidum. Each component spec names its source.
+- Check: **manual**. Review against the component spec.
 
-## 2. Performance law (mini-glass lessons — do not repeat)
+### P-005 Stored settings override new defaults
+- Symptom: a changed default has no effect for existing users.
+  Paid for twice: variant and tab labels.
+- Rule: changing a default is not a migration. Ship an explicit
+  one-time migration and test the upgrade state, not only fresh
+  install.
+- Check: **manual**. Upgrade-path test output.
 
-- One shared backdrop capture for both capsules and buttons. No per-icon,
-  per-button or per-surface captures; no extra blur passes.
-- No raster/atlas heaviness: measured ~30.5 ms average, 100% jank in the
-  previous app. No allocation in the frame loop; no shader/timer work at
-  rest or on hidden tabs; zero frames scheduled when idle.
-- Animation is transform/alpha only. No layout animation, no page
-  recomposition during animation, no gradient redrawing at 60 fps with
-  extra passes on touch.
-- Green CI proves compilation only. Phone screenshots and frame numbers
-  are the acceptance test. Never report visual quality from CI.
+## 2. Performance (mini-glass lessons)
+
+The law itself is `docs/specs/performance.md`. These are the failures
+that produced it.
+
+### P-007 Per-surface backdrop captures, raster/atlas heaviness
+- History: measured about 30.5 ms average frame and 100% jank in the
+  previous app.
+- Rule: one shared backdrop capture for capsules and buttons. No
+  per-icon, per-button or per-surface captures; no extra blur passes.
+- Check: **manual**. Capture-call count per frame (trace) +
+  benchmark numbers vs `performance.*` tokens, on a phone.
+
+### P-019 Frame-loop discipline
+- Rule: no allocation in the frame loop; no shader/timer work at rest
+  or on hidden tabs; zero frames scheduled when idle; animation is
+  transform/alpha only; no layout animation; no page recomposition
+  during animation; no gradient redraw at 60 fps with extra passes
+  on touch.
+- Check: **manual**. Trace or test output showing zero frames at rest.
 
 ## 3. Gradient / ambient
 
-- A real gradient here means noise + FBM (<=4 octaves) + at least one
-  domain warp, colours mixed in a perceptual space (Oklab or
-  saturation-preserving iLerp), colours only from the cover palette.
-  Three Gaussian blobs mixed in RGB is a failure (muddy, flat).
-- Motion is bounded and stops cleanly: freeze at the current phase.
-  Never reset time to zero (visible jump). Zero frames at rest.
-- Gradient shader only where nothing is copied: no-cover artwork slot
-  and lyrics background. With a cover, artwork is feathered into the
-  ambient colour with a static alpha mask — never a hard-edged square,
-  never a gradient square replacing existing artwork.
+### P-008 Flat-blob gradient, time-reset jump
+- Rule: a real gradient is noise + FBM (at most `fbmOctavesMax`) +
+  at least one domain warp, mixed in Oklab or iLerp, colours only
+  from the cover palette. Three Gaussian blobs mixed in RGB is a
+  failure (muddy, flat).
+- Rule: motion is bounded and stops cleanly: freeze at the current
+  animation phase. Never reset time to zero (visible jump).
+- Rule: the gradient shader runs only where nothing is copied: the
+  no-cover artwork slot and the lyrics background.
+- Check: **manual**. Shader code evidence + user video/frames.
+
+### P-017 Hard-edged artwork
+- Rule: with a cover, artwork is feathered into the ambient colour
+  with a static alpha mask. Never a hard-edged square; never a
+  gradient square replacing existing artwork.
+- Check: **manual**. Mask code + user screenshot.
+
+### P-006 Bass reaction blinking/flashing
+- Rule: values from `bass.*` tokens. Reaction is strictly proportional
+  to bass magnitude, never blinking, only while playing; pause eases
+  to a stop at the current animation phase.
+- Check: **manual**. Synthetic kick-pulse unit test asserting max
+  frame-to-frame brightness delta and the brightness cap. User
+  confirms on phone.
 
 ## 4. Layout / navigation / type
 
-- Proportional layout: main dimensions are fractions of viewport width/
-  height with min/max clamps, so the layout reads identically on every
-  phone. Reference viewport ~407x904 dp. Nothing clipped; bottom rows
-  inside the safe area with token spacing.
-- Spacing only from the token scale (4/8/16/24/32/48/64); type only from
-  the token scale (12/14/16/18/20/24/30/36), page title <=36. Raw
-  colour/font/spacing/radius literals in screen code: zero grep hits.
-- One hierarchy lever per element (size OR weight OR darkness); accent
-  colour has exactly one meaning app-wide and appears only at key
-  moments. Contrast measured on the actual glass/gradient surface.
-- No dead navigation: Home and Settings reachable from every page;
-  search and hamburger are circular glass buttons on every page, not
-  only Home. Bottom navigation is exactly five tabs, Songs centred.
-- Now Playing vertical order: cover, title/artist, transport row, seek
-  bar with times, bottom icon row. Remaining height is distributed by
-  token gaps; no single huge empty gap; bottom row never clipped.
-- Touch targets >=48 dp, >=8 dp apart, every icon-only control has an
-  accessibility label. Reduced-motion variant for every animation.
+### P-015 Raw literals in screen code
+- Rule: spacing, type, colour, font and radius come from tokens.
+  Raw literals in screen code: zero hits.
+- Check: **auto** (colour/font literals fail; dp literals warn).
+
+### P-016 Hierarchy, contrast, accessibility
+- Rule: one hierarchy lever per element (size OR weight OR darkness).
+  Accent colour has exactly one meaning app-wide and appears only at
+  key moments. Contrast is measured on the actual glass/gradient
+  surface against `contrastRatioMin`.
+- Rule: touch targets and gaps at least `touchTargetMinDp` and
+  `touchGapMinDp`; every icon-only control has an accessibility
+  label; every animation has a reduced-motion variant.
+- Check: **manual**. Measured contrast numbers + a11y label list.
+
+### P-009 Dead navigation
+- Rule: Home and Settings reachable from every page; search and
+  hamburger are circular glass buttons on every page, not only Home.
+  Bottom navigation is exactly five tabs, Songs centred.
+- Check: **manual**. Navigation test enumerating every page.
+
+### P-018 Layout not proportional / clipped / bad Now Playing order
+- Rule: main dimensions are fractions of viewport width/height with
+  min/max clamps (reference viewport in tokens), so the layout reads
+  the same on every phone. Nothing clipped; bottom rows inside the
+  safe area with token spacing.
+- Rule: Now Playing vertical order: cover, title/artist, transport
+  row, seek bar with times, bottom icon row. Remaining height is
+  distributed by token gaps; no single huge empty gap; bottom row
+  never clipped.
+- Check: **manual**. Layout values + user screenshots.
+
+### P-011 Deleted archisvaze rim returns
+- Rule: the user deleted it. It stays deleted.
+- Check: **auto**.
+
+### P-012 Material components return
+- Rule: no `androidx.compose.material*` in app code.
+- Check: **auto**.
 
 ## 5. Process
-
-- Work stage by stage, foundation to facade. Finish, audit, commit, push
-  and report one stage before starting the next. The forbidden-pattern
-  audit in this file stays live in every stage; a stage with a failed
+- Work phase by phase, foundation to facade. Finish, audit, commit,
+  push and report one phase before the next. A phase with a failed
   audit item is not finished.
-- Verify branch, HEAD and full SHA receipt before any work. Identify a
-  session by the branch it can push to.
-- The coding agent receives no images. Every requirement must be an
-  exact, self-contained specification (order, proportions, spacing,
-  states, numbers) verifiable from code and layout values.
-
-## Pitfall IDs
-- P-001 selection atlas unclipped at rest (all icons accent)
-- P-002 active/rest material swap, flat pill, press wash
-- P-003 weak frost capsule, no cylindrical refraction
-- P-004 capsule/icon swell scale mismatch
-- P-005 stored settings overriding new defaults
-- P-006 bass reaction blinking/flashing
-- P-007 per-surface backdrop captures, raster/atlas heaviness
-- P-008 flat-blob gradient, time-reset jump
-- P-009 dead navigation (Home/Settings unreachable)
-- P-010 naming skills absent from repo
-- P-011 deleted archisvaze rim returning
-- P-012 Material components returning
+- Receipt (branch, HEAD, full SHA) before any work. A session is
+  identified by the branch it can push to.
+- The coding agent receives no images. Every requirement is an exact,
+  self-contained specification (order, proportions, spacing, states,
+  numbers) verifiable from code and layout values.
+- Green CI proves compilation only. Phone screenshots and frame
+  numbers are the acceptance test. Never report visual quality from CI.

@@ -6,14 +6,15 @@ Delete any section that does not apply.
 
 ---
 
-## Stage
-`<N> — <name>` (foundation → facade). One stage per prompt.
+## Phase
+`Phase <N> — <name>` (numbers as in `docs/agent-skills/INDEX.md`).
+One phase per prompt.
 
 ## Goal
-One or two sentences: what exists after this stage that does not now.
+One or two sentences: what exists after this phase that does not now.
 
 ## Read first
-Only these skills and docs, by path:
+Only these skills and docs, by full path:
 - `docs/agent-skills/...`
 - `docs/specs/<component>.md`
 If a path does not exist, report it. Do not improvise.
@@ -25,6 +26,7 @@ One block per component. Each block has:
   plus any new number with its unit
 - **States:** rest / press / drag / release / motion / disabled
 - **Behaviour:** what changes, what must not change
+- **Source:** which source owns it (liquidum or QWEA0), see GLOSSARY
 - **Check:** a measurable pass/fail test (pixel test, frame-delta
   assertion, grep, benchmark threshold)
 
@@ -32,13 +34,13 @@ One block per component. Each block has:
 - e.g. "Bass glow stays; flat pill selection is deleted."
 
 ## Out of scope
-What must not be touched or changed in this stage.
+What must not be touched or changed in this phase.
 
 ## Files you may touch
 Paths or globs. Anything else needs a report, not an edit.
 
 ## Pitfalls to check
-IDs from `docs/KNOWN-PITFALLS.md`, e.g. `P-003, P-007`.
+IDs from `docs/KNOWN-PITFALLS.md`, e.g. `P-001, P-002`.
 
 ## Done means
 Checklist the agent can verify itself. Then list what the user must
@@ -46,28 +48,32 @@ verify (from `docs/acceptance/phase-<N>.md`).
 
 ---
 
-## Filled example (from the existing excerpts)
+## Filled examples (illustrative)
 
-**Stage:** 3 — bottom bar selection
+### Phase 2 — tab bar selection
 
-**Requirements — selection icon atlas**
+**Selection icon atlas**
 - Structure: selected icon clipped to the pill in every state.
 - States: motion, rest, press, drag, release. At rest only the
-  selected icon uses `accent`.
+  selected icon uses the accent colour.
 - Behaviour: one selection material in motion and rest. No swap
-  between active-lens and flat pill. Glass is captured and refracted
+  between active lens and flat pill. Glass is captured and refracted
   with cylindrical edge refraction, never replaced by a flat fill.
+- Source: liquidum (selection motion), QWEA0 (capsule glass).
 - Check: pixel-level test per state asserting the clip and the single
   accent-coloured icon.
 
-**Requirements — bass reaction**
-- Values: band 20–140 Hz, FFT 4096, dB-normalised 0..1, smoothing 0.85
-  both directions, brightness cap +8%.
-- Behaviour: reaction strictly proportional to bass magnitude. Runs
-  only while playing. Pause eases to stop at the current phase and
-  never resets time.
-- Check: unit test with synthetic kick pulses; assert max
-  frame-to-frame brightness delta ≤ `<threshold token>` and no
-  brightness above base +8%.
+**Pitfalls to check:** P-001, P-002, P-003, P-004, P-013, P-014
 
-**Pitfalls to check:** P-001 (selection/atlas), P-006 (bass blinking)
+### Bass reaction (belongs to the phase that owns the ambient effect)
+
+- Values: `bass.*` from `design-tokens.json`
+  (band, FFT size, smoothing, brightness cap).
+- Behaviour: dB-normalised 0..1, reaction strictly proportional to
+  bass magnitude. Runs only while playing. Pause eases to stop at the
+  current animation phase and never resets time.
+- Check: unit test with synthetic kick pulses; assert max
+  frame-to-frame brightness delta ≤ `proposed.bassBrightnessDeltaPerFrameMax`
+  and brightness never above base + `bass.brightnessCapPercent`.
+
+**Pitfalls to check:** P-006, P-008, P-019
