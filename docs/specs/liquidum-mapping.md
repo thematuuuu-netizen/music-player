@@ -47,7 +47,7 @@ So this is a rebuild of the glass behind `GlassBackend`, not a retune.
 | Platter rect | centred, scaled by the platter spring | `physics.dart:770-774` | plain rect | add scale |
 
 The five tabs here are icon-only, so the label-driven width rules
-(`physics.dart:89-95`, "94pt wide or 39pt wider than its widest label") do not
+(`physics.dart:90-97`, "94pt wide or 39pt wider than its widest label") do not
 apply. Recorded so that a future labelled variant knows they exist.
 
 ### 1.1 The overlap bug, stated plainly
@@ -189,7 +189,7 @@ frame."*
 | Atlas margin around each slot | `12` pt | `tab_bar.dart:2472` |
 | Slot width | `pillWidth + 2·margin` | `tab_bar.dart:2473` (`_atlasSlot`) |
 | Slot pitch | `slot + 2` | `tab_bar.dart:2474` (`_atlasPitch`) |
-| Re-render trigger | tab/layout change only | `tab_bar.dart:2470-2474` |
+| Re-render trigger | tab/layout change only | `tab_bar.dart:2471-2476` |
 
 **Consequence for this rebuild.** The previous cycle added a per-icon swell
 (`TabSelection.iconSwell`, quantised atlas re-records) to satisfy a Phase-2
@@ -210,7 +210,7 @@ it was added one cycle ago on my own reading.
 | Glow blur sigma | `46.5` | `physics.dart:321` |
 | Glow opacity | `0.2845` | `physics.dart:324` |
 | Glow | white disk, blurred, **clipped to the platter** | `tab_bar.dart:2374-2405` |
-| Press wash | a wash over the platter, part of the press stage | `debug.dart:53` |
+| Press wash | a wash over the platter, part of the press stage | `debug.dart:54-55` (`press`) |
 
 The glow is clipped to the platter's rounded rect — it must never spill past the
 capsule. That clip is the difference between a glow and a smudge.
