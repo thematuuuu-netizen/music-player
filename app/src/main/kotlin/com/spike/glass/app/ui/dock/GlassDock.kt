@@ -21,9 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import com.spike.glass.app.ui.glass.CapsuleGlassSpec
-import com.spike.glass.app.ui.glass.qwea0Capsule
-import com.spike.glass.app.ui.glass.Qwea0Values
+import com.spike.glass.design.glass.qwea0.CapsuleGlassSpec
+import com.spike.glass.design.glass.qwea0.Qwea0Values
 import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.CoverPool
 import com.spike.glass.app.player.PlaybackState
@@ -94,7 +93,6 @@ fun GlassDock(
     ambient: com.spike.glass.app.ambient.AmbientState,
     ambientEnabled: Boolean,
     /** The ONE shared capture of the page behind the dock (set by the shell). */
-    sharedCapture: com.kyant.backdrop.backdrops.LayerBackdrop?,
     modifier: Modifier = Modifier,
 ) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -116,7 +114,7 @@ fun GlassDock(
                 .padding(top = AppTokens.space2, bottom = AppTokens.space4),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            MiniPlayerCapsule(runtime, covers, playback, onExpand, ambient, ambientEnabled, sharedCapture)
+            MiniPlayerCapsule(runtime, covers, playback, onExpand, ambient, ambientEnabled)
             Box(Modifier.height(DockMetrics.CapsuleGap))
             TabBarCapsule(
                 backend = backend,
@@ -126,7 +124,6 @@ fun GlassDock(
                 selected = selected,
                 showLabels = showLabels,
                 onSelect = onSelect,
-                sharedCapture = sharedCapture,
             )
         }
     }
@@ -137,7 +134,7 @@ fun GlassDock(
  *
  * The material is a draw pass over the **one shared capture** (no per-capsule
  * capture): the QWEA0 pass samples the page capture supplied by
- * [captureProvider] and runs QWEA0's optic chain — SDF, cylindrical thickness,
+ * the backend's shared capture and runs QWEA0's optic chain — SDF, cylindrical thickness,
  * refraction, dispersion, symmetric rim lobes, inner shadow. Both capsules use
  * it, at `capsuleHeightDp = 64`, so the resolved optics are identical.
  *
@@ -148,7 +145,6 @@ fun GlassDock(
 @Composable
 private fun CapsuleSurface(
     runtime: GlassRuntime,
-    captureProvider: com.kyant.backdrop.backdrops.LayerBackdrop?,
     modifier: Modifier,
 ) {
     val tier by runtime.tier
@@ -158,15 +154,12 @@ private fun CapsuleSurface(
     val spec = remember(material, lensAllowed) {
         CapsuleGlassSpec(material = material, lensEnabled = lensAllowed)
     }
+    // Prefer the backend's QWEA0 material over the shared capture; with no
+    // capture (Flat/Frosted) fall back to a real frosted fill, never a hole.
+    val surface = backend.capsuleMaterial(spec)
     Box(
         modifier.then(
-            if (captureProvider != null) {
-                Modifier.qwea0Capsule(spec = spec, capture = captureProvider)
-            } else {
-                // No backdrop (Flat/Frosted backends): a real frosted fill, so
-                // the capsule is never a transparent hole (P-003).
-                Modifier.background(spec.tint.copy(alpha = 0.14f), PillShape)
-            },
+            surface ?: com.spike.glass.design.glass.qwea0.frostedCapsuleFill(spec.tint),
         ),
     )
 }
@@ -179,7 +172,6 @@ private fun MiniPlayerCapsule(
     onExpand: () -> Unit,
     ambient: com.spike.glass.app.ambient.AmbientState,
     ambientEnabled: Boolean,
-    sharedCapture: com.kyant.backdrop.backdrops.LayerBackdrop?,
 ) {
     Box(
         Modifier
@@ -187,7 +179,7 @@ private fun MiniPlayerCapsule(
             .height(DockMetrics.MiniPlayerHeight)
             .clipPill(),
     ) {
-        CapsuleSurface(runtime, sharedCapture, Modifier.matchParentSize())
+        CapsuleSurface(backend, runtime, Modifier.matchParentSize())
         MiniPlayer(
             covers = covers,
             playback = playback,
@@ -208,7 +200,6 @@ private fun TabBarCapsule(
     selected: AppTab?,
     showLabels: Boolean,
     onSelect: (AppTab) -> Unit,
-    sharedCapture: com.kyant.backdrop.backdrops.LayerBackdrop?,
 ) {
     Box(
         Modifier
@@ -224,7 +215,7 @@ private fun TabBarCapsule(
                 scaleY = swell
             },
     ) {
-        CapsuleSurface(runtime, sharedCapture, Modifier.matchParentSize())
+        CapsuleSurface(backend, runtime, Modifier.matchParentSize())
         TabBar(
             backend = backend,
             runtime = runtime,

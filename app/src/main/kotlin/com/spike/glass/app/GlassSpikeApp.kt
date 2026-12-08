@@ -100,7 +100,6 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
     // The ONE shared capture is the backend's: `glassSource()` records the page,
     // and both capsules' QWEA0 material samples that same backdrop. Nothing
     // else captures anything.
-    val sharedCapture = backend.sharedBackdrop
 
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     var tab by rememberSaveable { mutableStateOf(launch.startTab) }
@@ -326,7 +325,6 @@ private fun AppContent(repository: SettingsRepository, settings: SpikeSettings, 
             onExpand = { nowPlayingOpen = true },
             ambient = ambient,
             ambientEnabled = settings.ambientGradient,
-            sharedCapture = sharedCapture,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .graphicsLayer { alpha = dockAlpha },

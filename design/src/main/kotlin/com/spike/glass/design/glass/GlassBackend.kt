@@ -80,11 +80,13 @@ interface GlassBackend {
     fun glassSource(): Modifier
 
     /**
-     * The shared page capture this backend records, if it has one. The QWEA0
-     * capsule material samples this exact capture — it never records its own.
-     * `null` for backends that draw without a backdrop (Flat, Frosted).
+     * The QWEA0 capsule material over this backend's shared capture.
+     *
+     * Returned as a Modifier so no backdrop type leaves :design. `null` when the
+     * backend has no capture (Flat, Frosted) — the caller then draws
+     * [frostedCapsuleFill], never a transparent hole.
      */
-    val sharedBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop? get() = null
+    fun capsuleMaterial(spec: com.spike.glass.design.glass.qwea0.CapsuleGlassSpec): Modifier? = null
 
     /** پایه مشترک داک (مینی‌پلیر + تب‌بار). */
     fun dockSurface(spec: DockSurfaceSpec): Modifier

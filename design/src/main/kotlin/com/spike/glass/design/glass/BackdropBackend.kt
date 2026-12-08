@@ -15,6 +15,7 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.runtimeShaderEffect
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
+import com.spike.glass.design.glass.qwea0.qwea0Capsule
 import com.spike.glass.design.selection.SelectionValues
 
 /**
@@ -58,8 +59,14 @@ internal class BackdropBackend(
 
     override fun glassSource(): Modifier = Modifier.layerBackdrop(backdrop)
 
-    /** The one capture both capsules' QWEA0 material samples. */
-    override val sharedBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop get() = backdrop
+    /**
+     * The QWEA0 material over the one shared capture. `dockExport` is not used
+     * here: the capsule reads the page capture directly, exactly like the bar
+     * pass, so both capsules and the dock frost share one recording.
+     */
+    override fun capsuleMaterial(
+        spec: com.spike.glass.design.glass.qwea0.CapsuleGlassSpec,
+    ): Modifier = Modifier.qwea0Capsule(spec = spec, capture = backdrop)
 
     override fun dockSurface(spec: DockSurfaceSpec): Modifier {
         if (spec.blurRadius <= 0.dp) return Modifier.solidFill(spec.tint).topEdge(spec.edge)

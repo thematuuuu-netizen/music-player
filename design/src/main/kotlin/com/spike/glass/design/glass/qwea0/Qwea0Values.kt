@@ -1,4 +1,4 @@
-package com.spike.glass.app.ui.glass
+package com.spike.glass.design.glass.qwea0
 
 /**
  * QWEA0 (Liquid-Glass-Android) parameter model, mapped to the app.
