@@ -98,3 +98,18 @@ the surface reads the same: close camera (1.96), wide fov (90),
 surface offset left (-1.4) and rotated (y 10, z 50). Pixel Density
 0.4 is also the performance model: render the gradient at reduced
 resolution and upscale; softness hides it and it stays light.
+
+## Sensitivity (standard visualizer values, softened for gradient)
+
+- Bass band 20-140 Hz, FFT window 4096 samples, level normalised in
+  dB to 0..1, then smoothed with factor 0.85
+  (`level = 0.85*prev + 0.15*now`) — the standard bass smoother.
+- Reaction gain is deliberately below visualizer norms (backgrounds
+  may swing 10-30% there): brightness at most +8%, surface lift
+  slight, both strictly proportional to the smoothed level. Not so
+  sensitive that it is constantly bright or reacts to every small
+  bass note; only fat bass/kick moves it visibly.
+- This animated, bass-sensitive gradient exists ONLY where there is
+  no cover: no-cover Now Playing and the lyrics background. With a
+  cover, Now Playing is static: feathered cover edge over palette
+  ambient, no motion, no bass reaction.

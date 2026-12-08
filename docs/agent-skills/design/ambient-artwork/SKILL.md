@@ -54,3 +54,10 @@ model), zero frames when paused/hidden.
   contrast measured on the actual surface.
 - Bass reactivity, if applied, is proportional and never blinking
   (see shadergradient skill).
+
+## Static when a cover exists (user, 2026-12-08)
+
+With a cover, Now Playing does not move: feathered cover edge
+dissolving into palette ambient, no animation, no bass reaction.
+The animated bass-sensitive gradient replaces it only when the song
+has no cover, and in the lyrics background.
