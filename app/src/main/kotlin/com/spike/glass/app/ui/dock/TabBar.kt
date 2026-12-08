@@ -379,11 +379,10 @@ private fun DrawScope.drawTabAtlas(
         val labelH = (label?.size?.height ?: 0).toFloat()
         val top = (size.height - iconPx - labelH) / 2f
         translate(cx - iconPx / 2f, top) {
-            painters[i].draw(
-                this,
-                Size(iconPx, iconPx),
-                colorFilter = ColorFilter.tint(tint),
-            )
+            // Painter.draw is a member-extension: needs both receivers.
+            with(painters[i]) {
+                draw(Size(iconPx, iconPx), colorFilter = ColorFilter.tint(tint))
+            }
         }
         if (label != null) {
             drawText(
