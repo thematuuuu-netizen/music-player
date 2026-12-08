@@ -42,6 +42,7 @@ import com.spike.glass.app.settings.SpikeSettings
 import com.spike.glass.app.theme.AppTheme
 import com.spike.glass.app.theme.AppTokens
 import com.spike.glass.app.theme.LocalLook
+import com.spike.glass.app.ui.AboutScreen
 import com.spike.glass.app.ui.AlbumsScreen
 import com.spike.glass.app.ui.AppTab
 import com.spike.glass.app.ui.ArtistsScreen
@@ -49,6 +50,7 @@ import com.spike.glass.app.ui.FavoritesScreen
 import com.spike.glass.app.ui.HomeScreen
 import com.spike.glass.app.ui.MusicDrawer
 import com.spike.glass.app.ui.PlaylistsScreen
+import com.spike.glass.app.ui.QueueScreen
 import com.spike.glass.app.ui.SettingsScreen
 import com.spike.glass.app.ui.SongsScreen
 import com.spike.glass.app.ui.TransientMessage
