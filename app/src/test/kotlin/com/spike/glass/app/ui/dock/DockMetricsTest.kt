@@ -1,6 +1,7 @@
 package com.spike.glass.app.ui.dock
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -12,6 +13,7 @@ import org.junit.Test
  * changes, this test is the thing that forces the code to follow.
  */
 class DockMetricsTest {
+
 
     // Transcribed from docs/specs/design-tokens.json, and cross-checked there:
     // capsuleHeightDp is liquidum's 62pt bar (tab_bar.dart:76) and
@@ -50,12 +52,15 @@ class DockMetricsTest {
      */
     @Test
     fun insetMatchesLiquidum() {
-        assertEquals(4f, DockMetrics.CapsuleInset.value, 0f)
-        assertEquals(
-            "liquidum's tabHeight is 54: the platter less the inset twice",
-            54f,
-            (DockMetrics.CapsuleHeight - DockMetrics.CapsuleInset * 2).value,
-            0f,
+        assertTrue(
+            "inset must be liquidum's 4, got ${DockMetrics.CapsuleInset.value}",
+            DockMetrics.CapsuleInset.value == 4f,
+        )
+        // liquidum's tabHeight = bar 62 - 2 x inset 4 = 54 (physics.dart:41).
+        val tabHeight = (DockMetrics.CapsuleHeight - DockMetrics.CapsuleInset * 2).value
+        assertTrue(
+            "liquidum's tabHeight must be 54, got $tabHeight",
+            tabHeight == 54f,
         )
     }
 
