@@ -48,3 +48,11 @@ dependencies {
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
     dependsOn(":app:testDebugUnitTest")
 }
+
+/**
+ * The P-021 guard reads `:app` sources by absolute path; hand it the repo root
+ * rather than letting the test guess the task's working directory.
+ */
+tasks.withType<Test>().configureEach {
+    systemProperty("glass.repoRoot", rootDir.absolutePath)
+}

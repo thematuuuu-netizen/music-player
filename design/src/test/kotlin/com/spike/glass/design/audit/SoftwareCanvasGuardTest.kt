@@ -47,21 +47,30 @@ import java.io.File
  */
 class SoftwareCanvasGuardTest {
 
-    /** Candidates for the repo root, in the order Gradle is likely to run us. */
-    private val rootCandidates = listOf(
-        File(".."),                 // design/ -> repo root
-        File("."),                  // repo root
-        File("../.."),              // deeper working dir
-    )
-
+    /**
+     * The repo root.
+     *
+     * `design/build.gradle.kts` passes it in as `glass.repoRoot`, because the
+     * test task's working directory is a Gradle detail, not a contract — the
+     * first version of this guard guessed it and failed. The cwd candidates stay
+     * as a fallback so the test also runs from an IDE.
+     */
     private fun repoRoot(): File {
-        for (candidate in rootCandidates) {
+        val fromBuild = System.getProperty("glass.repoRoot")
+        val candidates = buildList {
+            if (fromBuild != null) add(File(fromBuild))
+            add(File(".."))      // design/ -> repo root
+            add(File("."))       // repo root
+            add(File("../.."))   // a deeper working directory
+        }
+        for (candidate in candidates) {
             if (File(candidate, "settings.gradle.kts").isFile) return candidate.canonicalFile
         }
         fail(
-            "Could not locate the repo root from ${File(".").canonicalPath}. " +
-                "The P-021 guard needs to read :app sources; refusing to pass " +
-                "without looking at them.",
+            "Could not locate the repo root. Tried: " +
+                candidates.joinToString { it.absolutePath } +
+                " (cwd ${File(".").canonicalPath}, glass.repoRoot=$fromBuild). " +
+                "The P-021 guard needs :app sources; refusing to pass without them.",
         )
         error("unreachable")
     }
