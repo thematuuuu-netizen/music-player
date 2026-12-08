@@ -248,8 +248,8 @@ class TabSelectionPhysics(
     fun iconEnlargement(tab: Int): Double {
         if (!isPressed || reduceMotion || width <= 0.0) return 0.0
         val d = abs(lensX - tabCenter(tab)) / pillWidth
-        if (d >= ICON_FALLOFF) return 0.0
-        val t = 1.0 - d / ICON_FALLOFF
+        if (d >= SelectionValues.ICON_FALLOFF) return 0.0
+        val t = 1.0 - d / SelectionValues.ICON_FALLOFF
         return t * t * (3.0 - 2.0 * t)   // smoothstep: growth starts and ends softly
     }
 
@@ -267,7 +267,7 @@ class TabSelectionPhysics(
      * programmatic path is untouched.
      */
     val capsuleSwell: Double
-        get() = platterScale * (1.0 - ICON_VS_CAPSULE * maxIconEnlargement)
+        get() = platterScale * (1.0 - SelectionValues.ICON_VS_CAPSULE * maxIconEnlargement)
 
     private val lensVelocity: Double get() = anchorVelocity + offset.velocity
 
