@@ -316,3 +316,36 @@ Nothing else in the app may change.
 ## Phase 4 — measurement (user's phone)
 - [ ] V0–V4 scroll/tab/artists measured; results table filled with real numbers.
 - [ ] Decision recorded: keep Haze/Backdrop variant or add custom RenderNode/AGSL variant.
+
+## Session 2026-12-08 (second) — MASTER PROMPT phases 1–6, branch `arena/0ba8fb49-music-player`
+
+Resume point for this session. Receipt for the branch gate is the Phase 0
+entry at the top of this file (`2c07dbc`, tree = verified `9cac06b`).
+Full per-phase reports with the 13-item audit: `docs/phase-reports.md`.
+
+- [x] Phase 0 — gate + receipt (see top entry). Commit `2c07dbc`.
+- [x] Phase 1 — design tokens + debug showcase (light/dark, viewport sizes).
+  `AppTokens`, `AppLook`, `ProvideLook`, `docs/design-tokens.md`.
+  Commit `1051bce`; CI green after `7a8bb2f`.
+- [x] Phase 2 — two dock capsules (0.698 / 0.818 widths, 56 dp, gap 7),
+  5 tabs Songs-centred, labels off + explicit migration, platter swell.
+  Commits `7a8bb2f`, `b226c06`; CI green (48053631904).
+- [x] Phase 3 — Now Playing: feather cover, glass transport, QWEA0/liquidum
+  press laws (`GlassPress.kt`), like motion, seek, responsive formula.
+  Commits `03ab0ec`, `a768569`; CI green (48061891110).
+- [x] Phase 4 — ambient palette (pure `ArgbColor` core + tests), 30×30
+  per-cover cache, AGSL gradient, no-cover artwork slots, lyrics surface.
+  Drift **bounded** so idle = zero frames (`40309cf`).
+  Commits `58a4837`, `feb9952`, `92a608d`, `40309cf`; CI green.
+- [x] Phase 5 — detail pages + spring push, global search, collapsing large
+  title, drawer pages. Commits `c9c06eb`…`fa26a18`, `5b4e6b7`, `d7e794f`.
+  CI green (48059599019).
+- [ ] Phase 6 — **device acceptance open**: CI cannot measure frames. Debug
+  frame meter built (`src/debug`, never in release). Needs the user's POCO
+  X6 Pro: p50/p95/p99, jank %, recompositions for the six interactions and
+  the at-rest zero-frame check.
+- [ ] Open audit item: 38 raw `dp` literals outside tokens in `ui/*.kt`
+  (sizes, not spacing). Tracked in `docs/phase-reports.md` (Phase 1 and
+  Phase 5, item 7).
+- [ ] Drawer destinations Folders / Playing queue / Equalizer / Listening
+  stats / Scan media / About / Donate are listed but disabled ("Soon").
