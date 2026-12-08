@@ -19,12 +19,10 @@ jobs:
         with:
           gradle-version: 9.1.0
 
-      - name: Build app + benchmark APKs
-        run: gradle :app:assembleBenchmark :benchmark:assembleBenchmark --no-daemon
+      - name: Build the app APK
+        run: gradle :app:assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
-          name: spike-apks
-          path: |
-            app/build/outputs/apk/benchmark/*.apk
-            benchmark/build/outputs/apk/benchmark/*.apk
+          name: glass-spike-release
+          path: app/build/outputs/apk/release/*.apk
