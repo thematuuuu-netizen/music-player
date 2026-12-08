@@ -75,3 +75,26 @@ colours — colours here always come from the cover palette.
 - Gradient only where nothing is copied: no-cover artwork slot and
   lyrics background. With a cover, artwork is feathered into ambient
   colour extracted from that cover.
+
+## Chosen preset: 00 Halo (user screenshots, 2026-12-08)
+
+Use these exact parameter values as the app's gradient settings.
+Colours are the preset's example only; in the app the three colours
+come from the cover palette in the same roles.
+
+- Shape: type `plane`, Noise Strength (`uStrength`) 2.4,
+  Noise Density (`uDensity`) 0.5, Pixel Density 0.4.
+  (An earlier screenshot the same minute showed density 1.5 / pixel
+  1.3 before the user tuned them down; the later values win.)
+- Colours: color1 `#ff5005`, color2 `#dbba95`, color3 `#d0bce1`
+  (example roles), Grain on, Environment on, Brightness 1.3.
+- Motion: Animate on, Speed (`uSpeed`) 0.2, Range on, range 0-20.
+- View: Distance (`cDistance`) 1.96, Camera azimuth 180, polar 90,
+  Object Position x -1.4, y 0, z 0, Object Rotation x 0, y 10, z 50,
+  Field of view 90.
+
+In the AGSL port, map View values to the height-field tilt/scale so
+the surface reads the same: close camera (1.96), wide fov (90),
+surface offset left (-1.4) and rotated (y 10, z 50). Pixel Density
+0.4 is also the performance model: render the gradient at reduced
+resolution and upscale; softness hides it and it stays light.
