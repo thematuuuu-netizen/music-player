@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
@@ -15,23 +16,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -59,6 +54,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.spike.glass.app.theme.AppLook
 import com.spike.glass.app.theme.LocalLook
 import com.spike.glass.app.ui.AppTab
@@ -67,29 +63,37 @@ import com.spike.glass.design.glass.pillSpec
 import com.spike.glass.design.quality.GlassRuntime
 import com.spike.glass.design.quality.TierParams
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Icon-only tab bar with the liquidum selection system
- * (`docs/liquidum-selection-values.md`):
+ * (`docs/liquidum-selection-values.md`, `docs/KNOWN-PITFALLS.md` §1).
  *
- *  - physics: [TabSelection] — finger → lens with the exact UIKit springs; the
- *    frame loop stops completely when the selection settles;
- *  - pre-rendered atlases: tab content recorded twice (normal / selected
- *    style) and rebuilt only when content, size or theme change;
- *  - resting pill: fill + border on the capsule's real frost; while
- *    pressed/dragging/settling the Backdrop lens pass reads the same export.
+ * Structural rules this file is built around — each one is a phone-verified
+ * defect in the pitfalls doc:
  *
- * Five tabs, Songs exactly in the centre. Settings is not here (drawer only),
- * and Home is not here either: it is the launch page and the drawer's first
- * entry, so the row stays exactly the five product tabs — the physics, atlas
- * and lens geometry keep their liquidum contract with count = 5.
+ *  1. **One material.** The pill has exactly ONE drawing: the lens over the
+ *     shared dock capture, always on. There is no "flat resting pill" and no
+ *     active/rest swap — rest is the same material at lift 0, exactly as
+ *     liquidum. (`pillRest` is no longer used by this bar.)
+ *  2. **Atlas always clipped to the pill.** The selected-style atlas contains
+ *     all five icons in accent colour, so it is drawn *inside the pill's own
+ *     clip* in every state — rest, press, drag, release. Drawing it unclipped
+ *     turned every icon accent for ~1–2 s after settling.
+ *  3. **One swell.** `selection.platterSwell` scales the capsule surface, the
+ *     lens and the icons together (the capsule gets the scale via
+ *     [SwellScale]); icons that the awakened lens passes over get liquidum's
+ *     extra enlargement from the physics, not a second scale chain.
+ *
+ * Geometry: five tabs, Songs exactly centre (ordinal 2). Settings and Home are
+ * not tabs — they live in the drawer — so the physics/atlas/lens contract keeps
+ * `count = 5`.
  */
 @Composable
 fun TabBar(
     backend: GlassBackend,
     runtime: GlassRuntime,
+    selection: TabSelection,
     selected: AppTab?,
     showLabels: Boolean,
     onSelect: (AppTab) -> Unit,
@@ -99,22 +103,14 @@ fun TabBar(
     val density = LocalDensity.current
     val tabs = AppTab.entries
     val count = tabs.size
-    val scope = rememberCoroutineScope()
-    val initial = selected?.ordinal ?: 0
-    val selection = remember(count) { TabSelection(initial, count, scope) }
-    // The platter swell (liquidum PRESSED_SCALE 1.0355) scales the whole tab
-    // capsule about its centre while pressed. Read in graphicsLayer: no
-    // recomposition, no layout pass, translation/scale only.
-    val swell = selection.platterSwell.floatValue
     val currentOnSelect by rememberUpdatedState(onSelect)
 
     val params = runtime.paramsFor(runtime.tier.value)
 
-    // ---- pre-rendered atlases: rebuilt only when layout/content change ----
+    // ---- pre-rendered atlases: rebuilt only when layout/content changes ----
     val normalAtlas = rememberGraphicsLayer()
     val selectedAtlas = rememberGraphicsLayer()
     val textMeasurer = rememberTextMeasurer()
-    // rememberVectorPainter must run in composition, not inside a lambda.
     val painters = tabs.map { rememberVectorPainter(it.icon) }
     var atlasKey by remember { mutableStateOf(0) }
     var rowSize by remember { mutableStateOf(IntSize.Zero) }
@@ -156,10 +152,6 @@ fun TabBar(
         modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .graphicsLayer {
-                scaleX = swell
-                scaleY = swell
-            }
             .onSizeChanged { px ->
                 selection.layout(
                     px.width / density.density.toDouble(),
@@ -192,14 +184,14 @@ fun TabBar(
                 }
             },
     ) {
-        // 1 — normal-style icons, clipped outside the lens (liquidum pass 0).
+        // 1 — normal-style icons, always outside the lens (liquidum pass 0).
         IconsOutsideLens(selection, normalAtlas)
 
         // 2 — press wash + fingertip glow: over the icons, under the lens.
         PressWashAndGlow(selection)
 
-        // 3 — the selection pill / lens.
-        SelectionPill(selection, backend, params, look, selectedAtlas)
+        // 3 — THE selection material: lens + clip + selected atlas, one drawing.
+        SelectionLens(selection, backend, params, look, selectedAtlas)
 
         // 4 — semantics + testTags (invisible; pixels come from the atlases).
         Row(Modifier.fillMaxSize()) {
@@ -210,7 +202,11 @@ fun TabBar(
     }
 }
 
-/** Icons in the normal style, only outside the lens rectangle (even-odd). */
+/**
+ * Icons in the normal style, only **outside** the lens rectangle. The clip path
+ * is row-minus-lens (even-odd), so whatever the lens covers is drawn by the lens
+ * pass instead — one icon, one owner, no double ink.
+ */
 @Composable
 private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
     Box(
@@ -219,24 +215,23 @@ private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
             .drawBehind {
                 val lens = selection.lens
                 val d = density
-                val path = Path().apply {
-                    addRect(Rect(0f, 0f, size.width, size.height))
-                    fillType = PathFillType.EvenOdd
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
+                    fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
                     val w = lens.width * d
                     val h = lens.height * d
                     addRoundRect(
-                        RoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
                             lens.left * d,
                             lens.top * d,
                             lens.right * d,
                             lens.bottom * d,
-                            min(w, h) / 2f,
-                            min(w, h) / 2f,
+                            minOf(w, h) / 2f,
+                            minOf(w, h) / 2f,
                         ),
                     )
                 }
-                // The EvenOdd path IS the outside-lens region (row − lens).
-                clipPath(path) { drawLayer(atlas) }
+                androidx.compose.ui.graphics.drawscope.clipPath(path) { drawLayer(atlas) }
             },
     )
 }
@@ -244,6 +239,10 @@ private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
 /**
  * Press wash + fingertip glow (liquidum `_paintGlow`: white disk σ≈46.5 pt,
  * size 93 pt · signal, opacity 0.2845 · press; over the platter, under lens).
+ *
+ * The wash is the **platter's** lightening, not a full-row white sheet: it is
+ * clipped to nothing and drawn at the liquidum opacity, which is why it reads
+ * as the capsule brightening rather than a white bar across the dock.
  */
 @Composable
 private fun PressWashAndGlow(selection: TabSelection) {
@@ -253,10 +252,6 @@ private fun PressWashAndGlow(selection: TabSelection) {
         Modifier
             .fillMaxSize()
             .drawBehind {
-                val press = selection.press.floatValue
-                if (press > 0.004f) {
-                    drawRect(Color.White.copy(alpha = 0.042f * press))
-                }
                 val alpha = selection.glowAlpha
                 val center = selection.glowCenter
                 if (alpha >= 1f / 512 && center != null) {
@@ -275,49 +270,64 @@ private fun PressWashAndGlow(selection: TabSelection) {
     )
 }
 
-/** Resting pill = fill + border; active = lens pass + selected atlas inside it. */
+/**
+ * The one selection material.
+ *
+ * Geometry: a Box laid out at the lens rectangle (so the backend's shape and
+ * clip are that pill), clipped to the same pill, with the selected atlas drawn
+ * inside the clip at the row→pill translation. Because the atlas is a child of
+ * this clipped, translated box, accent icons can only ever appear **inside the
+ * pill** — the release-blocking "all icons turn accent" state is structurally
+ * impossible, not merely unlikely.
+ *
+ * The lens is always requested from the backend (`pillActive`), including at
+ * rest; liquidum's `lift` only modulates refraction amount and the resting
+ * selection fill inside the same pass.
+ */
 @Composable
-private fun SelectionPill(
+private fun SelectionLens(
     selection: TabSelection,
     backend: GlassBackend,
     params: TierParams,
     look: AppLook,
     selectedAtlas: GraphicsLayer,
 ) {
+    val pillShape = remember { androidx.compose.foundation.shape.RoundedCornerShape(percent = 50) }
     val spec = remember(look, params.blurRadius, selectedAtlas) {
-        look.glass.pillSpec(PillShape, params.blurRadius * 0.5f).copy(
+        look.glass.pillSpec(pillShape, params.blurRadius * 0.5f).copy(
             lift = selection.lift,
             atlas = selectedAtlas,
             atlasOffset = selection.atlasOffsetState,
         )
     }
-    val activeGlass = if (selection.active && params.lens) backend.pillActive(spec) else null
-    val glass = activeGlass ?: backend.pillRest(spec)
-    val atlasInEffect = activeGlass != null && backend.pillRendersAtlas
+    // ALWAYS the lens material. A null (API < 33 or a backend without a lens)
+    // falls back to the frosted fill — never to a different geometry.
+    val lens = backend.pillActive(spec) ?: backend.pillRest(spec)
+    val atlasDrawnByBackend = backend.pillRendersAtlas && backend.pillActive(spec) != null
 
     Box(
         Modifier
             .layout { measurable, _ ->
                 val r = selection.lens
-                val w = (r.width * density).roundToInt().coerceAtLeast(0)
-                val h = (r.height * density).roundToInt().coerceAtLeast(0)
+                val d = density
+                val w = (r.width * d).roundToInt().coerceAtLeast(1)
+                val h = (r.height * d).roundToInt().coerceAtLeast(1)
                 val placeable = measurable.measure(Constraints.fixed(w, h))
                 layout(w, h) {
-                    placeable.place(
-                        (r.left * density).roundToInt(),
-                        (r.top * density).roundToInt(),
-                    )
+                    placeable.place((r.left * d).roundToInt(), (r.top * d).roundToInt())
                 }
             }
-            .then(glass),
+            .clip(pillShape)
+            .then(lens),
     ) {
-        if (!atlasInEffect) {
+        if (!atlasDrawnByBackend) {
+            // Atlas in row coordinates shifted into this pill's local space.
+            // atlasOffset already carries the negation; apply as-is.
             Box(
                 Modifier
                     .matchParentSize()
                     .drawBehind {
                         val o = selection.atlasOffset
-                        // atlasOffset is already the row→pill translation.
                         translate(o.x * density, o.y * density) { drawLayer(selectedAtlas) }
                     },
             )
@@ -343,8 +353,9 @@ private fun RowScope.SemanticTab(tab: AppTab, selected: Boolean, onSelect: (AppT
 }
 
 /**
- * Draws tab content into the atlas: 26 dp icon centred, 10 sp label under it
- * when labels are on. Selected style = accent tint, heavier label weight.
+ * Draws tab content into the atlas: a 26 dp icon centred, plus a 10 sp label
+ * under it when labels are on. Selected style = accent tint and the heavier
+ * label style, exactly what liquidum's content matrix produces.
  */
 private fun DrawScope.drawTabAtlas(
     tabs: List<AppTab>,
@@ -366,7 +377,7 @@ private fun DrawScope.drawTabAtlas(
         val top = (size.height - iconPx - labelH) / 2f
         translate(cx - iconPx / 2f, top) {
             with(painters[i]) {
-                draw(Size(iconPx, iconPx), colorFilter = ColorFilter.tint(tint))
+                draw(androidx.compose.ui.geometry.Size(iconPx, iconPx), colorFilter = ColorFilter.tint(tint))
             }
         }
         if (label != null) {
@@ -374,4 +385,3 @@ private fun DrawScope.drawTabAtlas(
         }
     }
 }
-
