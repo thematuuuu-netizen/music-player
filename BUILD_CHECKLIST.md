@@ -17,6 +17,14 @@ Update this file in the same commits as the work.
 - [ ] Cause 1 — app must launch in V3 for this test build (default variant
   V1 meant the liquidum path never ran). Verify: SettingsRepository default
   = V3 + run-id evidence.
+  - Verified at `7581567`: `SettingsRepository.kt:26` default `V1`,
+    `:38` stored-value fallback `toEnum(GlassVariant.V1)`; consumed at
+    `GlassSpikeApp.kt:65` (`launch.variant ?: settings.variant`); V1 pill =
+    `HazeBackend.kt:52` → `GlassDraw.kt:21-24` flat `.background+.border`
+    — the exact grey capsule in the screenshot. All four claims true.
+  - Fixed: both defaults now `V3` (test-only default; picker untouched —
+    `SettingsScreen.kt:34` still lists all five variants). CI pending →
+    box stays unchecked.
 - [ ] Cause 2 — normal icons drawn OUTSIDE the lens (clip fixed). Verify:
   all three icons visible at rest + run-id evidence.
 - [ ] Cause 3 — atlas offset negated exactly once. Verify: selected icon

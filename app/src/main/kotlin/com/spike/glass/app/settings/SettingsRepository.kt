@@ -23,7 +23,9 @@ private val Context.spikeDataStore: DataStore<Preferences> by preferencesDataSto
 data class SpikeSettings(
     val quality: GlassQualitySetting = GlassQualitySetting.Auto,
     val showTabLabels: Boolean = false,
-    val variant: GlassVariant = GlassVariant.V1,
+    // FIX 1 (test-only default): launch the liquidum V3 path. The Settings
+    // variant picker still overrides this once the user picks a value.
+    val variant: GlassVariant = GlassVariant.V3,
 )
 
 class SettingsRepository(context: Context) {
@@ -35,7 +37,7 @@ class SettingsRepository(context: Context) {
             SpikeSettings(
                 quality = p[QUALITY].toEnum(GlassQualitySetting.Auto),
                 showTabLabels = p[SHOW_LABELS] ?: false,
-                variant = p[VARIANT].toEnum(GlassVariant.V1),
+                variant = p[VARIANT].toEnum(GlassVariant.V3),  // FIX 1 test default
             )
         }
         .distinctUntilChanged()
