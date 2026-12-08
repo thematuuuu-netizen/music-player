@@ -2,6 +2,10 @@ package com.spike.glass.app.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,11 +68,18 @@ private fun ArtistCell(artist: Artist, covers: CoverPool, onClick: () -> Unit) {
             .padding(horizontal = AppTokens.space4),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(
-            bitmap = covers.avatar(artist.coverIndex)!!,
-            contentDescription = null,
-            modifier = Modifier.size(CoverPool.AVATAR_DP.dp),
-        )
+        Box(
+            Modifier
+                .size(AppTokens.artistAvatar)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(look.group),
+        ) {
+            Image(
+                bitmap = covers.avatar(artist.coverIndex),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         BasicText(
             text = artist.name,
             style = look.artistName,

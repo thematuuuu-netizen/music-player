@@ -24,7 +24,7 @@ import androidx.compose.ui.platform.LocalContext
  * scroll, nothing per frame.
  */
 @Stable
-class CoverArt private constructor(
+class CoverArt internal constructor(
     /** Square, display-sized versions, index 0..6 → cover-01..07. */
     val squares: List<ImageBitmap>,
 ) {
