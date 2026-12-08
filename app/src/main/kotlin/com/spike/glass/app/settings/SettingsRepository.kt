@@ -35,13 +35,13 @@ const val DEFAULT_SHOW_TAB_LABELS = false
  *      stored V0–V2 value is upgraded, because those variants no longer have a
  *      selection lens and would ship the P-002 active/rest swap
  */
-private const val MIGRATION_VERSION = 3
+internal const val MIGRATION_VERSION = 3
 
 /** First rung: labels off. */
-private const val LABELS_MIGRATION_VERSION = 2
+internal const val LABELS_MIGRATION_VERSION = 2
 
 /** Second rung: force the V3 material path once. */
-private const val VARIANT_MIGRATION_VERSION = 3
+internal const val VARIANT_MIGRATION_VERSION = 3
 
 private val Context.spikeDataStore: DataStore<Preferences> by preferencesDataStore(name = "spike_settings")
 
@@ -68,20 +68,19 @@ class SettingsRepository(context: Context) {
      */
     suspend fun migrate() {
         store.edit { p ->
-            var done = p[MIGRATIONS] ?: 0
-            if (done < LABELS_MIGRATION_VERSION) {
-                p[SHOW_LABELS] = DEFAULT_SHOW_TAB_LABELS
-                done = LABELS_MIGRATION_VERSION
+            val stored = StoredSettings(
+                migrationsVersion = p[MIGRATIONS] ?: 0,
+                showTabLabels = p[SHOW_LABELS],
+                variant = p[VARIANT],
+            )
+            val out = Migrations.apply(stored)
+            if (out.showTabLabels != stored.showTabLabels) {
+                out.showTabLabels?.let { p[SHOW_LABELS] = it }
             }
-            if (done < VARIANT_MIGRATION_VERSION) {
-                // Rung 3: the old variants (V0–V2) draw no cylindrical lens, so
-                // an upgrade that kept them would show the flat-pill defect the
-                // user reported. Write V3 once; the user may still pick another
-                // value afterwards and it will be respected (marker is set).
-                p[VARIANT] = GlassVariant.V3.name
-                done = VARIANT_MIGRATION_VERSION
+            if (out.variant != stored.variant) {
+                out.variant?.let { p[VARIANT] = it }
             }
-            p[MIGRATIONS] = done
+            p[MIGRATIONS] = out.migrationsVersion
         }
     }
 
@@ -126,6 +125,50 @@ class SettingsRepository(context: Context) {
         val SHOW_BOTTOM_BAR = booleanPreferencesKey("show_bottom_bar")
         val AMBIENT_GRADIENT = booleanPreferencesKey("ambient_gradient")
         val MIGRATIONS = androidx.datastore.preferences.core.intPreferencesKey("migrations_version")
+    }
+}
+
+/**
+ * The stored values the migration ladder reads and writes. Deliberately plain
+ * data with no Android types, so the ladder can be unit-tested on the JVM
+ * (the DataStore plumbing around it cannot run without a device).
+ */
+internal data class StoredSettings(
+    /** The `migrations_version` marker; 0 means "never migrated". */
+    val migrationsVersion: Int = 0,
+    val showTabLabels: Boolean? = null,
+    val variant: String? = null,
+)
+
+/**
+ * P-005 migration ladder, pure.
+ *
+ * Each rung is a default-value change that must reach an existing install
+ * exactly once and must never overwrite a value the user has since chosen —
+ * which is why the marker, not the value, decides. Rungs run in order and the
+ * marker is set to the highest rung reached, so a fresh install (marker 0)
+ * gets every rung and an install already at 3 gets nothing.
+ */
+internal object Migrations {
+
+    fun apply(stored: StoredSettings): StoredSettings {
+        var done = stored.migrationsVersion
+        var labels = stored.showTabLabels
+        var variant = stored.variant
+
+        if (done < LABELS_MIGRATION_VERSION) {
+            labels = DEFAULT_SHOW_TAB_LABELS
+            done = LABELS_MIGRATION_VERSION
+        }
+        if (done < VARIANT_MIGRATION_VERSION) {
+            // Rung 3: the old variants (V0-V2) draw no cylindrical lens, so an
+            // upgrade keeping them would show the flat-pill defect the user
+            // reported. Write V3 once; a later user choice is respected
+            // because the marker is now at 3.
+            variant = GlassVariant.V3.name
+            done = VARIANT_MIGRATION_VERSION
+        }
+        return StoredSettings(done, labels, variant)
     }
 }
 
