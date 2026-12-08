@@ -71,3 +71,15 @@ tasks.withType<Test>().configureEach {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
+
+/**
+ * Diagnostic marker: the environment that maintains this cannot always read CI
+ * job logs, so a marker is written to the step output to prove whether `:app`
+ * tests ran before `:design`'s succeeded or failed. Removed once the ordering
+ * question is answered.
+ */
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    doLast {
+        println("::notice::MARKER design tests finished")
+    }
+}
