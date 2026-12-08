@@ -114,7 +114,7 @@ fun GlassDock(
                 .padding(top = AppTokens.space2, bottom = AppTokens.space4),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            MiniPlayerCapsule(runtime, covers, playback, onExpand, ambient, ambientEnabled)
+            MiniPlayerCapsule(backend, runtime, covers, playback, onExpand, ambient, ambientEnabled)
             Box(Modifier.height(DockMetrics.CapsuleGap))
             TabBarCapsule(
                 backend = backend,
@@ -144,6 +144,7 @@ fun GlassDock(
  */
 @Composable
 private fun CapsuleSurface(
+    backend: GlassBackend,
     runtime: GlassRuntime,
     modifier: Modifier,
 ) {
@@ -152,7 +153,7 @@ private fun CapsuleSurface(
     val shortSidePx = with(LocalDensity.current) { DockMetrics.CapsuleHeight.toPx() }
     val material = remember(shortSidePx) { Qwea0Values.atCapsule(shortSidePx) }
     val spec = remember(material, lensAllowed) {
-        CapsuleGlassSpec(material = material, lensEnabled = lensAllowed)
+        CapsuleGlassSpec(material = material, lens = lensAllowed)
     }
     // Prefer the backend's QWEA0 material over the shared capture; with no
     // capture (Flat/Frosted) fall back to a real frosted fill, never a hole.
@@ -166,6 +167,7 @@ private fun CapsuleSurface(
 
 @Composable
 private fun MiniPlayerCapsule(
+    backend: GlassBackend,
     runtime: GlassRuntime,
     covers: CoverPool,
     playback: PlaybackState,

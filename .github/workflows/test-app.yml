@@ -23,7 +23,7 @@ jobs:
           gradle-version: 9.1.0
 
       - name: app unit tests
-        run: gradle :app:testBenchmarkUnitTest --no-daemon
+        run: gradle :app:testReleaseUnitTest --no-daemon
 
       - uses: actions/upload-artifact@v4
         if: always()
