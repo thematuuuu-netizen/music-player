@@ -62,7 +62,7 @@ object CrashCapture {
             PrintWriter(sw).use { pw ->
                 pw.println("time: ${timestamp()}")
                 pw.println("thread: ${thread.name}")
-                pw.println("device: ${Build.MANUFACTURER} ${Build.MODEL} / API ${Build.SDK_INT}")
+                pw.println("device: ${Build.MANUFACTURER} ${Build.MODEL} / API ${Build.VERSION.SDK_INT}")
                 pw.println("app: ${BuildConfigFields.VERSION_NAME} (${BuildConfigFields.VERSION_CODE})")
                 pw.println()
                 error.printStackTrace(pw)
