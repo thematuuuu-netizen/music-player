@@ -45,7 +45,16 @@ object Qwea0Values {
      */
     private const val REFRACT_CAP_RATIO = 0.7f
     private const val BEVEL_CAP_RATIO = 0.3f
-    private const val REFERENCE_SHORT_SIDE_PX = 110f
+    /**
+     * QWEA0's adaptive reference short side, in dp: the size at which the
+     * panel's refraction band is used at full strength. Public because it is
+     * also the "resolve a token independent of a viewport" argument for the
+     * material's non-adaptive terms (blur, tint alpha).
+     */
+    const val REFERENCE_SHORT_SIDE_DP = 110f
+
+    /** @see REFERENCE_SHORT_SIDE_DP */
+    private const val REFERENCE_SHORT_SIDE_PX = REFERENCE_SHORT_SIDE_DP
 
     /** Resolved values for a capsule whose short side is [shortSidePx] device px. */
     fun atCapsule(shortSidePx: Float): CapsuleMaterial {

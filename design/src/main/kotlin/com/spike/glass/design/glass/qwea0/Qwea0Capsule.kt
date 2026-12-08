@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.runtimeShaderEffect
 
 /**
@@ -42,6 +43,11 @@ fun Modifier.qwea0Capsule(spec: CapsuleGlassSpec, capture: LayerBackdrop): Modif
         backdrop = capture,
         shape = { RoundedCornerShape(percent = 50) },
         effects = {
+            // The `qwea0.blur` token, in px. QWEA0 blurs the backdrop before
+            // the lens runs, so refraction bends already-frosted content; with
+            // no blur the capsule is a clear window and text stays readable
+            // through it (P-003).
+            blur(radius = m.blurPx * density)
             if (spec.lens) {
                 runtimeShaderEffect(
                     key = "qwea0Capsule",
@@ -63,14 +69,23 @@ fun Modifier.qwea0Capsule(spec: CapsuleGlassSpec, capture: LayerBackdrop): Modif
             }
         },
         onDrawSurface = {
-            if (!spec.lens) drawRect(Color.White.copy(alpha = 0.14f))
+            if (!spec.lens) drawRect(spec.tint.copy(alpha = m.tintAlpha))
         },
     )
 }
 
-/** Frosted fallback for callers with no capture (Flat/Frosted backends). */
+/**
+ * Fallback for callers with no capture (Flat/Frosted backends).
+ *
+ * Same tint alpha as the real material ([Qwea0Values.TINT_ALPHA] =
+ * `tintAlphaPercent` / 100), so a device that cannot run the shader still gets
+ * the token's opacity rather than an unrelated magic number.
+ */
 fun frostedCapsuleFill(tint: Color = Color.White): Modifier =
-    Modifier.background(tint.copy(alpha = 0.14f), RoundedCornerShape(percent = 50))
+    Modifier.background(
+        tint.copy(alpha = Qwea0Values.atCapsule(Qwea0Values.REFERENCE_SHORT_SIDE_DP * 3f).tintAlpha),
+        RoundedCornerShape(percent = 50),
+    )
 
 internal val QWEA0_CAPSULE_AGSL = """
     uniform shader uCapture;
