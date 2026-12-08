@@ -56,3 +56,18 @@ tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
 tasks.withType<Test>().configureEach {
     systemProperty("glass.repoRoot", rootDir.absolutePath)
 }
+
+/**
+ * Test failure detail must reach the step output: the job log lives on blob
+ * storage that is not always reachable, while the workflow turns the step's
+ * output into commit annotations. Without `showStandardStreams` Gradle buffers
+ * test stdout into the HTML report and the annotation says only "there were
+ * failing tests".
+ */
+tasks.withType<Test>().configureEach {
+    testLogging {
+        showStandardStreams = true
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
