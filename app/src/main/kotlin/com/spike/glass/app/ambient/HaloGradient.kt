@@ -152,7 +152,7 @@ internal object HaloTokens {
  * Octaves are fixed at 4 (token `maxOctaves`), each one a fixed tap count — no
  * loops over arrays, no allocation, no branching on uniforms beyond clamps.
  */
-internal const val HALO_AGSL = """
+internal val HALO_AGSL = """
     uniform float2 uResolution;
     uniform float  uTime;
     uniform float  uStrength;

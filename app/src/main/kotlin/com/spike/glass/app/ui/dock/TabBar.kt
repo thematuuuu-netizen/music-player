@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -231,7 +232,7 @@ private fun IconsOutsideLens(selection: TabSelection, atlas: GraphicsLayer) {
                         ),
                     )
                 }
-                androidx.compose.ui.graphics.drawscope.clipPath(path) { drawLayer(atlas) }
+                clipPath(path) { drawLayer(atlas) }
             },
     )
 }

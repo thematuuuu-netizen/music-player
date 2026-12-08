@@ -58,6 +58,9 @@ internal class BackdropBackend(
 
     override fun glassSource(): Modifier = Modifier.layerBackdrop(backdrop)
 
+    /** The one capture both capsules' QWEA0 material samples. */
+    override val sharedBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop get() = backdrop
+
     override fun dockSurface(spec: DockSurfaceSpec): Modifier {
         if (spec.blurRadius <= 0.dp) return Modifier.solidFill(spec.tint).topEdge(spec.edge)
         val tint = spec.tint

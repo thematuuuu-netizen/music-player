@@ -3,6 +3,7 @@ package com.spike.glass.app.ui.dock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import com.spike.glass.app.ui.glass.CapsuleGlassSpec
-import com.spike.glass.app.ui.glass.Qwea0Capsule
+import com.spike.glass.app.ui.glass.qwea0Capsule
 import com.spike.glass.app.ui.glass.Qwea0Values
 import androidx.compose.ui.unit.dp
 import com.spike.glass.app.data.CoverPool
@@ -93,7 +94,7 @@ fun GlassDock(
     ambient: com.spike.glass.app.ambient.AmbientState,
     ambientEnabled: Boolean,
     /** The ONE shared capture of the page behind the dock (set by the shell). */
-    sharedCapture: () -> android.graphics.Bitmap?,
+    sharedCapture: com.kyant.backdrop.backdrops.LayerBackdrop?,
     modifier: Modifier = Modifier,
 ) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -135,7 +136,7 @@ fun GlassDock(
  * One capsule surface, QWEA0 material.
  *
  * The material is a draw pass over the **one shared capture** (no per-capsule
- * capture): [Qwea0Capsule] samples the page capture supplied by
+ * capture): the QWEA0 pass samples the page capture supplied by
  * [captureProvider] and runs QWEA0's optic chain — SDF, cylindrical thickness,
  * refraction, dispersion, symmetric rim lobes, inner shadow. Both capsules use
  * it, at `capsuleHeightDp = 64`, so the resolved optics are identical.
@@ -147,10 +148,9 @@ fun GlassDock(
 @Composable
 private fun CapsuleSurface(
     runtime: GlassRuntime,
-    captureProvider: () -> android.graphics.Bitmap?,
+    captureProvider: com.kyant.backdrop.backdrops.LayerBackdrop?,
     modifier: Modifier,
 ) {
-    val density = LocalDensity.current.density
     val tier by runtime.tier
     val lensAllowed = runtime.paramsFor(tier).lens
     val shortSidePx = with(LocalDensity.current) { DockMetrics.CapsuleHeight.toPx() }
@@ -158,9 +158,17 @@ private fun CapsuleSurface(
     val spec = remember(material, lensAllowed) {
         CapsuleGlassSpec(material = material, lensEnabled = lensAllowed)
     }
-    // Sampled once per draw, not per capsule: both callers pass the same source.
-    val capture = captureProvider()
-    Qwea0Capsule(spec = spec, capture = capture, modifier = modifier)
+    Box(
+        modifier.then(
+            if (captureProvider != null) {
+                Modifier.qwea0Capsule(spec = spec, capture = captureProvider)
+            } else {
+                // No backdrop (Flat/Frosted backends): a real frosted fill, so
+                // the capsule is never a transparent hole (P-003).
+                Modifier.background(spec.tint.copy(alpha = 0.14f), PillShape)
+            },
+        ),
+    )
 }
 
 @Composable
@@ -171,7 +179,7 @@ private fun MiniPlayerCapsule(
     onExpand: () -> Unit,
     ambient: com.spike.glass.app.ambient.AmbientState,
     ambientEnabled: Boolean,
-    sharedCapture: () -> android.graphics.Bitmap?,
+    sharedCapture: com.kyant.backdrop.backdrops.LayerBackdrop?,
 ) {
     Box(
         Modifier
@@ -200,7 +208,7 @@ private fun TabBarCapsule(
     selected: AppTab?,
     showLabels: Boolean,
     onSelect: (AppTab) -> Unit,
-    sharedCapture: () -> android.graphics.Bitmap?,
+    sharedCapture: com.kyant.backdrop.backdrops.LayerBackdrop?,
 ) {
     Box(
         Modifier

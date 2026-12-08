@@ -79,6 +79,13 @@ interface GlassBackend {
     /** روی ظرف صفحه‌ها (یک بار) بگذار. پس‌زمینه صفحه باید «بعد از» این Modifier بیاید تا capture شود. */
     fun glassSource(): Modifier
 
+    /**
+     * The shared page capture this backend records, if it has one. The QWEA0
+     * capsule material samples this exact capture — it never records its own.
+     * `null` for backends that draw without a backdrop (Flat, Frosted).
+     */
+    val sharedBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop? get() = null
+
     /** پایه مشترک داک (مینی‌پلیر + تب‌بار). */
     fun dockSurface(spec: DockSurfaceSpec): Modifier
 
@@ -94,38 +101,6 @@ interface GlassBackend {
      * caller draw the atlas as a child over the active pill.
      */
     val pillRendersAtlas: Boolean get() = false
-}
-
-/**
- * The ONE shared backdrop capture of the page behind the floating layer.
- *
- * The shell records the page into [bitmap] once per content change (never per
- * capsule, never per frame). QWEA0's capsule material samples this bitmap; the
- * QWEA0 port therefore needs no capture of its own, which is the performance
- * law's "one shared capture" in code.
- *
- * Not Compose state on purpose: writing a bitmap into state would schedule
- * recomposition; consumers read it inside the draw phase only.
- */
-@Stable
-class SharedCapture {
-    @Volatile
-    var bitmap: android.graphics.Bitmap? = null
-        private set
-
-    /** Device-pixel rect of the page region currently in [bitmap]. */
-    @Volatile
-    var scale: Float = 1f
-        private set
-
-    fun publish(source: android.graphics.Bitmap, captureScale: Float) {
-        bitmap = source
-        scale = captureScale
-    }
-
-    fun release() {
-        bitmap = null
-    }
 }
 
 /**
