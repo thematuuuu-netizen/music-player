@@ -208,6 +208,7 @@ object ArtworkScrimTokens {
     const val SUBTEXT_ON_ART_ARGB: Long = 0xFFD9D9D4L
     const val SCRIM_TOP_ARGB: Long = 0x66000000L
     const val SCRIM_BOTTOM_ARGB: Long = 0xAA0A0A0CL
+    const val LYRICS_SCRIM_ARGB: Long = 0xAE0A0A0CL
     const val MODAL_DIM_ARGB: Long = 0x77000000L
 }
 

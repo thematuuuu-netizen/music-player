@@ -8,6 +8,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -26,6 +29,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import com.spike.glass.app.data.CoverLoader
@@ -50,6 +54,8 @@ import com.spike.glass.app.ui.DrawerAndSettingsPanel
 import com.spike.glass.app.ui.LibraryScreenHost
 import com.spike.glass.app.ui.LocalAppFontFamily
 import com.spike.glass.app.ui.LocalMotionStyle
+import com.spike.glass.app.ui.NowPlayingAudioSheet
+import com.spike.glass.app.ui.NowPlayingOverlay
 import com.spike.glass.app.ui.SearchOverlayPanel
 import com.spike.glass.app.ui.SongMoreActionsSheet
 import com.spike.glass.app.ui.TopRightPersistentChrome
@@ -167,6 +173,7 @@ private fun MusicPlayerRoot(
     var addToPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var changeCoverSong by remember { mutableStateOf<Song?>(null) }
     var addTracksPlaylistId by remember { mutableStateOf<String?>(null) }
+    var audioSettingsModalOpen by remember { mutableStateOf(false) }
 
     var bottomInsetDp by remember {
         mutableFloatStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
@@ -179,6 +186,20 @@ private fun MusicPlayerRoot(
     val loadedSong = player.currentSong
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
 
+    LaunchedEffect(loadedSong) {
+        if (loadedSong == null) {
+            nowPlayingOpen = false
+        }
+    }
+
+    val npTarget = if (nowPlayingOpen && loadedSong != null) 1f else 0f
+    val npStiffness = (if (nowPlayingOpen) 480f else 680f) / motionStyle.durationScale.coerceAtLeast(0.5f)
+    val npProgress by animateFloatAsState(
+        targetValue = npTarget,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.92f, stiffness = npStiffness),
+        label = "nowPlayingTransition",
+    )
+
     // Advance playback clock ONLY while actually playing (0 tickers at rest)
     LaunchedEffect(isPlaying, nowPlayingOpen, reduceMotion) {
         if (!isPlaying) return@LaunchedEffect
@@ -187,7 +208,7 @@ private fun MusicPlayerRoot(
             withFrameNanos { ns ->
                 val dtMs = if (lastNs == 0L) 16L else ((ns - lastNs) / 1_000_000L).coerceIn(0L, 200L)
                 lastNs = ns
-                val haloVisible = nowPlayingOpen && loadedSong != null &&
+                val haloVisible = npProgress > 0.01f && loadedSong != null &&
                     CoverLoader.resolvedCoverIndex(loadedSong, settings.songCoverOverrides) == null
                 player.stepClock(dtMs, isHaloVisible = haloVisible, reduceMotion = reduceMotion)
             }
@@ -208,11 +229,12 @@ private fun MusicPlayerRoot(
     }
 
     BackHandler(
-        enabled = actionSheetSong != null || addToPlaylistSong != null || changeCoverSong != null ||
-            addTracksPlaylistId != null || drawerSettingsOpen || searchOpen || nowPlayingOpen ||
-            detailRoute != DetailRoute.None,
+        enabled = audioSettingsModalOpen || actionSheetSong != null || addToPlaylistSong != null ||
+            changeCoverSong != null || addTracksPlaylistId != null || drawerSettingsOpen ||
+            searchOpen || nowPlayingOpen || detailRoute != DetailRoute.None,
     ) {
         when {
+            audioSettingsModalOpen -> audioSettingsModalOpen = false
             changeCoverSong != null -> changeCoverSong = null
             addToPlaylistSong != null -> addToPlaylistSong = null
             addTracksPlaylistId != null -> addTracksPlaylistId = null
@@ -239,156 +261,215 @@ private fun MusicPlayerRoot(
                 .fillMaxSize()
                 .background(Color(tokens.backgroundArgb)),
         ) {
-            // Layer 1: Opaque library/detail content captured once into sceneLayer
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(backdropState.scrollInvalidator)
-                    .captureGlassBackdrop(backdropState),
-            ) {
-                LibraryScreenHost(
-                    selectedTab = selectedTab,
-                    detailRoute = detailRoute,
-                    onOpenDetail = { detailRoute = it },
-                    onCloseDetail = { detailRoute = DetailRoute.None },
-                    songs = songs,
-                    albums = albums,
-                    artists = artists,
-                    playlists = settings.playlists,
-                    favoriteSongIds = settings.favoriteSongIds,
-                    coverOverrides = settings.songCoverOverrides,
-                    loadedSongId = loadedSong?.id,
-                    isPlaying = isPlaying,
-                    bottomInsetDp = bottomInsetDp,
-                    tokens = tokens,
-                    onPlaySong = { song, list ->
-                        val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-                        player.playQueue(list, idx)
-                    },
-                    onShuffleSongs = { list ->
-                        if (list.isNotEmpty()) {
-                            player.shuffleEnabled = true
-                            player.playQueue(list.shuffled(), 0)
-                        }
-                    },
-                    onToggleFavorite = { songId ->
-                        val next = if (songId in settings.favoriteSongIds) {
-                            settings.favoriteSongIds - songId
-                        } else {
-                            settings.favoriteSongIds + songId
-                        }
-                        prefsStore.setFavorites(next)
-                        settings = settings.copy(favoriteSongIds = next)
-                    },
-                    onOpenSongMore = { actionSheetSong = it },
-                    onCreatePlaylist = { name ->
-                        val newPl = UserPlaylist(
-                            id = "pl_${System.currentTimeMillis()}",
-                            name = name,
-                            songIds = emptyList(),
+            // Hide underlying chrome cleanly once Now Playing transition settles (prevents ghosting & idle glass passes)
+            if (npProgress < 0.99f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) },
+                ) {
+                    // Layer 1: Opaque library/detail content captured once into sceneLayer
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(backdropState.scrollInvalidator)
+                            .captureGlassBackdrop(backdropState),
+                    ) {
+                        LibraryScreenHost(
+                            selectedTab = selectedTab,
+                            detailRoute = detailRoute,
+                            onOpenDetail = { detailRoute = it },
+                            onCloseDetail = { detailRoute = DetailRoute.None },
+                            songs = songs,
+                            albums = albums,
+                            artists = artists,
+                            playlists = settings.playlists,
+                            favoriteSongIds = settings.favoriteSongIds,
+                            coverOverrides = settings.songCoverOverrides,
+                            loadedSongId = loadedSong?.id,
+                            isPlaying = isPlaying,
+                            bottomInsetDp = bottomInsetDp,
+                            tokens = tokens,
+                            onPlaySong = { song, list ->
+                                val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                player.playQueue(list, idx)
+                            },
+                            onShuffleSongs = { list ->
+                                if (list.isNotEmpty()) {
+                                    player.shuffleEnabled = true
+                                    player.playQueue(list.shuffled(), 0)
+                                }
+                            },
+                            onToggleFavorite = { songId ->
+                                val next = if (songId in settings.favoriteSongIds) {
+                                    settings.favoriteSongIds - songId
+                                } else {
+                                    settings.favoriteSongIds + songId
+                                }
+                                prefsStore.setFavorites(next)
+                                settings = settings.copy(favoriteSongIds = next)
+                            },
+                            onOpenSongMore = { actionSheetSong = it },
+                            onCreatePlaylist = { name ->
+                                val newPl = UserPlaylist(
+                                    id = "pl_${System.currentTimeMillis()}",
+                                    name = name,
+                                    songIds = emptyList(),
+                                )
+                                val next = listOf(newPl) + settings.playlists
+                                prefsStore.setPlaylists(next)
+                                settings = settings.copy(playlists = next)
+                            },
+                            onDeletePlaylist = { plId ->
+                                val next = settings.playlists.filterNot { it.id == plId }
+                                prefsStore.setPlaylists(next)
+                                settings = settings.copy(playlists = next)
+                            },
+                            onRemoveFromPlaylist = { plId, idx ->
+                                val next = PlaylistOperations.removeSongAt(settings.playlists, plId, idx)
+                                prefsStore.setPlaylists(next)
+                                settings = settings.copy(playlists = next)
+                            },
+                            onMovePlaylistSong = { plId, from, to ->
+                                val next = PlaylistOperations.moveSong(settings.playlists, plId, from, to)
+                                prefsStore.setPlaylists(next)
+                                settings = settings.copy(playlists = next)
+                            },
+                            onOpenAddTrackToPlaylist = { addTracksPlaylistId = it },
                         )
-                        val next = listOf(newPl) + settings.playlists
-                        prefsStore.setPlaylists(next)
-                        settings = settings.copy(playlists = next)
-                    },
-                    onDeletePlaylist = { plId ->
-                        val next = settings.playlists.filterNot { it.id == plId }
-                        prefsStore.setPlaylists(next)
-                        settings = settings.copy(playlists = next)
-                    },
-                    onRemoveFromPlaylist = { plId, idx ->
-                        val next = PlaylistOperations.removeSongAt(settings.playlists, plId, idx)
-                        prefsStore.setPlaylists(next)
-                        settings = settings.copy(playlists = next)
-                    },
-                    onMovePlaylistSong = { plId, from, to ->
-                        val next = PlaylistOperations.moveSong(settings.playlists, plId, from, to)
-                        prefsStore.setPlaylists(next)
-                        settings = settings.copy(playlists = next)
-                    },
-                    onOpenAddTrackToPlaylist = { addTracksPlaylistId = it },
-                )
+                    }
+
+                    if (searchOpen) {
+                        SearchOverlayPanel(
+                            songs = songs,
+                            albums = albums,
+                            artists = artists,
+                            playlists = settings.playlists,
+                            coverOverrides = settings.songCoverOverrides,
+                            favoriteSongIds = settings.favoriteSongIds,
+                            loadedSongId = loadedSong?.id,
+                            isPlaying = isPlaying,
+                            bottomInsetDp = bottomInsetDp,
+                            tokens = tokens,
+                            onDismiss = { searchOpen = false },
+                            onPlaySong = { song, list ->
+                                val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                                player.playQueue(list, idx)
+                            },
+                            onOpenAlbum = { detailRoute = DetailRoute.AlbumDetail(it.id) },
+                            onOpenArtist = { detailRoute = DetailRoute.ArtistDetail(it.id) },
+                            onOpenPlaylist = { detailRoute = DetailRoute.PlaylistDetail(it.id) },
+                            onToggleFavorite = { songId ->
+                                val next = if (songId in settings.favoriteSongIds) {
+                                    settings.favoriteSongIds - songId
+                                } else {
+                                    settings.favoriteSongIds + songId
+                                }
+                                prefsStore.setFavorites(next)
+                                settings = settings.copy(favoriteSongIds = next)
+                            },
+                            onOpenSongMore = { actionSheetSong = it },
+                        )
+                    }
+
+                    // Layer 2: Persistent top-right Search & Settings buttons on every screen
+                    if (!searchOpen) {
+                        TopRightPersistentChrome(
+                            onSearchClick = {
+                                searchOpen = true
+                                drawerSettingsOpen = false
+                            },
+                            onMenuClick = {
+                                drawerSettingsOpen = !drawerSettingsOpen
+                            },
+                            modifier = Modifier.align(Alignment.TopEnd),
+                        )
+                    }
+
+                    // Layer 3: Floating 6-tab capsule + dynamic mini-player capsule
+                    val progressFraction = if (player.durationMs > 0L) {
+                        (player.positionMs.toFloat() / player.durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    FloatingGlassDock(
+                        selectedTab = selectedTab,
+                        onTabSelected = { tab ->
+                            selectedTab = tab
+                            detailRoute = DetailRoute.None
+                            drawerSettingsOpen = false
+                            searchOpen = false
+                        },
+                        showTabLabels = settings.showTabLabels,
+                        miniPlayer = MiniPlayerDisplayState(
+                            song = loadedSong,
+                            playbackState = player.playbackState,
+                            resolvedCoverIndex = loadedSong?.let {
+                                CoverLoader.resolvedCoverIndex(it, settings.songCoverOverrides)
+                            },
+                            progressFraction = progressFraction,
+                        ),
+                        onTogglePlayPause = { player.togglePlayPause(songs) },
+                        onNextTrack = { player.skipNext() },
+                        onOpenNowPlaying = {
+                            if (loadedSong != null) nowPlayingOpen = true
+                        },
+                        onBottomInsetDpChanged = { bottomInsetDp = it },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
 
-            if (searchOpen) {
-                SearchOverlayPanel(
-                    songs = songs,
-                    albums = albums,
-                    artists = artists,
-                    playlists = settings.playlists,
-                    coverOverrides = settings.songCoverOverrides,
-                    favoriteSongIds = settings.favoriteSongIds,
-                    loadedSongId = loadedSong?.id,
-                    isPlaying = isPlaying,
-                    bottomInsetDp = bottomInsetDp,
+            // Phase 4: Full-screen Now Playing + Static Cover Ambient / Animated Halo + Synced Lyrics
+            if (npProgress > 0.001f && loadedSong != null) {
+                NowPlayingOverlay(
+                    song = loadedSong,
+                    resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, settings.songCoverOverrides),
+                    isFavorite = loadedSong.id in settings.favoriteSongIds,
+                    player = player,
+                    settings = settings,
+                    reduceMotion = reduceMotion,
                     tokens = tokens,
-                    onDismiss = { searchOpen = false },
-                    onPlaySong = { song, list ->
-                        val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-                        player.playQueue(list, idx)
-                    },
-                    onOpenAlbum = { detailRoute = DetailRoute.AlbumDetail(it.id) },
-                    onOpenArtist = { detailRoute = DetailRoute.ArtistDetail(it.id) },
-                    onOpenPlaylist = { detailRoute = DetailRoute.PlaylistDetail(it.id) },
-                    onToggleFavorite = { songId ->
-                        val next = if (songId in settings.favoriteSongIds) {
-                            settings.favoriteSongIds - songId
+                    transitionProgress = npProgress,
+                    onCollapse = { nowPlayingOpen = false },
+                    onToggleFavorite = {
+                        val next = if (loadedSong.id in settings.favoriteSongIds) {
+                            settings.favoriteSongIds - loadedSong.id
                         } else {
-                            settings.favoriteSongIds + songId
+                            settings.favoriteSongIds + loadedSong.id
                         }
                         prefsStore.setFavorites(next)
                         settings = settings.copy(favoriteSongIds = next)
                     },
-                    onOpenSongMore = { actionSheetSong = it },
-                )
-            }
-
-            // Layer 2: Persistent top-right Search & Settings buttons on every screen
-            if (!searchOpen && !nowPlayingOpen) {
-                TopRightPersistentChrome(
-                    onSearchClick = {
-                        searchOpen = true
-                        drawerSettingsOpen = false
+                    onOpenSongMore = { actionSheetSong = loadedSong },
+                    onSetSpeed = { sp ->
+                        prefsStore.setPlaybackSpeed(sp)
+                        player.setAudioSpeed(sp)
+                        settings = settings.copy(playbackSpeed = sp)
                     },
-                    onMenuClick = {
-                        drawerSettingsOpen = !drawerSettingsOpen
+                    onSetPitch = { pt ->
+                        prefsStore.setPlaybackPitch(pt)
+                        player.setAudioPitch(pt)
+                        settings = settings.copy(playbackPitch = pt)
                     },
-                    modifier = Modifier.align(Alignment.TopEnd),
-                )
-            }
-
-            // Layer 3: Floating 6-tab capsule + dynamic mini-player capsule
-            val progressFraction = if (player.durationMs > 0L) {
-                (player.positionMs.toFloat() / player.durationMs.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            if (!nowPlayingOpen) {
-                FloatingGlassDock(
-                    selectedTab = selectedTab,
-                    onTabSelected = { tab ->
-                        selectedTab = tab
-                        detailRoute = DetailRoute.None
-                        drawerSettingsOpen = false
-                        searchOpen = false
+                    onSetEqEnabled = { en ->
+                        prefsStore.setEqEnabled(en)
+                        player.setEqualizer(en, settings.eqBandsDb)
+                        settings = settings.copy(eqEnabled = en)
                     },
-                    showTabLabels = settings.showTabLabels,
-                    miniPlayer = MiniPlayerDisplayState(
-                        song = loadedSong,
-                        playbackState = player.playbackState,
-                        resolvedCoverIndex = loadedSong?.let {
-                            CoverLoader.resolvedCoverIndex(it, settings.songCoverOverrides)
-                        },
-                        progressFraction = progressFraction,
-                    ),
-                    onTogglePlayPause = { player.togglePlayPause(songs) },
-                    onNextTrack = { player.skipNext() },
-                    onOpenNowPlaying = {
-                        // Phase 4 connects full NowPlayingOverlay; toggle play/pause cleanly in Phase 3
-                        player.togglePlayPause(songs)
+                    onSetEqBands = { bands ->
+                        prefsStore.setEqBands(bands)
+                        player.setEqualizer(settings.eqEnabled, bands)
+                        settings = settings.copy(eqBandsDb = bands)
                     },
-                    onBottomInsetDpChanged = { bottomInsetDp = it },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onSetLyricsFontScale = { sc ->
+                        prefsStore.setLyricsFontScale(sc)
+                        settings = settings.copy(lyricsFontScale = sc)
+                    },
+                    onSetLyricsAnimStyle = { st ->
+                        prefsStore.setLyricsAnimStyle(st)
+                        settings = settings.copy(lyricsAnimStyleId = st)
+                    },
                 )
             }
 
@@ -485,13 +566,48 @@ private fun MusicPlayerRoot(
                     onShare = { AppThemeSupport.shareSong(context, song) },
                     onGoToAlbum = {
                         val album = albums.firstOrNull { it.title == song.album }
-                        if (album != null) detailRoute = DetailRoute.AlbumDetail(album.id)
+                        if (album != null) {
+                            nowPlayingOpen = false
+                            detailRoute = DetailRoute.AlbumDetail(album.id)
+                        }
                     },
                     onGoToArtist = {
                         val artist = artists.firstOrNull { it.name == song.artist }
-                        if (artist != null) detailRoute = DetailRoute.ArtistDetail(artist.id)
+                        if (artist != null) {
+                            nowPlayingOpen = false
+                            detailRoute = DetailRoute.ArtistDetail(artist.id)
+                        }
                     },
+                    onOpenAudioSettings = { audioSettingsModalOpen = true },
                     onDismiss = { actionSheetSong = null },
+                )
+            }
+
+            if (audioSettingsModalOpen) {
+                NowPlayingAudioSheet(
+                    settings = settings,
+                    tokens = tokens,
+                    onSetSpeed = { sp ->
+                        prefsStore.setPlaybackSpeed(sp)
+                        player.setAudioSpeed(sp)
+                        settings = settings.copy(playbackSpeed = sp)
+                    },
+                    onSetPitch = { pt ->
+                        prefsStore.setPlaybackPitch(pt)
+                        player.setAudioPitch(pt)
+                        settings = settings.copy(playbackPitch = pt)
+                    },
+                    onSetEqEnabled = { en ->
+                        prefsStore.setEqEnabled(en)
+                        player.setEqualizer(en, settings.eqBandsDb)
+                        settings = settings.copy(eqEnabled = en)
+                    },
+                    onSetEqBands = { bands ->
+                        prefsStore.setEqBands(bands)
+                        player.setEqualizer(settings.eqEnabled, bands)
+                        settings = settings.copy(eqBandsDb = bands)
+                    },
+                    onDismiss = { audioSettingsModalOpen = false },
                 )
             }
 

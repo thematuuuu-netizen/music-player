@@ -972,6 +972,7 @@ fun SongMoreActionsSheet(
     onShare: () -> Unit,
     onGoToAlbum: () -> Unit,
     onGoToArtist: () -> Unit,
+    onOpenAudioSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val font = LocalAppFontFamily.current
@@ -1013,17 +1014,20 @@ fun SongMoreActionsSheet(
             )
             Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
 
-            val rows = listOf(
-                "Play Now" to onPlayNow,
-                "Play Next" to onPlayNext,
-                "Add to Queue" to onAddToQueue,
-                (if (isFavorite) "Remove from Favorites" else "Add to Favorites") to onToggleFavorite,
-                "Add to Playlist..." to onAddToPlaylist,
-                "Change Cover Artwork..." to onChangeCover,
-                "Share Track" to onShare,
-                "Go to Album" to onGoToAlbum,
-                "Go to Artist" to onGoToArtist,
-            )
+            val rows = buildList {
+                add("Play Now" to onPlayNow)
+                add("Play Next" to onPlayNext)
+                add("Add to Queue" to onAddToQueue)
+                add((if (isFavorite) "Remove from Favorites" else "Add to Favorites") to onToggleFavorite)
+                add("Add to Playlist..." to onAddToPlaylist)
+                add("Change Cover Artwork..." to onChangeCover)
+                add("Share Track" to onShare)
+                if (onOpenAudioSettings != null) {
+                    add("Audio EQ, Pitch & Speed..." to onOpenAudioSettings)
+                }
+                add("Go to Album" to onGoToAlbum)
+                add("Go to Artist" to onGoToArtist)
+            }
             rows.forEach { (label, action) ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
