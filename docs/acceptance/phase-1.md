@@ -9,11 +9,16 @@
   `SyntheticLibrary.kt`, `AppIcons.kt`, and `CrashCapture.kt`.
 - `LiquidumSourceMap.kt` remains audit metadata only; it is not a product
   rendering implementation.
+- The Phase 1 launch shell centers `Music Player` at 24sp Medium. Light theme:
+  `#E9E9E6` background / `#262625` text; night theme: `#1F1F1D` background /
+  `#F2F2EF` text. The launch window and Compose root use the same background
+  resource. Recheck on the phone after CI build.
 - Exactly one launcher activity and one `applicationId` remain; release has an
   `arm64-v8a` ABI filter and CI's `:app:assembleRelease` succeeds. Inspect the
   uploaded APK bytes for APK count, package ID, and native ABI entries before
-  marking the one-app/release check complete. The current artifact is not yet
-  accessible from this sandbox.
+  marking the one-app/release check complete. The sandbox's one retry on the
+  current artifact returned EOF from the artifact-storage host, so inspection
+  is still pending.
 - `:design` remains available to the existing test-design workflow, but does
   not contain legacy product code or depend on the removed glass libraries.
 - `scripts/check-pitfalls.sh 1` passes.

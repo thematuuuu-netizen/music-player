@@ -5,7 +5,8 @@ Native Android music-player rebuild for the POCO X6 Pro acceptance device.
 ## Status
 
 Phase 0 source audit is complete. Phase 1 is the clean rebuild boundary; the
-product UI is intentionally not present yet. The retained source is limited to
+product UI is intentionally not present yet. The launch shell displays only
+“Music Player” on a neutral theme background. The retained source is limited to
 the launch/crash-capture shell, the deterministic synthetic library, the custom
 vector icon set, protected cover assets, and the Phase 0 Liquidum source map.
 See [`BUILD_CHECKLIST.md`](BUILD_CHECKLIST.md) for the ordered rebuild and
