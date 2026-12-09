@@ -9,7 +9,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -103,15 +103,13 @@ fun Modifier.captureGlassBackdrop(state: GlassBackdropState): Modifier =
         .onGloballyPositioned { coords ->
             state.scenePositionInRoot = coords.positionInRoot()
         }
-        .drawWithCache {
-            onDrawWithContent {
-                @Suppress("UNUSED_VARIABLE")
-                val tick = state.sceneDrawTick.intValue
-                state.sceneLayer.record {
-                    drawContent()
-                }
-                drawLayer(state.sceneLayer)
+        .drawWithContent {
+            @Suppress("UNUSED_VARIABLE")
+            val tick = state.sceneDrawTick.intValue
+            state.sceneLayer.record {
+                this@drawWithContent.drawContent()
             }
+            drawLayer(state.sceneLayer)
         }
 
 /** Shared non-shader Liquidum matte fallback capsule (Frame 1, SW canvas, or API < 31). */

@@ -197,6 +197,7 @@ class SwitchPhysics(initialChecked: Boolean = false) {
     private var pressStartSeconds: Double = 0.0
     private var holdLiftUntil: Double = Double.NEGATIVE_INFINITY
     private var nowSeconds: Double = 0.0
+    private var hasClockSample: Boolean = false
     private var dragStartThumbPos: Double = 0.0
     private var dragAccumDxDp: Double = 0.0
     private var rubberOffsetDp: Double = 0.0
@@ -217,6 +218,7 @@ class SwitchPhysics(initialChecked: Boolean = false) {
     }
 
     fun pointerDown(nowSec: Double) {
+        hasClockSample = true
         nowSeconds = nowSec
         pressedDown = true
         dragging = false
@@ -233,6 +235,7 @@ class SwitchPhysics(initialChecked: Boolean = false) {
     }
 
     fun dragBy(dxDp: Double, nowSec: Double) {
+        hasClockSample = true
         nowSeconds = nowSec
         if (!pressedDown) return
         dragAccumDxDp += dxDp
@@ -250,6 +253,7 @@ class SwitchPhysics(initialChecked: Boolean = false) {
     }
 
     fun pointerUp(nowSec: Double): Boolean {
+        hasClockSample = true
         nowSeconds = nowSec
         val wasDragging = dragging
         pressedDown = false
@@ -267,6 +271,7 @@ class SwitchPhysics(initialChecked: Boolean = false) {
     }
 
     fun pointerCancel(nowSec: Double) {
+        hasClockSample = true
         nowSeconds = nowSec
         pressedDown = false
         dragging = false
@@ -277,7 +282,8 @@ class SwitchPhysics(initialChecked: Boolean = false) {
     }
 
     fun tick(nowSec: Double): Boolean {
-        val dt = if (nowSeconds == 0.0) 0.0 else (nowSec - nowSeconds).coerceIn(0.0, 0.1)
+        val dt = if (!hasClockSample) 0.0 else (nowSec - nowSeconds).coerceIn(0.0, 0.1)
+        hasClockSample = true
         nowSeconds = nowSec
 
         val shouldLift = !reduceMotion && (pressedDown || nowSec < holdLiftUntil)
