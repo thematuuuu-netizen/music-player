@@ -57,7 +57,7 @@ class TabBarPhysics(
     private val growthSpring = GlassSpring.physical(631.654682, 50.265482, tolerance = 1e-4)
     private val flex = LensFlex(driftPerState = FLEX_DRIFT_DP)
     private val pressSpring = GlassSpring(PRESS_RISE_R, PRESS_RISE_Z, tolerance = 1e-3)
-    private val spreadSpring = GlassSpring(SPREAD_R, SPREAD_Z, tolerance = 1e-3)
+    private val spreadSpring = GlassSpring(SPREAD_R, SPREAD_Z, initialValue = 3.0, tolerance = 1e-3)
 
     private val allSprings: List<GlassSpring>
         get() = listOf(

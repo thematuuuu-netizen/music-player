@@ -20,7 +20,7 @@ class GlassPressPhysics(
 
     private val swellSpring = GlassSpring.physical(541.54, 29.09, initialValue = 1.0, tolerance = 1e-4)
     private val pressSpring = GlassSpring(0.095, 1.0, tolerance = 1e-3)
-    private val spreadSpring = GlassSpring(0.53, 0.96, tolerance = 1e-3)
+    private val spreadSpring = GlassSpring(0.53, 0.96, initialValue = 3.0, tolerance = 1e-3)
     private val stretchSpring = GlassSpring(0.4, 0.375, tolerance = 1e-4)
     private val driftXSpring = GlassSpring(0.4, 0.375, tolerance = 1e-2)
     private val driftYSpring = GlassSpring(0.4, 0.375, tolerance = 1e-2)
