@@ -41,15 +41,14 @@ class KnownBugsAndPerformanceGuardTest {
             .flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
         assertTrue(mainKtFiles.isNotEmpty())
 
-        val sourceViolations = mainKtFiles.flatMap { file ->
-            ShaderSourceGuard.scanSource(file.name, file.readText())
-        }
+        val sourceMap = mainKtFiles.associate { it.invariantSeparatorsPath to it.readText() }
+        val sourceViolations = ShaderSourceGuard.scanSources(sourceMap)
         assertTrue(sourceViolations.isEmpty(), "ShaderSourceGuard violations: $sourceViolations")
 
         // §2 Self-test: AGSL validator must catch legacy `float2 half =` keyword error and pass all 6 production shaders
-        assertTrue(AgslValidator.validate("half4 main(float2 c) { float2 half = c; return half4(0); }").isNotEmpty())
-        AgslShaders.allShaders().forEach { (name, src) ->
-            val errors = AgslValidator.validate(src)
+        assertTrue(AgslValidator.validate("bad", "half4 main(float2 c) { float2 half = c; return half4(0); }").isNotEmpty())
+        AgslShaders.allShaders.forEach { (name, src) ->
+            val errors = AgslValidator.validate(name, src)
             assertTrue(errors.isEmpty(), "AGSL error in $name: $errors")
         }
 
@@ -85,9 +84,9 @@ class KnownBugsAndPerformanceGuardTest {
         val reducedOptics = GlassOptics.forDimensions(62.0, 62.0, reduceTransparency = true)
         assertTrue(normalOptics.heavySigmaDp > 0.0)
         assertTrue(LensOptics.TAB_BAR.warpDp > 0.0)
-        assertTrue(reducedOptics.heavySigmaDp <= normalOptics.heavySigmaDp)
+        assertEquals(GlassOptics.REDUCE_TRANSPARENCY_SIGMA_DP, reducedOptics.heavySigmaDp)
         val app = GlassAppearance(initialDark = false, heightDp = 62.0)
-        app.setReduceTransparency(true)
+        app.reduceTransparency = true
         assertEquals(0f, app.snapshot().refraction)
     }
 
@@ -124,7 +123,13 @@ class KnownBugsAndPerformanceGuardTest {
             assertTrue(deltaPct <= 0.0205f, "Frame step $deltaPct exceeded 2% anti-flash cap")
             prevMult = mult
         }
-        assertEquals(1.3f, tracker.stepAnalysisFrame(isPlaying = true, reduceMotion = true))
+        repeat(10) {
+            val settle = tracker.stepAnalysisFrame(isPlaying = true, reduceMotion = true)
+            val deltaPct = kotlin.math.abs(settle - prevMult) / 1.3f
+            assertTrue(deltaPct <= 0.0205f, "Settle step $deltaPct exceeded 2% anti-flash cap")
+            prevMult = settle
+        }
+        assertTrue(kotlin.math.abs(prevMult - 1.3f) < 1e-4f, "Expected bass brightness to settle back to 1.3f, got $prevMult")
 
         // §7 MainActivity must NOT unconditionally invalidate shared backdrop via SideEffect on every recomposition
         val mainActivity = File(repoRoot(), "app/src/main/kotlin/com/spike/glass/app/MainActivity.kt").readText()
