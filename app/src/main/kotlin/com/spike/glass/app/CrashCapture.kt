@@ -42,6 +42,14 @@ object CrashCapture {
     @Volatile
     private var installed = false
 
+    @Volatile
+    var lastPhase: String = "init"
+        private set
+
+    fun recordPhase(phase: String) {
+        lastPhase = phase
+    }
+
     /** Installs the handler once per process. Safe to call twice. */
     fun install(context: Context) {
         if (installed) return
@@ -62,6 +70,7 @@ object CrashCapture {
             PrintWriter(sw).use { pw ->
                 pw.println("time: ${timestamp()}")
                 pw.println("thread: ${thread.name}")
+                pw.println("phase: $lastPhase")
                 pw.println("device: ${Build.MANUFACTURER} ${Build.MODEL} / API ${Build.VERSION.SDK_INT}")
                 pw.println("app: ${BuildConfigFields.VERSION_NAME} (${BuildConfigFields.VERSION_CODE})")
                 pw.println()

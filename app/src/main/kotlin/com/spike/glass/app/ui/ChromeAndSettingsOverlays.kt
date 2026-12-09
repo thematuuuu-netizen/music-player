@@ -806,7 +806,7 @@ fun SettingsSwitchRow(
         LiquidumSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            contentDescription = title,
+            labelDescription = title,
         )
     }
 }
