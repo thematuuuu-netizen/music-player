@@ -11,9 +11,10 @@ vector icon set, protected cover assets, and the Phase 0 Liquidum source map.
 See [`BUILD_CHECKLIST.md`](BUILD_CHECKLIST.md) for the ordered rebuild and
 verification status.
 
-The installed package is `com.spike.glass`. CI builds the single `:app`
-release APK for `arm64-v8a`; `:design` remains only as the existing test-design
-workflow entry point until the new glass core is added.
+The package is configured as `com.spike.glass`; release has one app module and
+an `arm64-v8a` NDK ABI filter. CI assembles the release artifact, but its APK
+bytes have not yet been inspected. `:design` remains only as the existing
+test-design workflow entry point until the new glass core is added.
 
 ## Project rules
 
