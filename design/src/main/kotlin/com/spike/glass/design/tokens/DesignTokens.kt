@@ -42,11 +42,18 @@ object DesignTokens {
     val spacingDp: IntArray = intArrayOf(4, 8, 16, 24, 32, 48, 64)
     const val SPACE_XS_DP: Float = 4f
     const val SPACE_SM_DP: Float = 8f
+    const val SPACE_SM_MD_DP: Float = 12f
     const val SPACE_MD_DP: Float = 16f
+    const val SPACE_MD_LG_DP: Float = 20f
     const val SPACE_LG_DP: Float = 24f
     const val SPACE_XL_DP: Float = 32f
     const val SPACE_2XL_DP: Float = 48f
     const val SPACE_3XL_DP: Float = 64f
+
+    // Corner radius scale (concentric ratios aligned with spacing & Liquidum capsule proportions)
+    const val RADIUS_SM_DP: Float = 12f
+    const val RADIUS_MD_DP: Float = 16f
+    const val RADIUS_LG_DP: Float = 24f
 
     // Typography scale (`design-tokens.json`)
     val typeSp: IntArray = intArrayOf(12, 14, 16, 18, 20, 24, 30, 36)
@@ -64,6 +71,72 @@ enum class GlassTab(val label: String) {
     SONGS("Songs"),
     PLAYLISTS("Playlists"),
     FAVORITES("Favorites"),
+}
+
+/** Whole-app font selection (`§5`: Settings -> Appearance -> Whole-app font). */
+enum class AppFontChoice(val id: String, val label: String) {
+    SANS("sans", "Modern Sans"),
+    SERIF("serif", "Editorial Serif"),
+    MONO("mono", "Studio Mono"),
+    DEFAULT("system", "System Default"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): AppFontChoice =
+            entries.firstOrNull { it.id == id } ?: SANS
+    }
+}
+
+/** Varied motion profiles (`§5`: varied animations while keeping Liquidum core glass springs). */
+enum class MotionStyleChoice(val id: String, val label: String, val durationScale: Float) {
+    LIQUIDUM("liquidum", "Liquidum Spring", 1.0f),
+    GENTLE("gentle", "Gentle Glide", 1.25f),
+    CRISP("crisp", "Crisp Snap", 0.72f),
+    ;
+
+    companion object {
+        fun fromId(id: String?): MotionStyleChoice =
+            entries.firstOrNull { it.id == id } ?: LIQUIDUM
+    }
+}
+
+enum class RepeatMode {
+    OFF,
+    ALL,
+    ONE,
+    ;
+
+    fun next(): RepeatMode = when (this) {
+        OFF -> ALL
+        ALL -> ONE
+        ONE -> OFF
+    }
+}
+
+enum class LyricsAnimStyle(val id: String, val label: String) {
+    SMOOTH_GLIDE("glide", "Smooth Glide"),
+    LINE_SNAP("snap", "Line Snap"),
+    MINIMAL("minimal", "Minimal"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): LyricsAnimStyle =
+            entries.firstOrNull { it.id == id } ?: SMOOTH_GLIDE
+    }
+}
+
+enum class EqPreset(val id: String, val label: String, val bandsDb: List<Float>) {
+    FLAT("flat", "Flat", listOf(0f, 0f, 0f, 0f, 0f)),
+    BASS_BOOST("bass", "Bass Boost", listOf(6.5f, 3.5f, 0f, -1f, 0.5f)),
+    VOCAL("vocal", "Vocal", listOf(-2f, 1f, 4.5f, 3.5f, 1f)),
+    WARM("warm", "Warm", listOf(4f, 2.5f, 0f, -2.5f, -4f)),
+    BRIGHT("bright", "Bright", listOf(-1f, 0f, 1.5f, 4.5f, 6f)),
+    ;
+
+    companion object {
+        val bandFrequenciesHz: IntArray = intArrayOf(60, 230, 910, 3600, 14000)
+        val bandLabels: List<String> = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
+    }
 }
 
 /** Curated theme accent palettes (Phase 2 seed; persisted & selectable in Phase 3 Settings). */
@@ -127,6 +200,15 @@ object AppColorPalettes {
             )
         }
     }
+}
+
+/** Contrast-checked dark-backdrop scrim & artwork-overlay ink tokens (`P-015` clean). */
+object ArtworkScrimTokens {
+    const val TEXT_ON_ART_ARGB: Long = 0xFFF7F7F4L
+    const val SUBTEXT_ON_ART_ARGB: Long = 0xFFD9D9D4L
+    const val SCRIM_TOP_ARGB: Long = 0x66000000L
+    const val SCRIM_BOTTOM_ARGB: Long = 0xAA0A0A0CL
+    const val MODAL_DIM_ARGB: Long = 0x77000000L
 }
 
 /** Deterministic Halo §6 parameters from `docs/specs/design-tokens.json`. */

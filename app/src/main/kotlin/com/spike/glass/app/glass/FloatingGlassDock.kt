@@ -39,7 +39,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.icons.AppIcons
+import com.spike.glass.app.ui.LocalAppFontFamily
 import com.spike.glass.design.glass.ShaderRenderMode
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.optics.GlassOptics
@@ -77,13 +80,17 @@ import com.spike.glass.design.optics.LensOptics
 import com.spike.glass.design.physics.MiniPlayerVisibilityPhysics
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.physics.TabBarPhysics
+import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
+import com.spike.glass.design.tokens.HaloConfig
 import kotlin.math.ceil
 
 data class MiniPlayerDisplayState(
     val song: Song?,
     val playbackState: PlaybackUiState,
+    val resolvedCoverIndex: Int? = song?.coverIndex,
+    val progressFraction: Float = 0f,
 ) {
     val isPlaying: Boolean get() = playbackState == PlaybackUiState.PLAYING
     val hasLoadedTrack: Boolean get() = song != null
@@ -119,11 +126,12 @@ fun FloatingGlassDock(
 
     val reduceMotion = themeEnv?.reduceMotion ?: false
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
-    val tokens = themeEnv?.tokens
+    val resolvedTokens = themeEnv?.tokens ?: AppColorPalettes.tokensFor(false)
     val fallbackAppearance = remember { GlassAppearance(initialDark = false, heightDp = DesignTokens.CAPSULE_HEIGHT_DP.toDouble()) }
     val appearance = themeEnv?.appearance ?: fallbackAppearance
     val snap = themeEnv?.appearanceSnapshot ?: appearance.snapshot()
-    val accentColor = tokens?.let { Color(it.accentArgb) } ?: Color(0xFF007AFF)
+    val accentColor = Color(resolvedTokens.accentArgb)
+    val appFont = LocalAppFontFamily.current
 
     val tabs = GlassTab.entries
     val tabPhysics = remember { TabBarPhysics(count = tabs.size, initialSelectedIndex = selectedTab.ordinal) }
@@ -261,6 +269,7 @@ fun FloatingGlassDock(
                 val pxPerDp = density.density
                 val iconSizePx = DesignTokens.TAB_ICON_SIZE_DP * pxPerDp
                 val labelStyle = TextStyle(
+                    fontFamily = appFont,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.1.sp,
@@ -508,12 +517,19 @@ fun FloatingGlassDock(
             if (isMiniMounted) {
                 val displaySong = lastRetainedSong
                 if (displaySong != null) {
-                    val textPrimary = if (snap.isDark) Color(0xFFF2F2EF) else Color(0xFF1E1E1C)
-                    val textSecondary = if (snap.isDark) Color(0xFFB8B8B2) else Color(0xFF555550)
-                    val coverBitmap = remember(displaySong.coverIndex) {
-                        displaySong.coverIndex?.let { CoverLoader.loadBitmap(context, it, 192) }
+                    val activeTokens = AppColorPalettes.tokensFor(snap.isDark)
+                    val textPrimary = Color(themeEnv?.tokens?.textPrimaryArgb ?: activeTokens.textPrimaryArgb)
+                    val textSecondary = Color(themeEnv?.tokens?.textSecondaryArgb ?: activeTokens.textSecondaryArgb)
+                    val dividerTrack = Color(themeEnv?.tokens?.dividerArgb ?: activeTokens.dividerArgb)
+                    val coverIdx = if (miniPlayer.song?.id == displaySong.id) {
+                        miniPlayer.resolvedCoverIndex
+                    } else {
+                        displaySong.coverIndex
                     }
-                    val fallbackGrad = remember(displaySong.id) { CoverLoader.coverlessGradient(displaySong.id) }
+                    val coverBitmap = remember(coverIdx) {
+                        coverIdx?.let { CoverLoader.loadBitmap(context, it, 128) }
+                    }
+                    val haloCfg = remember { HaloConfig() }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -547,11 +563,19 @@ fun FloatingGlassDock(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
+                                // Coverless mini-player shows the Halo palette inside the 52dp circle (`§5`)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .background(
-                                            Brush.linearGradient(listOf(fallbackGrad.first, fallbackGrad.second)),
+                                            Brush.sweepGradient(
+                                                listOf(
+                                                    Color(haloCfg.color0Argb),
+                                                    Color(haloCfg.color1Argb),
+                                                    Color(haloCfg.color2Argb),
+                                                    Color(haloCfg.color0Argb),
+                                                ),
+                                            ),
                                         ),
                                 )
                             }
@@ -568,6 +592,7 @@ fun FloatingGlassDock(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(
+                                    fontFamily = appFont,
                                     color = textPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -578,6 +603,7 @@ fun FloatingGlassDock(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(
+                                    fontFamily = appFont,
                                     color = textSecondary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Normal,
@@ -585,6 +611,7 @@ fun FloatingGlassDock(
                             )
                         }
 
+                        val clampedProgress = miniPlayer.progressFraction.coerceIn(0f, 1f)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -596,11 +623,30 @@ fun FloatingGlassDock(
                                 }
                                 .clickable(onClick = onTogglePlayPause),
                         ) {
+                            Canvas(modifier = Modifier.size(36.dp)) {
+                                val strokePx = 2.2.dp.toPx()
+                                drawArc(
+                                    color = dividerTrack.copy(alpha = 0.55f),
+                                    startAngle = -90f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                                )
+                                if (clampedProgress > 0.002f) {
+                                    drawArc(
+                                        color = accentColor,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * clampedProgress,
+                                        useCenter = false,
+                                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                                    )
+                                }
+                            }
                             Image(
                                 imageVector = if (miniPlayer.isPlaying) AppIcons.Pause else AppIcons.Play,
                                 contentDescription = null,
                                 colorFilter = ColorFilter.tint(textPrimary),
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
 

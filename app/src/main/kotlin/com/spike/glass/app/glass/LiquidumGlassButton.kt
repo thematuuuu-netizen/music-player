@@ -45,6 +45,7 @@ import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.optics.GlassAppearanceSnapshot
 import com.spike.glass.design.optics.GlassOptics
 import com.spike.glass.design.physics.GlassPressPhysics
+import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import kotlin.math.ceil
 import kotlin.math.min
@@ -151,7 +152,7 @@ fun LiquidumGlassButton(
                             val hit = change != null &&
                                 change.position.x in -12f..(size.width + 12f) &&
                                 change.position.y in -12f..(size.height + 12f)
-                            if (hit && change?.changedToUp() == true) {
+                            if (hit && change.changedToUp()) {
                                 currentOnClick()
                             }
                             break
@@ -259,7 +260,7 @@ fun LiquidumGlassButton(
 
             // Crisp vector icon centered on top (never clipped or baked into a bitmap atlas)
             val iconPx = iconSize.toPx() * (1f + 0.08f * (pressPhysics.scaleX - 1f)).coerceIn(0.95f, 1.15f)
-            val iconColor = (tintOverride ?: if (snap.isDark) Color(0xFFF2F2EF) else Color(0xFF1E1E1C))
+            val iconColor = (tintOverride ?: Color(AppColorPalettes.tokensFor(snap.isDark).textPrimaryArgb))
                 .copy(alpha = if (enabled) 1f else 0.5f)
             val iconLeft = size.width * 0.5f + driftX - iconPx * 0.5f
             val iconTop = size.height * 0.5f + driftY - iconPx * 0.5f
