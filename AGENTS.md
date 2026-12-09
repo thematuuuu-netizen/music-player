@@ -106,3 +106,22 @@ Before asking the user to test, run every automated check yourself:
 benchmark p95 frame time, contrast calculation, golden screenshots
 where the toolchain allows. Report numbers, not adjectives. The
 user's phone is the final visual acceptance, not the first test.
+
+## 7. Library API verification (Context7)
+
+Before writing code against any library API (Jetpack Compose, AndroidX,
+Kotlin, Media3/ExoPlayer, AGSL/RuntimeShader, and Gradle), look up current
+documentation via Context7 (`https://github.com/upstash/context7`, e.g.
+`npx ctx7 setup` / `ctx7` CLI when reachable in the environment) or official
+documentation when Context7 cannot be reached in the environment (and state
+that inability in the report). Never guess an API signature, parameter, or
+version from memory. Always check against the exact library versions pinned
+in `gradle/libs.versions.toml` rather than assuming latest APIs, and record
+in each phase report which APIs were verified through Context7 or official
+docs.
+
+Boundaries: Context7 is for library API facts only. It never overrides the
+pinned `mohamedalsamrai/liquidum` source for glass/motion, never overrides
+§5/§6 product/gradient numbers, and is not a justification to upgrade or add
+dependencies (any dependency or version change requires explicit justification
+in the phase report).
