@@ -29,6 +29,27 @@ session was assigned.
    accepted arena branch is merged into `main`, this file comes with
    the merge unchanged.
 
+## Current base warning (2026-12-09)
+
+The code on `main` is still the old, rejected 2026-12-07 glass spike
+(Haze/Backdrop variants, benchmark module, uncompiled-on-paper
+skeleton). It is NOT the product and NOT a valid session base. The
+live rebuild is on the arena branch named in the task prompt
+(currently `arena/68af2179-music-player`, based on `74abeae`).
+`main` currently serves only as the canonical home of this rules file.
+After the rebuild phase is phone-accepted, the accepted arena branch
+is merged into `main` (rule 9) and `main` becomes the real base; the
+old spike remains reachable in git history, so no archive branch is
+kept. Until that merge, any session that finds itself based on
+`main`'s old code must stop at the hard gate and report — that is the
+wrong-base failure this system already paid for twice.
+
+Local compile checks: if the agent environment actually has a working
+Gradle/Kotlin toolchain, run a compile check before pushing and report
+its output. If it does not (no wrapper, no Gradle), say so once and
+let CI compile — never fake a local check, and never build on Muse's
+VM. CI remains the APK builder; the phone remains acceptance.
+
 ## Accepted rules (2026-12-09)
 
 1. **Honest self-QA.** Never claim a visual side-by-side comparison
