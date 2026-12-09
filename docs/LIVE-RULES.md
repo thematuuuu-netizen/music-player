@@ -109,6 +109,16 @@ VM. CI remains the APK builder; the phone remains acceptance.
     environment, record the failure once and use official docs.
     Never burn turns retrying, never guess an API signature.
 
+12. **One live branch only (user order, 2026-12-09).** This repo keeps
+    exactly two branches: `main` (canonical rules home, later the real
+    base after merge) and ONE live arena branch the current coding
+    session pushes to. Arena assigns a new branch per session, so when
+    a new session/branch starts, the previous arena branch is deleted
+    once its tip is contained in the new branch or merged into `main`.
+    Old arena branches are never kept "just in case" — git history
+    preserves the commits. Muse verifies the branch list after every
+    cleanup and reports the remaining branches as evidence.
+
 ## Rejected suggestions — do not reintroduce
 
 - Hard-stop after Phase 2 waiting for the phone test. The user ordered
