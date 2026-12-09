@@ -35,6 +35,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":design"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.runtime)
     implementation(libs.androidx.compose.foundation)
