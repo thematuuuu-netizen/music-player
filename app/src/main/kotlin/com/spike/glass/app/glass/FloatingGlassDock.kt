@@ -90,7 +90,6 @@ data class MiniPlayerDisplayState(
     val song: Song?,
     val playbackState: PlaybackUiState,
     val resolvedCoverIndex: Int? = song?.coverIndex,
-    val progressFraction: Float = 0f,
 ) {
     val isPlaying: Boolean get() = playbackState == PlaybackUiState.PLAYING
     val hasLoadedTrack: Boolean get() = song != null
@@ -110,6 +109,7 @@ fun FloatingGlassDock(
     onTabSelected: (GlassTab) -> Unit,
     showTabLabels: Boolean,
     miniPlayer: MiniPlayerDisplayState,
+    progressProvider: () -> Float,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
@@ -223,6 +223,17 @@ fun FloatingGlassDock(
     }
     val vectorPainters = tabIcons.map { rememberVectorPainter(it) }
     val textMeasurer = rememberTextMeasurer()
+    val tabLabelStyle = remember(appFont) {
+        TextStyle(
+            fontFamily = appFont,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.1.sp,
+        )
+    }
+    val measuredTabLabels = remember(showTabLabels, tabLabelStyle) {
+        if (showTabLabels) tabs.map { textMeasurer.measure(it.label, style = tabLabelStyle) } else emptyList()
+    }
 
     val isMiniMounted = miniPhysics.isMounted && lastRetainedSong != null
     val stackHeightDp = if (isMiniMounted) {
@@ -268,12 +279,6 @@ fun FloatingGlassDock(
             fun DrawScope.drawTabForeground(offsetX: Float, offsetY: Float) {
                 val pxPerDp = density.density
                 val iconSizePx = DesignTokens.TAB_ICON_SIZE_DP * pxPerDp
-                val labelStyle = TextStyle(
-                    fontFamily = appFont,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.1.sp,
-                )
                 for (i in tabs.indices) {
                     val isSel = i == tabPhysics.selectedIndex
                     val color = tabIconColor(snap, isSel, accentColor)
@@ -301,8 +306,8 @@ fun FloatingGlassDock(
                         }
                     }
 
-                    if (showTabLabels) {
-                        val measured = textMeasurer.measure(tabs[i].label, style = labelStyle)
+                    if (showTabLabels && i < measuredTabLabels.size) {
+                        val measured = measuredTabLabels[i]
                         val lyDp = DesignTokens.CAPSULE_HEIGHT_DP / 2.0 + tabPhysics.platterDriftY +
                             (DesignTokens.TAB_LABEL_TOP_DP - DesignTokens.CAPSULE_HEIGHT_DP / 2.0) * tabPhysics.platterScaleY
                         val textTop = offsetY + (lyDp * pxPerDp).toFloat()
@@ -611,7 +616,6 @@ fun FloatingGlassDock(
                             )
                         }
 
-                        val clampedProgress = miniPlayer.progressFraction.coerceIn(0f, 1f)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -625,6 +629,7 @@ fun FloatingGlassDock(
                         ) {
                             Canvas(modifier = Modifier.size(36.dp)) {
                                 val strokePx = 2.2.dp.toPx()
+                                val clampedProgress = progressProvider().coerceIn(0f, 1f)
                                 drawArc(
                                     color = dividerTrack.copy(alpha = 0.55f),
                                     startAngle = -90f,

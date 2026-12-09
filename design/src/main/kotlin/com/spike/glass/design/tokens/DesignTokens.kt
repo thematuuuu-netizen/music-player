@@ -212,6 +212,14 @@ object ArtworkScrimTokens {
     const val MODAL_DIM_ARGB: Long = 0x77000000L
 }
 
+/** Non-shader Frame-1 / software-canvas matte glass tokens (`KNOWN-BUGS §1`, `P-015`). */
+object GlassMatteTokens {
+    const val MATTE_FILL_DARK_ARGB: Long = 0xFF282828L
+    const val MATTE_FILL_LIGHT_ARGB: Long = 0xFFF6F6F3L
+    const val TAB_INK_DARK_ARGB: Long = 0xFFF2F2EFL
+    const val TAB_INK_LIGHT_ARGB: Long = 0xFF262625L
+}
+
 /** Deterministic Halo §6 parameters from `docs/specs/design-tokens.json`. */
 data class HaloConfig(
     val uStrength: Float = 2.4f,

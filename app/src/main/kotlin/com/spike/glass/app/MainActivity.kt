@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -201,16 +200,14 @@ private fun MusicPlayerRoot(
     )
 
     // Advance playback clock ONLY while actually playing (0 tickers at rest)
-    LaunchedEffect(isPlaying, nowPlayingOpen, reduceMotion) {
+    LaunchedEffect(isPlaying) {
         if (!isPlaying) return@LaunchedEffect
         var lastNs = 0L
         while (isPlaying) {
             withFrameNanos { ns ->
                 val dtMs = if (lastNs == 0L) 16L else ((ns - lastNs) / 1_000_000L).coerceIn(0L, 200L)
                 lastNs = ns
-                val haloVisible = npProgress > 0.01f && loadedSong != null &&
-                    CoverLoader.resolvedCoverIndex(loadedSong, settings.songCoverOverrides) == null
-                player.stepClock(dtMs, isHaloVisible = haloVisible, reduceMotion = reduceMotion)
+                player.stepClock(dtMs)
             }
         }
     }
@@ -246,7 +243,16 @@ private fun MusicPlayerRoot(
         }
     }
 
-    SideEffect {
+    // Invalidate shared scene backdrop ONLY when visible scene state changes (never per playback tick)
+    LaunchedEffect(
+        selectedTab,
+        detailRoute,
+        searchOpen,
+        drawerSettingsOpen,
+        settings,
+        loadedSong?.id,
+        npProgress < 0.99f,
+    ) {
         backdropState.notifySceneChanged()
     }
 
@@ -387,11 +393,6 @@ private fun MusicPlayerRoot(
                     }
 
                     // Layer 3: Floating 6-tab capsule + dynamic mini-player capsule
-                    val progressFraction = if (player.durationMs > 0L) {
-                        (player.positionMs.toFloat() / player.durationMs.toFloat()).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
                     FloatingGlassDock(
                         selectedTab = selectedTab,
                         onTabSelected = { tab ->
@@ -407,8 +408,11 @@ private fun MusicPlayerRoot(
                             resolvedCoverIndex = loadedSong?.let {
                                 CoverLoader.resolvedCoverIndex(it, settings.songCoverOverrides)
                             },
-                            progressFraction = progressFraction,
                         ),
+                        progressProvider = {
+                            val d = player.durationMs
+                            if (d > 0L) (player.positionMs.toFloat() / d.toFloat()).coerceIn(0f, 1f) else 0f
+                        },
                         onTogglePlayPause = { player.togglePlayPause(songs) },
                         onNextTrack = { player.skipNext() },
                         onOpenNowPlaying = {

@@ -73,6 +73,11 @@ class AudioPlaybackController(
     var bassEnergyNormalized by mutableFloatStateOf(0f)
         private set
 
+    var haloPhase by mutableFloatStateOf(0f)
+        private set
+
+    private var haloSongSeededId: Int = -1
+
     var sleepTimerRemainingMs by mutableLongStateOf(0L)
         private set
     var sleepStopAfterCurrentTrack by mutableStateOf(false)
@@ -265,16 +270,10 @@ class AudioPlaybackController(
 
     /**
      * Advances playback position & sleep timer by `dtMs` when playing; called by UI frame clock
-     * ONLY while `playbackState == PLAYING`. Also steps `BassEnergyTracker` ONLY when Halo visible.
+     * ONLY while `playbackState == PLAYING`.
      */
-    fun stepClock(dtMs: Long, isHaloVisible: Boolean, reduceMotion: Boolean) {
-        if (playbackState != PlaybackUiState.PLAYING || currentSong == null) {
-            if (isHaloVisible) {
-                bassBrightnessMultiplier = bassTracker.stepAnalysisFrame(isPlaying = false, reduceMotion = reduceMotion)
-                bassEnergyNormalized = bassTracker.smoothedLevel
-            }
-            return
-        }
+    fun stepClock(dtMs: Long) {
+        if (playbackState != PlaybackUiState.PLAYING || currentSong == null) return
 
         val clampedDt = dtMs.coerceIn(0L, 250L)
         if (sleepTimerRemainingMs > 0L) {
@@ -293,11 +292,20 @@ class AudioPlaybackController(
         } else {
             positionMs = nextPos
         }
+    }
 
-        if (isHaloVisible) {
-            bassBrightnessMultiplier = bassTracker.stepAnalysisFrame(isPlaying = true, reduceMotion = reduceMotion)
-            bassEnergyNormalized = bassTracker.smoothedLevel
+    /**
+     * Steps Halo phase (`<= 30 fps` caller) and smoothed 20–140 Hz bass brightness lift (`+8%` cap).
+     * Never resets phase when paused/hidden (`KNOWN-BUGS §6`).
+     */
+    fun stepHaloFrame(dtSec: Double, uSpeed: Float, rangeMin: Float, rangeMax: Float, reduceMotion: Boolean) {
+        val active = playbackState == PlaybackUiState.PLAYING && !reduceMotion
+        if (active) {
+            val span = (rangeMax - rangeMin).coerceAtLeast(1f)
+            haloPhase = ((haloPhase + (dtSec * uSpeed * 2.5).toFloat()) % span)
         }
+        bassBrightnessMultiplier = bassTracker.stepAnalysisFrame(isPlaying = active, reduceMotion = reduceMotion)
+        bassEnergyNormalized = bassTracker.smoothedLevel
     }
 
     fun release() {
@@ -307,6 +315,10 @@ class AudioPlaybackController(
     private fun selectIndexAndPlay(index: Int) {
         currentIndex = index
         val song = queue[index]
+        if (haloSongSeededId != song.id) {
+            haloSongSeededId = song.id
+            haloPhase = (song.id * 1.37f) % 20f
+        }
         durationMs = PlaybackTimeFormat.parseDurationMs(song.duration)
         positionMs = 0L
         playbackState = PlaybackUiState.PLAYING

@@ -34,8 +34,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -136,7 +136,6 @@ fun NowPlayingOverlay(
     val showHaloBackdrop = showLyrics || resolvedCoverIndex == null
 
     // Freeze at current phase when paused or hidden; never reset time (`§6` / `KNOWN-BUGS §6`)
-    var haloPhase by remember(song.id) { mutableFloatStateOf(((song.id * 1.37f) % haloCfg.rangeMax)) }
     LaunchedEffect(showHaloBackdrop, isPlaying, reduceMotion) {
         if (!showHaloBackdrop || !isPlaying || reduceMotion) return@LaunchedEffect
         var lastNs = 0L
@@ -151,8 +150,13 @@ fun NowPlayingOverlay(
                     accumSec += dt
                     // Cap Halo shader stepping at ~30 fps (`shadergradient/SKILL.md`)
                     if (accumSec >= 1.0 / 30.0) {
-                        val span = (haloCfg.rangeMax - haloCfg.rangeMin).coerceAtLeast(1f)
-                        haloPhase = ((haloPhase + (accumSec * haloCfg.uSpeed * 2.5).toFloat()) % span)
+                        player.stepHaloFrame(
+                            dtSec = accumSec,
+                            uSpeed = haloCfg.uSpeed,
+                            rangeMin = haloCfg.rangeMin,
+                            rangeMax = haloCfg.rangeMax,
+                            reduceMotion = reduceMotion,
+                        )
                         accumSec = 0.0
                     }
                 }
@@ -265,7 +269,7 @@ fun NowPlayingOverlay(
                         color2Argb = haloCfg.color2Argb,
                         uStrength = haloCfg.uStrength,
                         uDensity = haloCfg.uDensity,
-                        phase = haloPhase,
+                        phase = player.haloPhase,
                         uSpeed = haloCfg.uSpeed,
                         distance = haloCfg.distance,
                         fovDeg = haloCfg.fovDeg,
@@ -389,7 +393,7 @@ fun NowPlayingOverlay(
                 if (showLyrics) {
                     SyncedLyricsStage(
                         song = song,
-                        positionMs = player.positionMs,
+                        positionMsProvider = { player.positionMs },
                         fontScale = settings.lyricsFontScale,
                         animStyle = LyricsAnimStyle.fromId(settings.lyricsAnimStyleId),
                         reduceMotion = reduceMotion,
@@ -443,10 +447,8 @@ fun NowPlayingOverlay(
 
             Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_MD_DP.dp))
 
-            // 4. Seek Bar + Times (`>= 48dp` interactive touch height)
+            // 4. Seek Bar + Times (`>= 48dp` interactive touch height; draw-phase read avoids 60fps recomposition)
             val durationMs = player.durationMs.coerceAtLeast(1L)
-            val liveProgress = (player.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            val shownProgress = scrubbingProgress ?: liveProgress
 
             Box(
                 contentAlignment = Alignment.Center,
@@ -478,6 +480,8 @@ fun NowPlayingOverlay(
                     },
             ) {
                 Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
+                    val liveProgress = (player.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    val shownProgress = scrubbingProgress ?: liveProgress
                     val trackY = size.height * 0.5f
                     val trackH = 4.dp.toPx()
                     drawRoundRect(
@@ -502,20 +506,12 @@ fun NowPlayingOverlay(
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                val shownMs = (shownProgress * durationMs).toLong()
-                BasicText(
-                    text = PlaybackTimeFormat.formatDurationMs(shownMs),
-                    style = TextStyle(fontFamily = font, color = subtextOnArt, fontSize = 12.sp),
-                )
-                BasicText(
-                    text = PlaybackTimeFormat.formatDurationMs(durationMs),
-                    style = TextStyle(fontFamily = font, color = subtextOnArt, fontSize = 12.sp),
-                )
-            }
+            NowPlayingTimeRow(
+                durationMs = durationMs,
+                scrubbingProgress = scrubbingProgress,
+                positionSecondsProvider = { (player.positionMs / 1000L) },
+                color = subtextOnArt,
+            )
 
             Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
 
@@ -733,9 +729,38 @@ private fun FeatheredArtworkStage(
 }
 
 @Composable
+private fun NowPlayingTimeRow(
+    durationMs: Long,
+    scrubbingProgress: Float?,
+    positionSecondsProvider: () -> Long,
+    color: Color,
+) {
+    val font = LocalAppFontFamily.current
+    val currentSec by remember(durationMs) { derivedStateOf { positionSecondsProvider() } }
+    val shownMs = if (scrubbingProgress != null) {
+        (scrubbingProgress * durationMs).toLong()
+    } else {
+        (currentSec * 1000L).coerceAtMost(durationMs)
+    }
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        BasicText(
+            text = PlaybackTimeFormat.formatDurationMs(shownMs),
+            style = TextStyle(fontFamily = font, color = color, fontSize = 12.sp),
+        )
+        BasicText(
+            text = PlaybackTimeFormat.formatDurationMs(durationMs),
+            style = TextStyle(fontFamily = font, color = color, fontSize = 12.sp),
+        )
+    }
+}
+
+@Composable
 private fun SyncedLyricsStage(
     song: Song,
-    positionMs: Long,
+    positionMsProvider: () -> Long,
     fontScale: Float,
     animStyle: LyricsAnimStyle,
     reduceMotion: Boolean,
@@ -746,7 +771,9 @@ private fun SyncedLyricsStage(
 ) {
     val font = LocalAppFontFamily.current
     val lines = remember(song.id) { LyricsCatalog.linesFor(song) }
-    val activeIdx = LyricsCatalog.activeLineIndex(lines, positionMs)
+    val activeIdx by remember(lines) {
+        derivedStateOf { LyricsCatalog.activeLineIndex(lines, positionMsProvider()) }
+    }
     val listState = rememberLazyListState()
 
     LaunchedEffect(activeIdx, animStyle, reduceMotion) {

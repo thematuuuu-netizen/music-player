@@ -16,4 +16,4 @@
 ## Verification
 - `AgslValidatorTest` passes all 6 production AGSL shaders cleanly.
 - `NowPlayingAndHaloTest` verifies §6 Halo parameters, `>= 4.5:1` WCAG contrast of bottom/lyrics scrims even over pure `#FFFFFF`/`#DBBA95`, and no-scroll vertical fit on `407x904dp` and `360x640dp` viewports.
-- `bash scripts/check-pitfalls.sh 4` clean; device screenshots pending POCO X6 Pro test.
+- `bash scripts/check-pitfalls.sh 4` clean; CI commit `2aad7ba` passed (`test-design` `48327185937`, `build-spike` `48327185857`); device screenshots pending POCO X6 Pro test.

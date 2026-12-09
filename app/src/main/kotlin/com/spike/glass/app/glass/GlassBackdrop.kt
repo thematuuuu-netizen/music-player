@@ -29,6 +29,7 @@ import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.optics.GlassAppearanceSnapshot
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
+import com.spike.glass.design.tokens.GlassMatteTokens
 
 @Stable
 class GlassBackdropState(
@@ -134,7 +135,7 @@ internal fun DrawScope.drawMatteGlassCapsule(
         )
     }
 
-    val fillBase = if (snapshot.isDark) Color(0xFF282828) else Color(0xFFF6F6F3)
+    val fillBase = Color(if (snapshot.isDark) GlassMatteTokens.MATTE_FILL_DARK_ARGB else GlassMatteTokens.MATTE_FILL_LIGHT_ARGB)
     val fillAlpha = ((0.76f + 0.16f * snapshot.faceFillAlpha) * alphaMultiplier).coerceIn(0.60f, 0.94f)
     drawRoundRect(
         color = fillBase.copy(alpha = fillAlpha),
@@ -161,9 +162,9 @@ internal fun tabIconColor(snapshot: GlassAppearanceSnapshot, selected: Boolean, 
     return if (selected) {
         accentColor
     } else if (snapshot.isDark) {
-        Color(0xFFF2F2EF).copy(alpha = 0.78f)
+        Color(GlassMatteTokens.TAB_INK_DARK_ARGB).copy(alpha = 0.78f)
     } else {
-        Color(0xFF262625).copy(alpha = 0.78f)
+        Color(GlassMatteTokens.TAB_INK_LIGHT_ARGB).copy(alpha = 0.78f)
     }
 }
 
