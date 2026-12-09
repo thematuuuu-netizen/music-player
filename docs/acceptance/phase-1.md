@@ -12,7 +12,8 @@
 - The Phase 1 launch shell centers `Music Player` at 24sp Medium. Light theme:
   `#E9E9E6` background / `#262625` text; night theme: `#1F1F1D` background /
   `#F2F2EF` text. The launch window and Compose root use the same background
-  resource. Recheck on the phone after CI build.
+  resource. The user reported blank white on `085b580`; this change has not yet
+  been retested on the phone.
 - Exactly one launcher activity and one `applicationId` remain; release has an
   `arm64-v8a` ABI filter and CI's `:app:assembleRelease` succeeds. Inspect the
   uploaded APK bytes for APK count, package ID, and native ABI entries before
