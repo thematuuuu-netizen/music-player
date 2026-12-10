@@ -1,12 +1,20 @@
 package com.spike.glass.app.glass
 
+import android.graphics.Color as AndroidColor
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,15 +28,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,19 +39,33 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.spike.glass.design.glass.ShaderRenderMode
+import androidx.compose.ui.viewinterop.AndroidView
 import com.spike.glass.design.optics.GlassAppearance
-import com.spike.glass.design.optics.LensOptics
 import com.spike.glass.design.physics.SwitchPhysics
 import com.spike.glass.design.tokens.DesignTokens
 import kotlin.math.abs
-import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+private data class SwitchTrackSnapshot(
+    val trackColor: Color,
+    val alphaMult: Float,
+    val thumbCxPx: Float,
+    val thumbWpx: Float,
+    val thumbHpx: Float,
+    val lift: Float,
+)
+
+private class SwitchHostViews(
+    val rootFrame: FrameLayout,
+    val trackCompose: ComposeView,
+    val liftedThumbGlass: BatterySafeLiquidGlassView,
+)
 
 /**
  * Liquidum toggle switch (`lib/src/controls/switch.dart`), 63x28dp capsule track inside a
- * `>= 48dp` tall interactive hit area, with a `37x24dp -> 58x38.33dp` clear `LENS_AGSL` thumb.
+ * `>= 48dp` tall interactive hit area, with a `37x24dp -> 58x38.33dp` clear QWEA0 thumb lens
+ * isolated strictly to the switch's own [ComposeView] track backdrop (never scene list behind drawer).
  */
 @Composable
 fun LiquidumSwitch(
@@ -68,6 +84,7 @@ fun LiquidumSwitch(
     val currentEnabled by rememberUpdatedState(enabled)
 
     val reduceMotion = themeEnv?.reduceMotion ?: false
+    val reduceTransparency = themeEnv?.reduceTransparency ?: false
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: false
     val fallbackAppearance = remember { GlassAppearance(initialDark = isDark) }
     val snap = themeEnv?.appearanceSnapshot ?: fallbackAppearance.snapshot()
@@ -77,13 +94,25 @@ fun LiquidumSwitch(
 
     var runningTicker by remember { mutableStateOf(false) }
     var animTick by remember { mutableIntStateOf(0) }
-    var posInRoot by remember { mutableStateOf(Offset.Zero) }
     var clockSec by remember { mutableStateOf(0.0) }
+    var switchHosts by remember { mutableStateOf<SwitchHostViews?>(null) }
 
     LaunchedEffect(checked) {
         if (switchPhysics.checked != checked) {
             switchPhysics.setChecked(checked, snap = false)
             runningTicker = true
+        }
+    }
+
+    DisposableEffect(backdrop, switchHosts) {
+        val hosts = switchHosts
+        if (backdrop != null && hosts != null) {
+            backdrop.registerGlassView(hosts.liftedThumbGlass)
+        }
+        onDispose {
+            if (backdrop != null && hosts != null) {
+                backdrop.unregisterGlassView(hosts.liftedThumbGlass)
+            }
         }
     }
 
@@ -107,18 +136,51 @@ fun LiquidumSwitch(
         }
     }
 
-    val trackAndBackdropLayer = rememberGraphicsLayer()
-    val lensLayer = rememberGraphicsLayer()
-    val smallOptics = remember { LensOptics.small(SwitchPhysics.LIFTED_HEIGHT_DP) }
-
     val hitWidthDp = SwitchPhysics.TRACK_WIDTH_DP.dp
     val hitHeightDp = DesignTokens.MIN_TOUCH_TARGET_DP.dp
+
+    val pxPerDp = density.density
+    val offColor = Color(if (isDark) SwitchPhysics.OFF_DARK_ARGB else SwitchPhysics.OFF_LIGHT_ARGB)
+    val onColor = activeColor ?: Color(if (isDark) SwitchPhysics.ON_DARK_ARGB else SwitchPhysics.ON_LIGHT_ARGB)
+
+    @Suppress("UNUSED_VARIABLE")
+    val tickRead = animTick
+    val trackColor = lerp(offColor, onColor, switchPhysics.sweepProgress)
+    val alphaMult = if (enabled) 1f else SwitchPhysics.DISABLED_ALPHA
+    val lift = switchPhysics.liftProgress
+    val thumbWpx = switchPhysics.thumbWidthDp * pxPerDp
+    val thumbHpx = switchPhysics.thumbHeightDp * pxPerDp
+    val trackWpx = (SwitchPhysics.TRACK_WIDTH_DP * pxPerDp).toFloat()
+    val clampedThumbCxPx = (switchPhysics.thumbCenterXDp * pxPerDp).coerceIn(
+        thumbWpx * 0.5f,
+        (trackWpx - thumbWpx * 0.5f).coerceAtLeast(thumbWpx * 0.5f),
+    )
+
+    val trackState: MutableState<SwitchTrackSnapshot> = remember {
+        mutableStateOf(
+            SwitchTrackSnapshot(
+                trackColor = trackColor,
+                alphaMult = alphaMult,
+                thumbCxPx = clampedThumbCxPx,
+                thumbWpx = thumbWpx,
+                thumbHpx = thumbHpx,
+                lift = lift,
+            ),
+        )
+    }
+    trackState.value = SwitchTrackSnapshot(
+        trackColor = trackColor,
+        alphaMult = alphaMult,
+        thumbCxPx = clampedThumbCxPx,
+        thumbWpx = thumbWpx,
+        thumbHpx = thumbHpx,
+        lift = lift,
+    )
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(width = hitWidthDp, height = hitHeightDp)
-            .onGloballyPositioned { coords -> posInRoot = coords.positionInRoot() }
             .semantics {
                 role = Role.Switch
                 contentDescription = labelDescription
@@ -161,152 +223,106 @@ fun LiquidumSwitch(
                 }
             },
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            @Suppress("UNUSED_VARIABLE")
-            val frameVer = backdrop?.frameVersion?.intValue ?: 0
-            @Suppress("UNUSED_VARIABLE")
-            val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
-            @Suppress("UNUSED_VARIABLE")
-            val tickVal = animTick
+        AndroidView(
+            factory = { ctx ->
+                val container = object : FrameLayout(ctx) {
+                    override fun onTouchEvent(event: MotionEvent): Boolean = false
+                }.apply {
+                    clipChildren = false
+                    clipToPadding = false
+                }
+                val trackCompose = ComposeView(ctx).apply {
+                    isClickable = false
+                    isFocusable = false
+                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    setContent {
+                        SwitchTrackCanvas(trackState.value)
+                    }
+                }
+                val thumbGlass = BatterySafeLiquidGlassView(ctx).apply {
+                    visibility = View.GONE
+                }
+                container.addView(
+                    trackCompose,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+                container.addView(thumbGlass, FrameLayout.LayoutParams(1, 1))
+                SwitchHostViews(container, trackCompose, thumbGlass).also { switchHosts = it }
+                container
+            },
+            update = { _ ->
+                val hosts = switchHosts ?: return@AndroidView
+                val thumbGlass = hosts.liftedThumbGlass
+                if (lift > 0.002f) {
+                    val wPx = thumbWpx.roundToInt().coerceAtLeast(2)
+                    val hPx = thumbHpx.roundToInt().coerceAtLeast(2)
+                    val lp = thumbGlass.layoutParams as FrameLayout.LayoutParams
+                    if (lp.width != wPx || lp.height != hPx) {
+                        lp.width = wPx
+                        lp.height = hPx
+                        thumbGlass.layoutParams = lp
+                    }
+                    Qwea0GlassConfigs.applyTabDroplet(
+                        view = thumbGlass,
+                        shortSidePx = hPx.toFloat(),
+                        isDark = snap.isDark,
+                        reduceTransparency = reduceTransparency,
+                        isForeground = backdrop?.isForeground ?: true,
+                        backdropSource = hosts.trackCompose,
+                    )
+                    val boxHpx = DesignTokens.MIN_TOUCH_TARGET_DP * pxPerDp
+                    thumbGlass.visibility = View.VISIBLE
+                    thumbGlass.translationX = clampedThumbCxPx - wPx * 0.5f
+                    thumbGlass.translationY = boxHpx * 0.5f - hPx * 0.5f
+                    thumbGlass.alpha = (lift * 4f).coerceIn(0f, 1f) * alphaMult
+                    thumbGlass.invalidate()
+                } else if (thumbGlass.visibility != View.GONE) {
+                    thumbGlass.visibility = View.GONE
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
 
-            val pxPerDp = density.density
-            val marginPx = ceil(22f * pxPerDp).toInt()
-            val cropW = ceil(size.width + 2f * marginPx).toInt().coerceAtLeast(2)
-            val cropH = ceil(size.height + 2f * marginPx).toInt().coerceAtLeast(2)
-            val cropSize = IntSize(cropW, cropH)
+@Composable
+private fun SwitchTrackCanvas(state: SwitchTrackSnapshot) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val pxPerDp = density
+        val trackW = (SwitchPhysics.TRACK_WIDTH_DP * pxPerDp).toFloat()
+        val trackH = (SwitchPhysics.TRACK_HEIGHT_DP * pxPerDp).toFloat()
+        val trackTop = (size.height - trackH) * 0.5f
+        val trackRadius = trackH * 0.5f
 
-            val trackW = (SwitchPhysics.TRACK_WIDTH_DP * pxPerDp).toFloat()
-            val trackH = (SwitchPhysics.TRACK_HEIGHT_DP * pxPerDp).toFloat()
-            val trackTop = (size.height - trackH) * 0.5f
-            val trackRadius = trackH * 0.5f
+        drawRoundRect(
+            color = state.trackColor.copy(alpha = state.trackColor.alpha * state.alphaMult),
+            topLeft = Offset(0f, trackTop),
+            size = Size(trackW, trackH),
+            cornerRadius = CornerRadius(trackRadius, trackRadius),
+        )
 
-            val offColor = Color(if (isDark) SwitchPhysics.OFF_DARK_ARGB else SwitchPhysics.OFF_LIGHT_ARGB)
-            val onColor = activeColor ?: Color(if (isDark) SwitchPhysics.ON_DARK_ARGB else SwitchPhysics.ON_LIGHT_ARGB)
-            val trackColor = lerp(offColor, onColor, switchPhysics.sweepProgress)
-            val alphaMult = if (enabled) 1f else SwitchPhysics.DISABLED_ALPHA
-
-            val lift = switchPhysics.liftProgress
-            val thumbCx = switchPhysics.thumbCenterXDp * pxPerDp
+        val solidThumbAlpha = (1f - state.lift).coerceIn(0f, 1f) * state.alphaMult
+        if (solidThumbAlpha > 0.01f) {
             val thumbCy = size.height * 0.5f
-            val thumbW = switchPhysics.thumbWidthDp * pxPerDp
-            val thumbH = switchPhysics.thumbHeightDp * pxPerDp
             val thumbColor = Color(SwitchPhysics.THUMB_ARGB)
-
-            if (lift > 0.002f && backdrop != null) {
-                val relX = posInRoot.x - backdrop.scenePositionInRoot.x
-                val relY = posInRoot.y - backdrop.scenePositionInRoot.y
-                trackAndBackdropLayer.clip = true
-                trackAndBackdropLayer.record(this, layoutDirection, cropSize) {
-                    translate(left = -(relX - marginPx), top = -(relY - marginPx)) {
-                        drawLayer(backdrop.sceneLayer)
-                    }
-                    drawRoundRect(
-                        color = trackColor.copy(alpha = trackColor.alpha * alphaMult),
-                        topLeft = Offset(marginPx.toFloat(), marginPx + trackTop),
-                        size = Size(trackW, trackH),
-                        cornerRadius = CornerRadius(trackRadius, trackRadius),
-                    )
-                    if (lift < 1f) {
-                        drawRoundRect(
-                            color = thumbColor.copy(alpha = (1f - lift) * alphaMult),
-                            topLeft = Offset(marginPx + thumbCx - thumbW * 0.5f, marginPx + thumbCy - thumbH * 0.5f),
-                            size = Size(thumbW, thumbH),
-                            cornerRadius = CornerRadius(thumbH * 0.5f, thumbH * 0.5f),
-                        )
-                    }
-                }
-
-                val fade = (4f * lift).coerceIn(0f, 1f)
-                val lensUniforms = LensUniforms(
-                    widthPx = cropW.toFloat(),
-                    heightPx = cropH.toFloat(),
-                    density = pxPerDp,
-                    refraction = snap.refraction,
-                    lensCx = marginPx + thumbCx,
-                    lensCy = marginPx + thumbCy,
-                    lensHw = thumbW * 0.5f,
-                    lensHh = thumbH * 0.5f,
-                    liftProgress = lift,
-                    fade = fade,
-                    lensScale = 1f,
-                    warpDp = smallOptics.warpDp.toFloat(),
-                    innerDp = smallOptics.innerDp.toFloat(),
-                    innerHeightDp = smallOptics.innerHeightDp.toFloat(),
-                    saturation = smallOptics.saturation.toFloat(),
-                    faceBlack = smallOptics.faceBlack.toFloat(),
-                    topShade = smallOptics.topShade.toFloat(),
-                    rimStrength = smallOptics.rimStrength.toFloat(),
-                    rimShade = smallOptics.rimShade.toFloat(),
-                    dispersionScale = smallOptics.dispersionScale.toFloat(),
-                    rimChroma = snap.lensRimChroma,
-                    rimLuma = snap.lensRimLuma,
-                    rimLift = snap.lensRimLift,
-                    shadowStrength = smallOptics.shadowStrength.toFloat(),
-                    warpHeightDp = smallOptics.warpHeightDp.toFloat(),
-                    aberrationDepthDp = smallOptics.aberrationDepthDp.toFloat(),
-                )
-                val (mode, fx) = backdrop.shaderHost.buildLensEffect(
-                    nativeCanvas = drawContext.canvas.nativeCanvas,
-                    uniforms = lensUniforms,
-                    onScheduleFrame2 = { backdrop.scheduleFrame2IfNeeded() },
-                )
-
-                // Draw track on canvas
-                drawRoundRect(
-                    color = trackColor.copy(alpha = trackColor.alpha * alphaMult),
-                    topLeft = Offset(0f, trackTop),
-                    size = Size(trackW, trackH),
-                    cornerRadius = CornerRadius(trackRadius, trackRadius),
-                )
-
-                if (mode == ShaderRenderMode.RUNTIME_SHADER && fx != null) {
-                    lensLayer.clip = false
-                    lensLayer.renderEffect = fx
-                    lensLayer.alpha = alphaMult
-                    lensLayer.record(this, layoutDirection, cropSize) {
-                        drawLayer(trackAndBackdropLayer)
-                    }
-                    translate(left = -marginPx.toFloat(), top = -marginPx.toFloat()) {
-                        drawLayer(lensLayer)
-                    }
-                } else {
-                    // Matte lifted thumb fallback
-                    drawRoundRect(
-                        color = thumbColor.copy(alpha = 0.85f * alphaMult),
-                        topLeft = Offset(thumbCx - thumbW * 0.5f, thumbCy - thumbH * 0.5f),
-                        size = Size(thumbW, thumbH),
-                        cornerRadius = CornerRadius(thumbH * 0.5f, thumbH * 0.5f),
-                    )
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.9f * alphaMult),
-                        topLeft = Offset(thumbCx - thumbW * 0.5f, thumbCy - thumbH * 0.5f),
-                        size = Size(thumbW, thumbH),
-                        cornerRadius = CornerRadius(thumbH * 0.5f, thumbH * 0.5f),
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
-                }
-            } else {
-                // Resting state: zero shader passes, crisp track + soft shadow + white pill
-                lensLayer.renderEffect = null
-                drawRoundRect(
-                    color = trackColor.copy(alpha = trackColor.alpha * alphaMult),
-                    topLeft = Offset(0f, trackTop),
-                    size = Size(trackW, trackH),
-                    cornerRadius = CornerRadius(trackRadius, trackRadius),
-                )
-                drawRoundRect(
-                    color = Color.Black.copy(alpha = 0.14f * alphaMult),
-                    topLeft = Offset(thumbCx - thumbW * 0.5f, thumbCy - thumbH * 0.5f + 1.5.dp.toPx()),
-                    size = Size(thumbW, thumbH),
-                    cornerRadius = CornerRadius(thumbH * 0.5f, thumbH * 0.5f),
-                )
-                drawRoundRect(
-                    color = thumbColor.copy(alpha = alphaMult),
-                    topLeft = Offset(thumbCx - thumbW * 0.5f, thumbCy - thumbH * 0.5f),
-                    size = Size(thumbW, thumbH),
-                    cornerRadius = CornerRadius(thumbH * 0.5f, thumbH * 0.5f),
-                )
-            }
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.14f * solidThumbAlpha),
+                topLeft = Offset(
+                    state.thumbCxPx - state.thumbWpx * 0.5f,
+                    thumbCy - state.thumbHpx * 0.5f + 1.5.dp.toPx(),
+                ),
+                size = Size(state.thumbWpx, state.thumbHpx),
+                cornerRadius = CornerRadius(state.thumbHpx * 0.5f, state.thumbHpx * 0.5f),
+            )
+            drawRoundRect(
+                color = thumbColor.copy(alpha = solidThumbAlpha),
+                topLeft = Offset(state.thumbCxPx - state.thumbWpx * 0.5f, thumbCy - state.thumbHpx * 0.5f),
+                size = Size(state.thumbWpx, state.thumbHpx),
+                cornerRadius = CornerRadius(state.thumbHpx * 0.5f, state.thumbHpx * 0.5f),
+            )
         }
     }
 }

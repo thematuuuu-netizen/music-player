@@ -1,10 +1,14 @@
 package com.spike.glass.app.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +37,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +48,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,7 +67,9 @@ import com.spike.glass.app.data.COVER_COUNT
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.glass.LiquidumGlassButton
+import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LiquidumSwitch
+import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AccentPalette
@@ -81,29 +90,70 @@ enum class SettingsSectionTab(val label: String) {
 }
 
 /**
- * Persistent top-right Search & Settings buttons (`§5`: fixed order on EVERY tab and detail view).
+ * Persistent top-right Search & Settings `CLEAR` glass buttons with Liquidum `_BarMotion`
+ * enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
  */
 @Composable
 fun TopRightPersistentChrome(
+    visible: Boolean,
+    reduceMotion: Boolean,
     onSearchClick: () -> Unit,
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val backdrop = LocalGlassBackdrop.current
+    val targetScale = if (visible) 1f else 0.5f
+    val targetAlpha = if (visible) 1f else 0f
+
+    val animScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = if (reduceMotion) snap() else if (visible) {
+            spring(dampingRatio = 0.7f, stiffness = 400f)
+        } else {
+            spring(dampingRatio = 0.93f, stiffness = 829f)
+        },
+        label = "topBarScale",
+    )
+    val animAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = if (reduceMotion) snap() else if (visible) {
+            spring(dampingRatio = 1f, stiffness = 182f)
+        } else {
+            spring(dampingRatio = 1f, stiffness = 900f)
+        },
+        label = "topBarAlpha",
+    )
+
+    val isTransitioning = (visible && animAlpha < 0.999f) || (!visible && animAlpha > 0.002f)
+    DisposableEffect(backdrop, isTransitioning) {
+        val endMotion = if (isTransitioning) backdrop?.beginAnimationMotion() else null
+        onDispose { endMotion?.invoke() }
+    }
+
+    if (!visible && animAlpha <= 0.002f) return
+
     Row(
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.MIN_TOUCH_SPACING_DP.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .statusBarsPadding()
-            .padding(top = DesignTokens.SPACE_SM_MD_DP.dp, end = DesignTokens.SPACE_MD_DP.dp),
+            .padding(top = DesignTokens.SPACE_SM_MD_DP.dp, end = DesignTokens.SPACE_MD_DP.dp)
+            .graphicsLayer {
+                scaleX = animScale
+                scaleY = animScale
+                alpha = animAlpha.coerceIn(0f, 1f)
+            },
     ) {
         LiquidumGlassButton(
             icon = AppIcons.Search,
             contentDescription = "Search",
+            enabled = visible,
             onClick = onSearchClick,
         )
         LiquidumGlassButton(
             icon = AppIcons.Menu,
             contentDescription = "Settings and navigation menu",
+            enabled = visible,
             onClick = onMenuClick,
         )
     }
@@ -111,6 +161,8 @@ fun TopRightPersistentChrome(
 
 @Composable
 fun SearchOverlayPanel(
+    visible: Boolean,
+    reduceMotion: Boolean,
     songs: List<Song>,
     albums: List<Album>,
     artists: List<Artist>,
@@ -131,6 +183,31 @@ fun SearchOverlayPanel(
     onToggleFavorite: (Int) -> Unit,
     onOpenSongMore: (Song) -> Unit,
 ) {
+    val backdrop = LocalGlassBackdrop.current
+    val openProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 438.6f),
+        label = "searchOpen",
+    )
+    val fadeProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 607.1f),
+        label = "searchFade",
+    )
+    val focusScale by animateFloatAsState(
+        targetValue = if (visible) 1f else 0.92f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.80f, stiffness = 438.6f),
+        label = "searchFocus",
+    )
+
+    val isTransitioning = (visible && fadeProgress < 0.999f) || (!visible && fadeProgress > 0.002f)
+    DisposableEffect(backdrop, isTransitioning) {
+        val endMotion = if (isTransitioning) backdrop?.beginAnimationMotion() else null
+        onDispose { endMotion?.invoke() }
+    }
+
+    if (!visible && fadeProgress <= 0.002f && openProgress <= 0.002f) return
+
     val font = LocalAppFontFamily.current
     val bg = Color(tokens.backgroundArgb)
     val surface = Color(tokens.surfaceArgb)
@@ -168,10 +245,25 @@ fun SearchOverlayPanel(
         else playlists.filter { it.name.contains(query, ignoreCase = true) }
     }
 
+    val searchInteractionSource = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(0.92f, 0.05f)
+                val s = 0.88f + 0.12f * openProgress
+                scaleX = s
+                scaleY = s
+                translationY = (1f - openProgress) * 14.dp.toPx()
+                alpha = fadeProgress.coerceIn(0f, 1f)
+            }
             .background(bg)
+            .clickable(
+                interactionSource = searchInteractionSource,
+                indication = null,
+                enabled = visible,
+                onClick = {},
+            )
             .statusBarsPadding()
             .padding(top = DesignTokens.SPACE_SM_DP.dp),
     ) {
@@ -179,7 +271,11 @@ fun SearchOverlayPanel(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
+                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(1f, 0.5f)
+                    scaleX = focusScale
+                },
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -456,7 +552,7 @@ fun DrawerAndSettingsPanel(
                     ),
                     modifier = Modifier.weight(1f),
                 )
-                LiquidumGlassButton(
+                LiquidumPressIconButton(
                     icon = AppIcons.Close,
                     contentDescription = "Close Settings",
                     onClick = onDismiss,

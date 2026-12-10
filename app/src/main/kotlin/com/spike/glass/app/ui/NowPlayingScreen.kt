@@ -1,12 +1,15 @@
 package com.spike.glass.app.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -33,9 +36,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -58,6 +64,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -71,19 +78,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.spike.glass.app.data.AppSettingsState
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.Song
+import com.spike.glass.app.glass.BatterySafeLiquidGlassView
 import com.spike.glass.app.glass.CoverAmbientUniforms
 import com.spike.glass.app.glass.FeatherCoverUniforms
 import com.spike.glass.app.glass.HaloUniforms
 import com.spike.glass.app.glass.LiquidumGlassButton
+import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LocalGlassBackdrop
+import com.spike.glass.app.glass.LocalGlassThemeEnv
+import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.design.glass.ShaderRenderMode
 import com.spike.glass.design.player.PlaybackTimeFormat
+import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.ArtworkScrimTokens
@@ -94,7 +107,7 @@ import com.spike.glass.design.tokens.RepeatMode
 import kotlin.math.ceil
 import kotlin.math.min
 
-private enum class NowPlayingSheet {
+enum class NowPlayingSheet {
     NONE,
     QUEUE,
     SLEEP_TIMER,
@@ -102,35 +115,24 @@ private enum class NowPlayingSheet {
     LYRICS_OPTIONS,
 }
 
+/**
+ * Layer 0 (`backdropContentView`) backdrop & artwork/lyrics stage for Now Playing so that
+ * Layer 1 (`glassOverlayView`) QWEA0 glass controls refract live Halo / cover colors cleanly.
+ */
 @Composable
-fun NowPlayingOverlay(
+fun NowPlayingBackdropLayer(
     song: Song,
     resolvedCoverIndex: Int?,
-    isFavorite: Boolean,
+    showLyrics: Boolean,
     player: AudioPlaybackController,
     settings: AppSettingsState,
     reduceMotion: Boolean,
     tokens: AppColorTokens,
     transitionProgress: Float,
-    onCollapse: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onOpenSongMore: () -> Unit,
-    onSetSpeed: (Float) -> Unit,
-    onSetPitch: (Float) -> Unit,
-    onSetEqEnabled: (Boolean) -> Unit,
-    onSetEqBands: (List<Float>) -> Unit,
-    onSetLyricsFontScale: (Float) -> Unit,
-    onSetLyricsAnimStyle: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     val density = LocalDensity.current
-    val font = LocalAppFontFamily.current
     val backdrop = LocalGlassBackdrop.current
-
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
-    var showLyrics by remember { mutableStateOf(false) }
-    var activeSheet by remember { mutableStateOf(NowPlayingSheet.NONE) }
-    var scrubbingProgress by remember { mutableStateOf<Float?>(null) }
 
     val haloCfg = remember { HaloConfig() }
     val coverSrc = remember(song.id, resolvedCoverIndex, settings.songCoverOverrides) {
@@ -142,12 +144,17 @@ fun NowPlayingOverlay(
     val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverBitmap != null)
     val showHaloBackdrop = showLyrics || coverBitmap == null
 
-    // Freeze at current phase when paused or hidden; never reset time (`§6` / `KNOWN-BUGS §6`)
-    LaunchedEffect(showHaloBackdrop, isPlaying, reduceMotion) {
-        if (!showHaloBackdrop || !isPlaying || reduceMotion) return@LaunchedEffect
+    val animateHalo = showHaloBackdrop && isPlaying && !reduceMotion && transitionProgress > 0.001f
+    DisposableEffect(backdrop, animateHalo) {
+        val endMotion = if (animateHalo) backdrop?.beginAnimationMotion() else null
+        onDispose { endMotion?.invoke() }
+    }
+
+    LaunchedEffect(animateHalo) {
+        if (!animateHalo) return@LaunchedEffect
         var lastNs = 0L
         var accumSec = 0.0
-        while (showHaloBackdrop && isPlaying && !reduceMotion) {
+        while (animateHalo) {
             withFrameNanos { ns ->
                 if (lastNs == 0L) {
                     lastNs = ns
@@ -155,7 +162,6 @@ fun NowPlayingOverlay(
                     val dt = ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
                     lastNs = ns
                     accumSec += dt
-                    // Cap Halo shader stepping at ~30 fps (`shadergradient/SKILL.md`)
                     if (accumSec >= 1.0 / 30.0) {
                         player.stepHaloFrame(
                             dtSec = accumSec,
@@ -164,6 +170,7 @@ fun NowPlayingOverlay(
                             rangeMax = haloCfg.rangeMax,
                             reduceMotion = reduceMotion,
                         )
+                        backdrop?.invalidateAllGlassViews()
                         accumSec = 0.0
                     }
                 }
@@ -189,7 +196,6 @@ fun NowPlayingOverlay(
             }
             .background(Color(tokens.backgroundArgb)),
     ) {
-        // Layer 1: Background (§6 strict mutual exclusion: Static Cover Ambient vs Animated Halo)
         Canvas(modifier = Modifier.fillMaxSize()) {
             @Suppress("UNUSED_VARIABLE")
             val frameVer = backdrop?.frameVersion?.intValue ?: 0
@@ -251,7 +257,6 @@ fun NowPlayingOverlay(
                     )
                 }
             } else {
-                // Animated Halo (§6 exact settings, rendered at Pixel Density 0.4, paused freezes phase)
                 val haloW = ceil(size.width * 0.4f).toInt().coerceAtLeast(32)
                 val haloH = ceil(size.height * 0.4f).toInt().coerceAtLeast(32)
                 var shaderUsed = false
@@ -317,7 +322,6 @@ fun NowPlayingOverlay(
                 }
             }
 
-            // Contrast-protecting top/bottom gradient scrim (`KNOWN-BUGS §15`: strong contrast over Halo/ambient)
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
@@ -329,257 +333,174 @@ fun NowPlayingOverlay(
             )
         }
 
-        // Layer 2: No-scroll proportional foreground stack (`§5` exact control order)
-        Column(
+        // Artwork / Lyrics stage inside Layer 0 above the scrim (leaving bottom zone free for Layer 1 glass capsule)
+        BoxWithConstraints(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = DesignTokens.SPACE_MD_LG_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(top = 64.dp, bottom = 264.dp, start = 24.dp, end = 24.dp),
         ) {
-            // 1. Top Header Bar
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                LiquidumGlassButton(
-                    icon = AppIcons.ChevronDown,
-                    contentDescription = "Collapse Now Playing",
-                    buttonWidth = 48.dp,
-                    buttonHeight = 48.dp,
-                    iconSize = 20.dp,
-                    tintOverride = textOnArt,
-                    onClick = onCollapse,
+            if (showLyrics) {
+                SyncedLyricsStage(
+                    song = song,
+                    positionMsProvider = { player.positionMs },
+                    fontScale = settings.lyricsFontScale,
+                    animStyle = LyricsAnimStyle.fromId(settings.lyricsAnimStyleId),
+                    reduceMotion = reduceMotion,
+                    accent = accent,
+                    textColor = textOnArt,
+                    subtextColor = subtextOnArt,
+                    onSeekTo = { player.seekTo(it) },
                 )
-                BasicText(
-                    text = if (showLyrics) "LYRICS" else song.album.uppercase(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        fontFamily = font,
-                        color = subtextOnArt,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        letterSpacing = 0.8.sp,
-                    ),
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            } else if (coverBitmap != null) {
+                val stageSideDp = min(maxWidth.value, maxHeight.value) * 0.94f
+                FeatheredArtworkStage(
+                    coverBitmap = coverBitmap,
+                    sideDp = stageSideDp,
                 )
-                if (showLyrics) {
-                    LiquidumGlassButton(
-                        icon = AppIcons.Settings,
-                        contentDescription = "Lyrics options",
-                        buttonWidth = 48.dp,
-                        buttonHeight = 48.dp,
-                        iconSize = 20.dp,
-                        tintOverride = textOnArt,
-                        onClick = { activeSheet = NowPlayingSheet.LYRICS_OPTIONS },
-                    )
-                } else {
-                    Spacer(modifier = Modifier.size(48.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Layer 1 (`glassOverlayView`) Now Playing chrome:
+ * - Top `CLEAR` QWEA0 buttons: `Exit`, `Lyrics`, `Music Settings` with Liquidum `_BarMotion` enter/exit springs
+ * - Bottom `REGULAR` QWEA0 glass capsule with Liquidum `GlassPressPhysics` and glass-less [LiquidumPressIconButton]s
+ */
+@Composable
+fun NowPlayingGlassOverlay(
+    song: Song,
+    resolvedTitle: String,
+    resolvedArtist: String,
+    isFavorite: Boolean,
+    showLyrics: Boolean,
+    onToggleLyrics: () -> Unit,
+    onOpenSheet: (NowPlayingSheet) -> Unit,
+    player: AudioPlaybackController,
+    reduceMotion: Boolean,
+    tokens: AppColorTokens,
+    transitionProgress: Float,
+    onCollapse: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenSongMore: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val font = LocalAppFontFamily.current
+    val backdrop = LocalGlassBackdrop.current
+    val themeEnv = LocalGlassThemeEnv.current
+    val reduceTransparency = themeEnv?.reduceTransparency ?: false
+    val isDark = themeEnv?.appearanceSnapshot?.isDark ?: true
+
+    val isPlaying = player.playbackState == PlaybackUiState.PLAYING
+    var scrubbingProgress by remember { mutableStateOf<Float?>(null) }
+
+    val textOnArt = Color(ArtworkScrimTokens.TEXT_ON_ART_ARGB)
+    val subtextOnArt = Color(ArtworkScrimTokens.SUBTEXT_ON_ART_ARGB)
+    val accent = Color(tokens.accentArgb)
+
+    // Liquidum `_BarMotion` emerge spring for the 3 top CLEAR glass buttons
+    val topBarScale by animateFloatAsState(
+        targetValue = if (transitionProgress > 0.25f) 1f else 0.2f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.7f, stiffness = 400f),
+        label = "npTopBarScale",
+    )
+    val topBarAlpha by animateFloatAsState(
+        targetValue = if (transitionProgress > 0.25f) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.91f, stiffness = 182f),
+        label = "npTopBarAlpha",
+    )
+
+    // Liquidum `GlassPressPhysics` on the Now Playing REGULAR capsule
+    val capsulePress = remember { GlassPressPhysics(360.0, 220.0) }
+    capsulePress.reduceMotion = reduceMotion
+    var capsuleTicker by remember { mutableStateOf(false) }
+    var capsuleTick by remember { mutableIntStateOf(0) }
+    var capsuleHeightPx by remember { mutableIntStateOf(0) }
+    var npCapsuleGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+
+    DisposableEffect(backdrop, npCapsuleGlassRef) {
+        val view = npCapsuleGlassRef
+        if (backdrop != null && view != null) {
+            backdrop.registerGlassView(view)
+        }
+        onDispose {
+            if (backdrop != null && view != null) {
+                backdrop.unregisterGlassView(view)
+            }
+        }
+    }
+
+    DisposableEffect(backdrop, capsuleTicker) {
+        val endMotion = if (capsuleTicker) backdrop?.beginAnimationMotion() else null
+        onDispose { endMotion?.invoke() }
+    }
+
+    LaunchedEffect(capsuleTicker) {
+        if (!capsuleTicker) return@LaunchedEffect
+        var lastNs = 0L
+        while (capsuleTicker) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                lastNs = ns
+                val active = capsulePress.tick(dt)
+                capsuleTick++
+                if (!active) {
+                    capsuleTicker = false
                 }
             }
+        }
+    }
 
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-
-            // 2. Flexible Artwork / Lyrics Stage (`weight(1f)` guarantees no-scroll fit on 407x904dp & smaller screens)
-            BoxWithConstraints(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                if (showLyrics) {
-                    SyncedLyricsStage(
-                        song = song,
-                        positionMsProvider = { player.positionMs },
-                        fontScale = settings.lyricsFontScale,
-                        animStyle = LyricsAnimStyle.fromId(settings.lyricsAnimStyleId),
-                        reduceMotion = reduceMotion,
-                        accent = accent,
-                        textColor = textOnArt,
-                        subtextColor = subtextOnArt,
-                        onSeekTo = { player.seekTo(it) },
-                    )
-                } else if (coverBitmap != null) {
-                    val stageSideDp = min(maxWidth.value, maxHeight.value) * 0.94f
-                    FeatheredArtworkStage(
-                        coverBitmap = coverBitmap,
-                        sideDp = stageSideDp,
-                    )
-                } else {
-                    // Coverless state: keep stage transparent so the animated Halo shines unobstructed (`§6`)
-                    Spacer(modifier = Modifier.fillMaxSize())
-                }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = (1f - transitionProgress) * size.height
+                alpha = transitionProgress.coerceIn(0f, 1f)
             }
-
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_MD_DP.dp))
-
-            // 3. Metadata Block (Title + Artist/Album ONLY — NO format/quality line per `§5`)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                BasicText(
-                    text = song.title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        fontFamily = font,
-                        color = textOnArt,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                BasicText(
-                    text = "${song.artist} — ${song.album}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        fontFamily = font,
-                        color = subtextOnArt,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_MD_DP.dp))
-
-            // 4. Seek Bar + Times (`>= 48dp` interactive touch height; draw-phase read avoids 60fps recomposition)
-            val durationMs = player.durationMs.coerceAtLeast(1L)
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                    .pointerInput(durationMs) {
-                        detectTapGestures { offset ->
-                            val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            player.seekTo((frac * durationMs).toLong())
-                        }
-                    }
-                    .pointerInput(durationMs) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                scrubbingProgress = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                scrubbingProgress = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            },
-                            onDragEnd = {
-                                scrubbingProgress?.let { frac -> player.seekTo((frac * durationMs).toLong()) }
-                                scrubbingProgress = null
-                            },
-                            onDragCancel = {
-                                scrubbingProgress = null
-                            },
-                        )
-                    },
-            ) {
-                Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
-                    val liveProgress = (player.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                    val shownProgress = scrubbingProgress ?: liveProgress
-                    val trackY = size.height * 0.5f
-                    val trackH = 4.dp.toPx()
-                    drawRoundRect(
-                        color = subtextOnArt.copy(alpha = 0.35f),
-                        topLeft = Offset(0f, trackY - trackH * 0.5f),
-                        size = Size(size.width, trackH),
-                        cornerRadius = CornerRadius(trackH * 0.5f),
-                    )
-                    val activeW = size.width * shownProgress
-                    drawRoundRect(
-                        color = textOnArt,
-                        topLeft = Offset(0f, trackY - trackH * 0.5f),
-                        size = Size(activeW, trackH),
-                        cornerRadius = CornerRadius(trackH * 0.5f),
-                    )
-                    val thumbR = if (scrubbingProgress != null) 7.dp.toPx() else 5.dp.toPx()
-                    drawCircle(
-                        color = textOnArt,
-                        radius = thumbR,
-                        center = Offset(activeW.coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR)), trackY),
-                    )
-                }
-            }
-
-            NowPlayingTimeRow(
-                durationMs = durationMs,
-                scrubbingProgress = scrubbingProgress,
-                positionSecondsProvider = { (player.positionMs / 1000L) },
-                color = subtextOnArt,
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 1. Top Header Bar (`Exit`, `Lyrics`, `Music Settings` CLEAR QWEA0 glass buttons)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    scaleX = topBarScale
+                    scaleY = topBarScale
+                    alpha = topBarAlpha.coerceIn(0f, 1f)
+                },
+        ) {
+            LiquidumGlassButton(
+                icon = AppIcons.ChevronDown,
+                contentDescription = "Exit Now Playing",
+                buttonWidth = 48.dp,
+                buttonHeight = 48.dp,
+                iconSize = 20.dp,
+                tintOverride = textOnArt,
+                onClick = onCollapse,
             )
-
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-
-            // 5. Primary 5-Button Transport Row (`§5` exact LTR order: Repeat / Previous / Play / Next / Shuffle)
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                LiquidumGlassButton(
-                    icon = AppIcons.Repeat,
-                    contentDescription = when (player.repeatMode) {
-                        RepeatMode.OFF -> "Repeat off"
-                        RepeatMode.ALL -> "Repeat all"
-                        RepeatMode.ONE -> "Repeat one"
-                    },
-                    buttonWidth = 48.dp,
-                    buttonHeight = 48.dp,
-                    iconSize = 20.dp,
-                    tintOverride = if (player.repeatMode == RepeatMode.OFF) subtextOnArt else accent,
-                    onClick = { player.repeatMode = player.repeatMode.next() },
-                )
-                LiquidumGlassButton(
-                    icon = AppIcons.Previous,
-                    contentDescription = "Previous track",
-                    buttonWidth = 52.dp,
-                    buttonHeight = 52.dp,
-                    iconSize = 24.dp,
-                    tintOverride = textOnArt,
-                    onClick = { player.skipPrevious() },
-                )
-                LiquidumGlassButton(
-                    icon = if (isPlaying) AppIcons.Pause else AppIcons.Play,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    buttonWidth = 64.dp,
-                    buttonHeight = 64.dp,
-                    iconSize = 28.dp,
-                    tintOverride = textOnArt,
-                    onClick = { player.togglePlayPause() },
-                )
-                LiquidumGlassButton(
-                    icon = AppIcons.Next,
-                    contentDescription = "Next track",
-                    buttonWidth = 52.dp,
-                    buttonHeight = 52.dp,
-                    iconSize = 24.dp,
-                    tintOverride = textOnArt,
-                    onClick = { player.skipNext() },
-                )
-                LiquidumGlassButton(
-                    icon = AppIcons.Shuffle,
-                    contentDescription = if (player.shuffleEnabled) "Shuffle on" else "Shuffle off",
-                    buttonWidth = 48.dp,
-                    buttonHeight = 48.dp,
-                    iconSize = 20.dp,
-                    tintOverride = if (player.shuffleEnabled) accent else subtextOnArt,
-                    onClick = { player.shuffleEnabled = !player.shuffleEnabled },
-                )
-            }
-
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_MD_DP.dp))
-
-            // 6. Bottom 5-Button Action Row (`§5` exact LTR order: Lyrics / Like / Sleep / Queue / More)
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            BasicText(
+                text = if (showLyrics) "LYRICS" else song.album.uppercase(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontFamily = font,
+                    color = subtextOnArt,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    letterSpacing = 0.8.sp,
+                ),
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.MIN_TOUCH_SPACING_DP.dp)) {
                 LiquidumGlassButton(
                     icon = AppIcons.Lyrics,
                     contentDescription = if (showLyrics) "Hide lyrics" else "Show lyrics",
@@ -587,79 +508,361 @@ fun NowPlayingOverlay(
                     buttonHeight = 48.dp,
                     iconSize = 20.dp,
                     tintOverride = if (showLyrics) accent else textOnArt,
-                    onClick = { showLyrics = !showLyrics },
+                    onClick = onToggleLyrics,
                 )
                 LiquidumGlassButton(
-                    icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
-                    contentDescription = if (isFavorite) "Unlike" else "Like",
-                    buttonWidth = 48.dp,
-                    buttonHeight = 48.dp,
-                    iconSize = 20.dp,
-                    tintOverride = if (isFavorite) accent else textOnArt,
-                    onClick = onToggleFavorite,
-                )
-                val sleepActive = player.sleepTimerRemainingMs > 0L || player.sleepStopAfterCurrentTrack
-                LiquidumGlassButton(
-                    icon = AppIcons.Sleep,
-                    contentDescription = "Sleep timer",
-                    buttonWidth = 48.dp,
-                    buttonHeight = 48.dp,
-                    iconSize = 20.dp,
-                    tintOverride = if (sleepActive) accent else textOnArt,
-                    onClick = { activeSheet = NowPlayingSheet.SLEEP_TIMER },
-                )
-                LiquidumGlassButton(
-                    icon = AppIcons.Queue,
-                    contentDescription = "Playback queue",
+                    icon = AppIcons.Settings,
+                    contentDescription = if (showLyrics) "Lyrics and Music Settings" else "Music Settings",
                     buttonWidth = 48.dp,
                     buttonHeight = 48.dp,
                     iconSize = 20.dp,
                     tintOverride = textOnArt,
-                    onClick = { activeSheet = NowPlayingSheet.QUEUE },
-                )
-                LiquidumGlassButton(
-                    icon = AppIcons.More,
-                    contentDescription = "More track and audio options",
-                    buttonWidth = 48.dp,
-                    buttonHeight = 48.dp,
-                    iconSize = 20.dp,
-                    tintOverride = textOnArt,
-                    onClick = onOpenSongMore,
+                    onClick = {
+                        onOpenSheet(if (showLyrics) NowPlayingSheet.LYRICS_OPTIONS else NowPlayingSheet.AUDIO_SETTINGS)
+                    },
                 )
             }
         }
 
-        when (activeSheet) {
-            NowPlayingSheet.NONE -> Unit
-            NowPlayingSheet.QUEUE -> NowPlayingQueueSheet(
-                player = player,
-                coverOverrides = settings.songCoverOverrides,
-                tokens = tokens,
-                onDismiss = { activeSheet = NowPlayingSheet.NONE },
+        Spacer(modifier = Modifier.weight(1f))
+
+        // 2. Bottom REGULAR QWEA0 Glass Capsule hosting metadata + seek + transport + secondary actions
+        @Suppress("UNUSED_VARIABLE")
+        val cTick = capsuleTick
+        @Suppress("UNUSED_VARIABLE")
+        val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
+        val pxPerDp = density.density
+        val pressSx = capsulePress.scaleX
+        val pressSy = capsulePress.scaleY
+        val pressDx = capsulePress.driftXDp * pxPerDp
+        val pressDy = capsulePress.driftYDp * pxPerDp
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = DesignTokens.SPACE_SM_DP.dp)
+                .onSizeChanged {
+                    capsuleHeightPx = it.height
+                    capsulePress.setSize((it.width / pxPerDp).toDouble(), (it.height / pxPerDp).toDouble())
+                }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        val d = density.density
+                        capsulePress.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
+                        capsuleTicker = true
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) {
+                                capsulePress.pointerUp()
+                                break
+                            } else {
+                                capsulePress.pointerMove(
+                                    change.position.x.toDouble() / d,
+                                    change.position.y.toDouble() / d,
+                                )
+                            }
+                        }
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = pressSx
+                        scaleY = pressSy
+                        translationX = pressDx
+                        translationY = pressDy
+                    }
+                    .shadow(
+                        elevation = 14.dp,
+                        shape = RoundedCornerShape(34.dp),
+                        clip = false,
+                        ambientColor = Color.Black.copy(alpha = 0.34f),
+                        spotColor = Color.Black.copy(alpha = 0.42f),
+                    ),
             )
-            NowPlayingSheet.SLEEP_TIMER -> NowPlayingSleepSheet(
-                player = player,
-                tokens = tokens,
-                onDismiss = { activeSheet = NowPlayingSheet.NONE },
+
+            AndroidView(
+                factory = { ctx ->
+                    BatterySafeLiquidGlassView(ctx).also { npCapsuleGlassRef = it }
+                },
+                update = { glassView ->
+                    npCapsuleGlassRef = glassView
+                    Qwea0GlassConfigs.applyRegularCapsule(
+                        view = glassView,
+                        shortSidePx = capsuleHeightPx.toFloat().coerceAtLeast(120f),
+                        isDark = isDark,
+                        reduceTransparency = reduceTransparency,
+                        isForeground = backdrop?.isForeground ?: true,
+                        isDynamic = backdrop?.isDynamicActive ?: false,
+                        backdropSource = backdrop?.backdropView,
+                    )
+                    glassView.cornerRadius = 34f * pxPerDp
+                    glassView.scaleX = pressSx
+                    glassView.scaleY = pressSy
+                    glassView.translationX = pressDx
+                    glassView.translationY = pressDy
+                    glassView.invalidate()
+                },
+                modifier = Modifier.matchParentSize(),
             )
-            NowPlayingSheet.LYRICS_OPTIONS -> LyricsOptionsSheet(
-                fontScale = settings.lyricsFontScale,
-                animStyleId = settings.lyricsAnimStyleId,
-                tokens = tokens,
-                onSetFontScale = onSetLyricsFontScale,
-                onSetAnimStyle = onSetLyricsAnimStyle,
-                onDismiss = { activeSheet = NowPlayingSheet.NONE },
-            )
-            NowPlayingSheet.AUDIO_SETTINGS -> NowPlayingAudioSheet(
-                settings = settings,
-                tokens = tokens,
-                onSetSpeed = onSetSpeed,
-                onSetPitch = onSetPitch,
-                onSetEqEnabled = onSetEqEnabled,
-                onSetEqBands = onSetEqBands,
-                onDismiss = { activeSheet = NowPlayingSheet.NONE },
-            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = pressSx
+                        scaleY = pressSy
+                        translationX = pressDx
+                        translationY = pressDy
+                    }
+                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_MD_DP.dp),
+            ) {
+                BasicText(
+                    text = resolvedTitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontFamily = font,
+                        color = textOnArt,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                BasicText(
+                    text = "$resolvedArtist — ${song.album}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontFamily = font,
+                        color = subtextOnArt,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Normal,
+                    ),
+                )
+
+                Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+
+                val durationMs = player.durationMs.coerceAtLeast(1L)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                        .pointerInput(durationMs) {
+                            detectTapGestures { offset ->
+                                val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                player.seekTo((frac * durationMs).toLong())
+                            }
+                        }
+                        .pointerInput(durationMs) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    scrubbingProgress = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    scrubbingProgress = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                },
+                                onDragEnd = {
+                                    scrubbingProgress?.let { frac -> player.seekTo((frac * durationMs).toLong()) }
+                                    scrubbingProgress = null
+                                },
+                                onDragCancel = {
+                                    scrubbingProgress = null
+                                },
+                            )
+                        },
+                ) {
+                    Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
+                        val liveProgress = (player.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                        val shownProgress = scrubbingProgress ?: liveProgress
+                        val trackY = size.height * 0.5f
+                        val trackH = 4.dp.toPx()
+                        drawRoundRect(
+                            color = subtextOnArt.copy(alpha = 0.35f),
+                            topLeft = Offset(0f, trackY - trackH * 0.5f),
+                            size = Size(size.width, trackH),
+                            cornerRadius = CornerRadius(trackH * 0.5f),
+                        )
+                        val activeW = size.width * shownProgress
+                        drawRoundRect(
+                            color = textOnArt,
+                            topLeft = Offset(0f, trackY - trackH * 0.5f),
+                            size = Size(activeW, trackH),
+                            cornerRadius = CornerRadius(trackH * 0.5f),
+                        )
+                        val thumbR = if (scrubbingProgress != null) 7.dp.toPx() else 5.dp.toPx()
+                        drawCircle(
+                            color = textOnArt,
+                            radius = thumbR,
+                            center = Offset(activeW.coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR)), trackY),
+                        )
+                    }
+                }
+
+                NowPlayingTimeRow(
+                    durationMs = durationMs,
+                    scrubbingProgress = scrubbingProgress,
+                    positionSecondsProvider = { (player.positionMs / 1000L) },
+                    color = subtextOnArt,
+                )
+
+                Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    LiquidumPressIconButton(
+                        icon = AppIcons.Repeat,
+                        contentDescription = when (player.repeatMode) {
+                            RepeatMode.OFF -> "Repeat off"
+                            RepeatMode.ALL -> "Repeat all"
+                            RepeatMode.ONE -> "Repeat one"
+                        },
+                        buttonWidth = 48.dp,
+                        buttonHeight = 48.dp,
+                        iconSize = 20.dp,
+                        tintOverride = if (player.repeatMode == RepeatMode.OFF) subtextOnArt else accent,
+                        onClick = { player.repeatMode = player.repeatMode.next() },
+                    )
+                    LiquidumPressIconButton(
+                        icon = AppIcons.Previous,
+                        contentDescription = "Previous track",
+                        buttonWidth = 52.dp,
+                        buttonHeight = 52.dp,
+                        iconSize = 24.dp,
+                        tintOverride = textOnArt,
+                        onClick = { player.skipPrevious() },
+                    )
+                    LiquidumPressIconButton(
+                        icon = if (isPlaying) AppIcons.Pause else AppIcons.Play,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        buttonWidth = 60.dp,
+                        buttonHeight = 60.dp,
+                        iconSize = 28.dp,
+                        tintOverride = textOnArt,
+                        onClick = { player.togglePlayPause() },
+                    )
+                    LiquidumPressIconButton(
+                        icon = AppIcons.Next,
+                        contentDescription = "Next track",
+                        buttonWidth = 52.dp,
+                        buttonHeight = 52.dp,
+                        iconSize = 24.dp,
+                        tintOverride = textOnArt,
+                        onClick = { player.skipNext() },
+                    )
+                    LiquidumPressIconButton(
+                        icon = AppIcons.Shuffle,
+                        contentDescription = if (player.shuffleEnabled) "Shuffle on" else "Shuffle off",
+                        buttonWidth = 48.dp,
+                        buttonHeight = 48.dp,
+                        iconSize = 20.dp,
+                        tintOverride = if (player.shuffleEnabled) accent else subtextOnArt,
+                        onClick = { player.shuffleEnabled = !player.shuffleEnabled },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(DesignTokens.SPACE_XS_DP.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    LiquidumPressIconButton(
+                        icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
+                        contentDescription = if (isFavorite) "Unlike" else "Like",
+                        buttonWidth = 48.dp,
+                        buttonHeight = 48.dp,
+                        iconSize = 20.dp,
+                        tintOverride = if (isFavorite) accent else textOnArt,
+                        onClick = onToggleFavorite,
+                    )
+                    val sleepActive = player.sleepTimerRemainingMs > 0L || player.sleepStopAfterCurrentTrack
+                    LiquidumPressIconButton(
+                        icon = AppIcons.Sleep,
+                        contentDescription = "Sleep timer",
+                        buttonWidth = 48.dp,
+                        buttonHeight = 48.dp,
+                        iconSize = 20.dp,
+                        tintOverride = if (sleepActive) accent else textOnArt,
+                        onClick = { onOpenSheet(NowPlayingSheet.SLEEP_TIMER) },
+                    )
+                    LiquidumPressIconButton(
+                        icon = AppIcons.Queue,
+                        contentDescription = "Playback queue",
+                        buttonWidth = 48.dp,
+                        buttonHeight = 48.dp,
+                        iconSize = 20.dp,
+                        tintOverride = textOnArt,
+                        onClick = { onOpenSheet(NowPlayingSheet.QUEUE) },
+                    )
+                    LiquidumPressIconButton(
+                        icon = AppIcons.More,
+                        contentDescription = "More track and audio options",
+                        buttonWidth = 48.dp,
+                        buttonHeight = 48.dp,
+                        iconSize = 20.dp,
+                        tintOverride = textOnArt,
+                        onClick = onOpenSongMore,
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+fun NowPlayingSheetHost(
+    activeSheet: NowPlayingSheet,
+    player: AudioPlaybackController,
+    settings: AppSettingsState,
+    tokens: AppColorTokens,
+    onSetSpeed: (Float) -> Unit,
+    onSetPitch: (Float) -> Unit,
+    onSetEqEnabled: (Boolean) -> Unit,
+    onSetEqBands: (List<Float>) -> Unit,
+    onSetLyricsFontScale: (Float) -> Unit,
+    onSetLyricsAnimStyle: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    when (activeSheet) {
+        NowPlayingSheet.NONE -> Unit
+        NowPlayingSheet.QUEUE -> NowPlayingQueueSheet(
+            player = player,
+            coverOverrides = settings.songCoverOverrides,
+            tokens = tokens,
+            onDismiss = onDismiss,
+        )
+        NowPlayingSheet.SLEEP_TIMER -> NowPlayingSleepSheet(
+            player = player,
+            tokens = tokens,
+            onDismiss = onDismiss,
+        )
+        NowPlayingSheet.LYRICS_OPTIONS -> LyricsOptionsSheet(
+            fontScale = settings.lyricsFontScale,
+            animStyleId = settings.lyricsAnimStyleId,
+            tokens = tokens,
+            onSetFontScale = onSetLyricsFontScale,
+            onSetAnimStyle = onSetLyricsAnimStyle,
+            onDismiss = onDismiss,
+        )
+        NowPlayingSheet.AUDIO_SETTINGS -> NowPlayingAudioSheet(
+            settings = settings,
+            tokens = tokens,
+            onSetSpeed = onSetSpeed,
+            onSetPitch = onSetPitch,
+            onSetEqEnabled = onSetEqEnabled,
+            onSetEqBands = onSetEqBands,
+            onDismiss = onDismiss,
+        )
     }
 }
 

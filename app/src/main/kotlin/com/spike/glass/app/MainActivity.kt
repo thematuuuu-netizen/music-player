@@ -1,18 +1,21 @@
 package com.spike.glass.app
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -23,8 +26,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,11 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
+import com.spike.glass.app.data.AppSettingsState
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.LocalLibrarySnapshot
 import com.spike.glass.app.data.LocalMusicRepository
@@ -47,13 +50,13 @@ import com.spike.glass.app.data.PrefsStore
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
 import com.spike.glass.app.glass.FloatingGlassDock
+import com.spike.glass.app.glass.GlassBackdropState
 import com.spike.glass.app.glass.GlassThemeEnv
+import com.spike.glass.app.glass.HardwareShaderHost
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.MiniPlayerDisplayState
 import com.spike.glass.app.glass.backdropLumaEstimate
-import com.spike.glass.app.glass.captureGlassBackdrop
-import com.spike.glass.app.glass.rememberGlassBackdropState
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.app.ui.AddToPlaylistModal
 import com.spike.glass.app.ui.AddTracksToPlaylistModal
@@ -66,7 +69,10 @@ import com.spike.glass.app.ui.LibraryScreenHost
 import com.spike.glass.app.ui.LocalAppFontFamily
 import com.spike.glass.app.ui.LocalMotionStyle
 import com.spike.glass.app.ui.NowPlayingAudioSheet
-import com.spike.glass.app.ui.NowPlayingOverlay
+import com.spike.glass.app.ui.NowPlayingBackdropLayer
+import com.spike.glass.app.ui.NowPlayingGlassOverlay
+import com.spike.glass.app.ui.NowPlayingSheet
+import com.spike.glass.app.ui.NowPlayingSheetHost
 import com.spike.glass.app.ui.SearchOverlayPanel
 import com.spike.glass.app.ui.SongMoreActionsSheet
 import com.spike.glass.app.ui.TopRightPersistentChrome
@@ -75,214 +81,319 @@ import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.AppColorPalettes
+import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Stable
+private class MusicPlayerAppState(
+    val prefsStore: PrefsStore,
+    val player: AudioPlaybackController,
+    val backdropState: GlassBackdropState,
+    initialSettings: AppSettingsState,
+    initialPermission: Boolean,
+    initialSystemDark: Boolean,
+    initialSystemReduceMotion: Boolean,
+) {
+    var settings by mutableStateOf(initialSettings)
+    var systemDark by mutableStateOf(initialSystemDark)
+    var systemReduceMotion by mutableStateOf(initialSystemReduceMotion)
+
+    var hasAudioPermission by mutableStateOf(initialPermission)
+    var rescanNonce by mutableIntStateOf(0)
+    var localSnapshot by mutableStateOf<LocalLibrarySnapshot?>(null)
+    var hasCompletedInitialLocalScan by mutableStateOf(!initialPermission)
+    var showAudioRationale by mutableStateOf(!initialPermission && !initialSettings.hasRequestedAudioPermission)
+
+    var selectedTab by mutableStateOf(GlassTab.HOME)
+    var detailRoute by mutableStateOf<DetailRoute>(DetailRoute.None)
+    var searchOpen by mutableStateOf(false)
+    var drawerSettingsOpen by mutableStateOf(false)
+    var nowPlayingOpen by mutableStateOf(false)
+    var nowPlayingShowLyrics by mutableStateOf(false)
+    var nowPlayingSheet by mutableStateOf(NowPlayingSheet.NONE)
+
+    var actionSheetSong by mutableStateOf<Song?>(null)
+    var addToPlaylistSong by mutableStateOf<Song?>(null)
+    var changeCoverSong by mutableStateOf<Song?>(null)
+    var addTracksPlaylistId by mutableStateOf<String?>(null)
+    var audioSettingsModalOpen by mutableStateOf(false)
+
+    var bottomInsetDp by mutableStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
+
+    val npAnimatable = Animatable(0f)
+
+    val appearance = GlassAppearance(
+        initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
+        heightDp = DesignTokens.CAPSULE_HEIGHT_DP.toDouble(),
+    )
+
+    val isDark: Boolean
+        get() = settings.darkModeOverride ?: systemDark
+
+    val reduceMotion: Boolean
+        get() = settings.reduceMotionOverride ?: systemReduceMotion
+
+    val tokens: AppColorTokens
+        get() = AppColorPalettes.tokensFor(isDark, settings.palette)
+
+    val hasRealLocalTracks: Boolean
+        get() = hasAudioPermission && (localSnapshot?.isRealLibrary == true)
+
+    val waitingInitialLocalScan: Boolean
+        get() = hasAudioPermission && !hasCompletedInitialLocalScan
+
+    val songs: List<Song>
+        get() = when {
+            hasRealLocalTracks -> localSnapshot!!.songs
+            waitingInitialLocalScan -> emptyList()
+            else -> SyntheticLibrary.songs
+        }
+
+    val albums
+        get() = when {
+            hasRealLocalTracks -> localSnapshot!!.albums
+            waitingInitialLocalScan -> emptyList()
+            else -> SyntheticLibrary.albums
+        }
+
+    val artists
+        get() = when {
+            hasRealLocalTracks -> localSnapshot!!.artists
+            waitingInitialLocalScan -> emptyList()
+            else -> SyntheticLibrary.artists
+        }
+
+    val isRealLibraryDisplay: Boolean
+        get() = hasRealLocalTracks || waitingInitialLocalScan
+}
+
 class MainActivity : ComponentActivity() {
+
+    private var appState: MusicPlayerAppState? = null
+    private var unregisterObserver: (() -> Unit)? = null
+    private lateinit var audioPermissionLauncher: ActivityResultLauncher<String>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Capture failures before Activity, Compose, or shader initialization (`KNOWN-BUGS.md` §1).
         CrashCapture.install(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            MusicPlayerRoot(
-                onSystemBarsTheme = { dark ->
-                    enableEdgeToEdge(
-                        statusBarStyle = if (dark) {
-                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                        },
-                        navigationBarStyle = if (dark) {
-                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                        },
-                    )
-                },
+
+        val rootFrame = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            clipChildren = false
+            clipToPadding = false
         }
-    }
-}
 
-@Composable
-private fun MusicPlayerRoot(
-    onSystemBarsTheme: (Boolean) -> Unit,
-) {
-    val context = LocalContext.current
-    val prefsStore = remember(context) { PrefsStore(context) }
-    var settings by remember { mutableStateOf(prefsStore.load()) }
+        val backdropContentView = ComposeView(this).apply { id = View.generateViewId() }
+        val glassOverlayView = ComposeView(this).apply { id = View.generateViewId() }
+        val modalOverlayView = ComposeView(this).apply { id = View.generateViewId() }
 
-    val systemDark = isSystemInDarkTheme()
-    val systemReduceMotion = remember(context) {
-        runCatching {
+        // Strictly ordered 3-layer sibling hierarchy:
+        // Child 0: backdropContentView (opaque library/search/NowPlaying backdrop; 0 glass views)
+        // Child 1: glassOverlayView (QWEA0 glass buttons & capsules with backdropSource = backdropContentView)
+        // Child 2: modalOverlayView (drawers, action sheets, audio/lyrics/tag modals)
+        rootFrame.addView(
+            backdropContentView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        rootFrame.addView(
+            glassOverlayView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        rootFrame.addView(
+            modalOverlayView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+
+        val prefsStore = PrefsStore(this)
+        val initialSettings = prefsStore.load()
+        val initialPermission = LocalMusicRepository.hasAudioPermission(this)
+        val systemDarkNow =
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val systemReduceMotionNow = runCatching {
             Settings.Global.getFloat(
-                context.contentResolver,
+                contentResolver,
                 Settings.Global.ANIMATOR_DURATION_SCALE,
                 1f,
             ) == 0f
         }.getOrDefault(false)
-    }
 
-    val isDark = settings.darkModeOverride ?: systemDark
-    val reduceMotion = settings.reduceMotionOverride ?: systemReduceMotion
-    val tokens = remember(isDark, settings.palette) {
-        AppColorPalettes.tokensFor(isDark, settings.palette)
-    }
-    val appFontFamily = remember(settings.fontChoiceId) {
-        AppThemeSupport.fontFamilyFor(settings.fontChoiceId)
-    }
-    val motionStyle = remember(settings.motionStyleId) {
-        MotionStyleChoice.fromId(settings.motionStyleId)
-    }
-
-    LaunchedEffect(isDark) {
-        onSystemBarsTheme(isDark)
-    }
-
-    val player = remember {
-        AudioPlaybackController(
-            initialSpeed = settings.playbackSpeed,
-            initialPitch = settings.playbackPitch,
-            initialEqEnabled = settings.eqEnabled,
-            initialEqBandsDb = settings.eqBandsDb,
-            context = context,
+        val player = AudioPlaybackController(
+            initialSpeed = initialSettings.playbackSpeed,
+            initialPitch = initialSettings.playbackPitch,
+            initialEqEnabled = initialSettings.eqEnabled,
+            initialEqBandsDb = initialSettings.eqBandsDb,
+            context = this,
         )
-    }
-    DisposableEffect(player) {
-        onDispose { player.release() }
-    }
 
-    var hasAudioPermission by remember { mutableStateOf(LocalMusicRepository.hasAudioPermission(context)) }
-    var rescanNonce by remember { mutableIntStateOf(0) }
-    var localSnapshot by remember { mutableStateOf<LocalLibrarySnapshot?>(null) }
-    var hasCompletedInitialLocalScan by remember { mutableStateOf(!hasAudioPermission) }
-    var showAudioRationale by remember {
-        mutableStateOf(!hasAudioPermission && !settings.hasRequestedAudioPermission)
-    }
-
-    var selectedTab by remember { mutableStateOf(GlassTab.HOME) }
-    var detailRoute by remember { mutableStateOf<DetailRoute>(DetailRoute.None) }
-
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasAudioPermission = granted
-        prefsStore.setHasRequestedAudioPermission(true)
-        settings = settings.copy(hasRequestedAudioPermission = true)
-        if (granted) {
-            hasCompletedInitialLocalScan = false
-            rescanNonce++
-        } else {
-            hasCompletedInitialLocalScan = true
+        val backdropState = GlassBackdropState(
+            shaderHost = HardwareShaderHost(),
+            frameVersion = mutableIntStateOf(0),
+            sceneDrawTick = mutableIntStateOf(0),
+            hostView = rootFrame,
+        ).apply {
+            backdropView = backdropContentView
         }
-    }
 
-    // Foreground-scoped MediaStore ContentObserver: attaches on ON_START (or immediate grant while
-    // started) and immediately detaches on ON_STOP so background battery draw is zero (`§2`, `§4`).
-    val lifecycleOwner = context as? LifecycleOwner
-    DisposableEffect(lifecycleOwner, context, hasAudioPermission) {
-        var unregisterObserver: (() -> Unit)? = null
-        if (lifecycleOwner != null) {
-            if (hasAudioPermission && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                unregisterObserver = LocalMusicRepository.registerObserver(context) {
-                    rescanNonce++
+        val state = MusicPlayerAppState(
+            prefsStore = prefsStore,
+            player = player,
+            backdropState = backdropState,
+            initialSettings = initialSettings,
+            initialPermission = initialPermission,
+            initialSystemDark = systemDarkNow,
+            initialSystemReduceMotion = systemReduceMotionNow,
+        )
+        appState = state
+
+        audioPermissionLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            state.hasAudioPermission = granted
+            prefsStore.setHasRequestedAudioPermission(true)
+            state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+            if (granted) {
+                state.hasCompletedInitialLocalScan = false
+                state.rescanNonce++
+            } else {
+                state.hasCompletedInitialLocalScan = true
+            }
+        }
+
+        val requestPermissionFromBanner: () -> Unit = {
+            val perm = LocalMusicRepository.requiredAudioPermission()
+            val grantedNow = LocalMusicRepository.hasAudioPermission(this)
+            if (grantedNow) {
+                state.hasAudioPermission = true
+                state.hasCompletedInitialLocalScan = false
+                state.rescanNonce++
+            } else {
+                val canShowSystemPrompt = !state.settings.hasRequestedAudioPermission ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(this, perm)
+                if (canShowSystemPrompt) {
+                    prefsStore.setHasRequestedAudioPermission(true)
+                    state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+                    audioPermissionLauncher.launch(perm)
+                } else {
+                    runCatching {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", packageName, null),
+                            ),
+                        )
+                    }
                 }
             }
-            val observer = LifecycleEventObserver { _, event ->
+        }
+
+        lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_START -> {
-                        val grantedNow = LocalMusicRepository.hasAudioPermission(context)
-                        if (grantedNow != hasAudioPermission) {
-                            hasAudioPermission = grantedNow
+                        state.backdropState.updateForeground(true)
+                        val grantedNow = LocalMusicRepository.hasAudioPermission(this)
+                        if (grantedNow != state.hasAudioPermission) {
+                            state.hasAudioPermission = grantedNow
                             if (grantedNow) {
-                                showAudioRationale = false
-                                hasCompletedInitialLocalScan = false
-                                rescanNonce++
+                                state.showAudioRationale = false
+                                state.hasCompletedInitialLocalScan = false
+                                state.rescanNonce++
                             }
                         }
                         if (grantedNow && unregisterObserver == null) {
-                            unregisterObserver = LocalMusicRepository.registerObserver(context) {
-                                rescanNonce++
+                            unregisterObserver = LocalMusicRepository.registerObserver(this) {
+                                state.rescanNonce++
                             }
                         }
                     }
                     Lifecycle.Event.ON_STOP -> {
+                        state.backdropState.updateForeground(false)
                         unregisterObserver?.invoke()
                         unregisterObserver = null
                     }
+                    Lifecycle.Event.ON_DESTROY -> {
+                        unregisterObserver?.invoke()
+                        unregisterObserver = null
+                        state.backdropState.dispose()
+                        state.player.release()
+                    }
                     else -> Unit
                 }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                unregisterObserver?.invoke()
-                unregisterObserver = null
-            }
-        } else {
-            onDispose { }
+            },
+        )
+
+        setContentView(rootFrame)
+
+        backdropContentView.setContent {
+            BackdropCoordinatorAndContent(
+                state = state,
+                onSystemBarsTheme = { dark -> applySystemBarsTheme(dark) },
+                onGrantAudioPermission = requestPermissionFromBanner,
+            )
+        }
+
+        glassOverlayView.setContent {
+            GlassChromeLayer(state = state)
+        }
+
+        modalOverlayView.setContent {
+            ModalOverlayLayer(
+                state = state,
+                onGrantAudioPermission = requestPermissionFromBanner,
+            )
         }
     }
 
-    LaunchedEffect(hasAudioPermission, rescanNonce) {
-        if (hasAudioPermission) {
-            val prevIsReal = localSnapshot?.isRealLibrary == true
-            val scanned = withContext(Dispatchers.IO) {
-                LocalMusicRepository.scanDeviceMusic(context)
-            }
-            localSnapshot = scanned
-            hasCompletedInitialLocalScan = true
-            if (scanned.isRealLibrary && !prevIsReal) {
-                detailRoute = DetailRoute.None
-            }
-        } else {
-            localSnapshot = null
-            hasCompletedInitialLocalScan = true
-        }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val night = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        appState?.systemDark = night
     }
 
-    val requestPermissionFromBanner: () -> Unit = {
-        val perm = LocalMusicRepository.requiredAudioPermission()
-        val grantedNow = LocalMusicRepository.hasAudioPermission(context)
-        if (grantedNow) {
-            hasAudioPermission = true
-            hasCompletedInitialLocalScan = false
-            rescanNonce++
-        } else {
-            val activity = context as? ComponentActivity
-            val canShowSystemPrompt = activity != null && (
-                !settings.hasRequestedAudioPermission ||
-                    ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
-                )
-            if (canShowSystemPrompt) {
-                prefsStore.setHasRequestedAudioPermission(true)
-                settings = settings.copy(hasRequestedAudioPermission = true)
-                audioPermissionLauncher.launch(perm)
+    private fun applySystemBarsTheme(dark: Boolean) {
+        enableEdgeToEdge(
+            statusBarStyle = if (dark) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
             } else {
-                // Permanently denied on Android: open app settings directly without looping
-                runCatching {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.fromParts("package", context.packageName, null),
-                        ),
-                    )
-                }
-            }
-        }
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+            navigationBarStyle = if (dark) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ProvideAppLocals(
+    state: MusicPlayerAppState,
+    content: @Composable () -> Unit,
+) {
+    val isDark = state.isDark
+    val reduceMotion = state.reduceMotion
+    val tokens = state.tokens
+    val appFontFamily = remember(state.settings.fontChoiceId) {
+        AppThemeSupport.fontFamilyFor(state.settings.fontChoiceId)
+    }
+    val motionStyle = remember(state.settings.motionStyleId) {
+        MotionStyleChoice.fromId(state.settings.motionStyleId)
     }
 
-    val appearance = remember {
-        GlassAppearance(initialDark = isDark, heightDp = DesignTokens.CAPSULE_HEIGHT_DP.toDouble())
-    }
+    val appearance = state.appearance
     appearance.setSystemDark(isDark)
-    appearance.reduceTransparency = settings.reduceTransparency
-    appearance.contrast = settings.highContrast
+    appearance.reduceTransparency = state.settings.reduceTransparency
+    appearance.contrast = state.settings.highContrast
     appearance.sample(backdropLumaEstimate(tokens), snapImmediately = true)
     val appearanceSnap = appearance.snapshot()
 
@@ -291,64 +402,85 @@ private fun MusicPlayerRoot(
         appearance = appearance,
         appearanceSnapshot = appearanceSnap,
         reduceMotion = reduceMotion,
-        reduceTransparency = settings.reduceTransparency,
-        highContrast = settings.highContrast,
+        reduceTransparency = state.settings.reduceTransparency,
+        highContrast = state.settings.highContrast,
     )
 
-    val backdropState = rememberGlassBackdropState()
+    CompositionLocalProvider(
+        LocalGlassBackdrop provides state.backdropState,
+        LocalGlassThemeEnv provides themeEnv,
+        LocalAppFontFamily provides appFontFamily,
+        LocalMotionStyle provides motionStyle,
+        content = content,
+    )
+}
 
-    var searchOpen by remember { mutableStateOf(false) }
-    var drawerSettingsOpen by remember { mutableStateOf(false) }
-    var nowPlayingOpen by remember { mutableStateOf(false) }
-
-    var actionSheetSong by remember { mutableStateOf<Song?>(null) }
-    var addToPlaylistSong by remember { mutableStateOf<Song?>(null) }
-    var changeCoverSong by remember { mutableStateOf<Song?>(null) }
-    var addTracksPlaylistId by remember { mutableStateOf<String?>(null) }
-    var audioSettingsModalOpen by remember { mutableStateOf(false) }
-
-    var bottomInsetDp by remember {
-        mutableFloatStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
+@Composable
+private fun BackdropCoordinatorAndContent(
+    state: MusicPlayerAppState,
+    onSystemBarsTheme: (Boolean) -> Unit,
+    onGrantAudioPermission: () -> Unit,
+) {
+    val systemDark = isSystemInDarkTheme()
+    LaunchedEffect(systemDark) {
+        state.systemDark = systemDark
     }
 
-    val snap = localSnapshot
-    val hasRealLocalTracks = hasAudioPermission && (snap?.isRealLibrary == true)
-    val waitingInitialLocalScan = hasAudioPermission && !hasCompletedInitialLocalScan
-    val songs = when {
-        hasRealLocalTracks -> snap!!.songs
-        waitingInitialLocalScan -> emptyList()
-        else -> SyntheticLibrary.songs
+    val isDark = state.isDark
+    LaunchedEffect(isDark) {
+        onSystemBarsTheme(isDark)
     }
-    val albums = when {
-        hasRealLocalTracks -> snap!!.albums
-        waitingInitialLocalScan -> emptyList()
-        else -> SyntheticLibrary.albums
-    }
-    val artists = when {
-        hasRealLocalTracks -> snap!!.artists
-        waitingInitialLocalScan -> emptyList()
-        else -> SyntheticLibrary.artists
-    }
-    val isRealLibraryDisplay = hasRealLocalTracks || waitingInitialLocalScan
 
-    val loadedSong = player.currentSong
-    val isPlaying = player.playbackState == PlaybackUiState.PLAYING
-
-    LaunchedEffect(loadedSong) {
-        if (loadedSong == null) {
-            nowPlayingOpen = false
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(state.hasAudioPermission, state.rescanNonce) {
+        if (state.hasAudioPermission) {
+            val prevIsReal = state.localSnapshot?.isRealLibrary == true
+            val scanned = withContext(Dispatchers.IO) {
+                LocalMusicRepository.scanDeviceMusic(context)
+            }
+            state.localSnapshot = scanned
+            state.hasCompletedInitialLocalScan = true
+            if (scanned.isRealLibrary && !prevIsReal) {
+                state.detailRoute = DetailRoute.None
+            }
+        } else {
+            state.localSnapshot = null
+            state.hasCompletedInitialLocalScan = true
         }
     }
 
-    val npTarget = if (nowPlayingOpen && loadedSong != null) 1f else 0f
-    val npStiffness = (if (nowPlayingOpen) 480f else 680f) / motionStyle.durationScale.coerceAtLeast(0.5f)
-    val npProgress by animateFloatAsState(
-        targetValue = npTarget,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.92f, stiffness = npStiffness),
-        label = "nowPlayingTransition",
-    )
+    val loadedSong = state.player.currentSong
+    val isPlaying = state.player.playbackState == PlaybackUiState.PLAYING
 
-    // Advance playback clock ONLY while actually playing (0 tickers at rest)
+    LaunchedEffect(loadedSong) {
+        if (loadedSong == null) {
+            state.nowPlayingOpen = false
+            state.nowPlayingSheet = NowPlayingSheet.NONE
+        }
+    }
+
+    val npTarget = if (state.nowPlayingOpen && loadedSong != null) 1f else 0f
+    val motionStyle = remember(state.settings.motionStyleId) {
+        MotionStyleChoice.fromId(state.settings.motionStyleId)
+    }
+    LaunchedEffect(npTarget, state.reduceMotion, motionStyle) {
+        val endMotion = state.backdropState.beginAnimationMotion()
+        try {
+            if (state.reduceMotion) {
+                state.npAnimatable.snapTo(npTarget)
+            } else {
+                // Liquidum sheet show/dismiss spring (`glass_sheet.dart`: omega 18.1 / dismiss)
+                val stiffness = (if (npTarget > 0.5f) 327.6f else 560f) / motionStyle.durationScale.coerceAtLeast(0.5f)
+                state.npAnimatable.animateTo(
+                    targetValue = npTarget,
+                    animationSpec = spring(dampingRatio = 0.96f, stiffness = stiffness),
+                )
+            }
+        } finally {
+            endMotion()
+        }
+    }
+
     LaunchedEffect(isPlaying) {
         if (!isPlaying) return@LaunchedEffect
         var lastNs = 0L
@@ -356,498 +488,561 @@ private fun MusicPlayerRoot(
             withFrameNanos { ns ->
                 val dtMs = if (lastNs == 0L) 16L else ((ns - lastNs) / 1_000_000L).coerceIn(0L, 200L)
                 lastNs = ns
-                player.stepClock(dtMs)
+                state.player.stepClock(dtMs)
             }
         }
     }
 
-    val lastScreenPhase = remember(selectedTab, detailRoute, nowPlayingOpen, searchOpen, drawerSettingsOpen) {
+    val lastScreenPhase = remember(
+        state.selectedTab,
+        state.detailRoute,
+        state.nowPlayingOpen,
+        state.searchOpen,
+        state.drawerSettingsOpen,
+    ) {
         when {
-            nowPlayingOpen -> "now_playing"
-            drawerSettingsOpen -> "drawer_settings"
-            searchOpen -> "search"
-            detailRoute != DetailRoute.None -> detailRoute.toString()
-            else -> "tab_${selectedTab.name.lowercase()}"
+            state.nowPlayingOpen -> "now_playing"
+            state.drawerSettingsOpen -> "drawer_settings"
+            state.searchOpen -> "search"
+            state.detailRoute != DetailRoute.None -> state.detailRoute.toString()
+            else -> "tab_${state.selectedTab.name.lowercase()}"
         }
     }
     LaunchedEffect(lastScreenPhase) {
         CrashCapture.recordPhase(lastScreenPhase)
     }
 
-    BackHandler(
-        enabled = showAudioRationale || audioSettingsModalOpen || actionSheetSong != null ||
-            addToPlaylistSong != null || changeCoverSong != null || addTracksPlaylistId != null ||
-            drawerSettingsOpen || searchOpen || nowPlayingOpen || detailRoute != DetailRoute.None,
-    ) {
-        when {
-            showAudioRationale -> {
-                showAudioRationale = false
-                prefsStore.setHasRequestedAudioPermission(true)
-                settings = settings.copy(hasRequestedAudioPermission = true)
-            }
-            audioSettingsModalOpen -> audioSettingsModalOpen = false
-            changeCoverSong != null -> changeCoverSong = null
-            addToPlaylistSong != null -> addToPlaylistSong = null
-            addTracksPlaylistId != null -> addTracksPlaylistId = null
-            actionSheetSong != null -> actionSheetSong = null
-            drawerSettingsOpen -> drawerSettingsOpen = false
-            searchOpen -> searchOpen = false
-            nowPlayingOpen -> nowPlayingOpen = false
-            detailRoute != DetailRoute.None -> detailRoute = DetailRoute.None
-        }
-    }
+    val npProgress = state.npAnimatable.value
 
-    // Invalidate shared scene backdrop ONLY when visible scene state changes (never per playback tick)
+    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes
     LaunchedEffect(
-        selectedTab,
-        detailRoute,
-        searchOpen,
-        drawerSettingsOpen,
-        settings,
+        state.selectedTab,
+        state.detailRoute,
+        state.searchOpen,
+        state.drawerSettingsOpen,
+        state.settings,
+        isDark,
         loadedSong?.id,
+        state.nowPlayingShowLyrics,
         npProgress < 0.99f,
     ) {
-        backdropState.notifySceneChanged()
+        state.backdropState.notifySceneChanged()
     }
 
-    CompositionLocalProvider(
-        LocalGlassBackdrop provides backdropState,
-        LocalGlassThemeEnv provides themeEnv,
-        LocalAppFontFamily provides appFontFamily,
-        LocalMotionStyle provides motionStyle,
-    ) {
+    ProvideAppLocals(state) {
+        val tokens = state.tokens
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(tokens.backgroundArgb)),
         ) {
-            // Hide underlying chrome cleanly once Now Playing transition settles (prevents ghosting & idle glass passes)
             if (npProgress < 0.99f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) },
+                        .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) }
+                        .nestedScroll(state.backdropState.scrollInvalidator),
                 ) {
-                    // Layer 1: Opaque library/detail content captured once into sceneLayer
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(backdropState.scrollInvalidator)
-                            .captureGlassBackdrop(backdropState),
-                    ) {
-                        LibraryScreenHost(
-                            selectedTab = selectedTab,
-                            detailRoute = detailRoute,
-                            onOpenDetail = { detailRoute = it },
-                            onCloseDetail = { detailRoute = DetailRoute.None },
-                            songs = songs,
-                            albums = albums,
-                            artists = artists,
-                            playlists = settings.playlists,
-                            favoriteSongIds = settings.favoriteSongIds,
-                            coverOverrides = settings.songCoverOverrides,
-                            loadedSongId = loadedSong?.id,
-                            isPlaying = isPlaying,
-                            bottomInsetDp = bottomInsetDp,
-                            tokens = tokens,
-                            onPlaySong = { song, list ->
-                                val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-                                player.playQueue(list, idx)
-                            },
-                            onShuffleSongs = { list ->
-                                if (list.isNotEmpty()) {
-                                    player.shuffleEnabled = true
-                                    player.playQueue(list.shuffled(), 0)
-                                }
-                            },
-                            onToggleFavorite = { songId ->
-                                val next = if (songId in settings.favoriteSongIds) {
-                                    settings.favoriteSongIds - songId
-                                } else {
-                                    settings.favoriteSongIds + songId
-                                }
-                                prefsStore.setFavorites(next)
-                                settings = settings.copy(favoriteSongIds = next)
-                            },
-                            onOpenSongMore = { actionSheetSong = it },
-                            onCreatePlaylist = { name ->
-                                val newPl = UserPlaylist(
-                                    id = "pl_${System.currentTimeMillis()}",
-                                    name = name,
-                                    songIds = emptyList(),
-                                )
-                                val next = listOf(newPl) + settings.playlists
-                                prefsStore.setPlaylists(next)
-                                settings = settings.copy(playlists = next)
-                            },
-                            onDeletePlaylist = { plId ->
-                                val next = settings.playlists.filterNot { it.id == plId }
-                                prefsStore.setPlaylists(next)
-                                settings = settings.copy(playlists = next)
-                            },
-                            onRemoveFromPlaylist = { plId, idx ->
-                                val next = PlaylistOperations.removeSongAt(settings.playlists, plId, idx)
-                                prefsStore.setPlaylists(next)
-                                settings = settings.copy(playlists = next)
-                            },
-                            onMovePlaylistSong = { plId, from, to ->
-                                val next = PlaylistOperations.moveSong(settings.playlists, plId, from, to)
-                                prefsStore.setPlaylists(next)
-                                settings = settings.copy(playlists = next)
-                            },
-                            onOpenAddTrackToPlaylist = { addTracksPlaylistId = it },
-                            isRealLibrary = isRealLibraryDisplay,
-                            hasAudioPermission = hasAudioPermission,
-                            onGrantAudioPermission = requestPermissionFromBanner,
-                            onRescanLibrary = { rescanNonce++ },
-                            titleOverrides = settings.songTitleOverrides,
-                            artistOverrides = settings.songArtistOverrides,
-                        )
-                    }
-
-                    if (searchOpen) {
-                        SearchOverlayPanel(
-                            songs = songs,
-                            albums = albums,
-                            artists = artists,
-                            playlists = settings.playlists,
-                            coverOverrides = settings.songCoverOverrides,
-                            titleOverrides = settings.songTitleOverrides,
-                            artistOverrides = settings.songArtistOverrides,
-                            favoriteSongIds = settings.favoriteSongIds,
-                            loadedSongId = loadedSong?.id,
-                            isPlaying = isPlaying,
-                            bottomInsetDp = bottomInsetDp,
-                            tokens = tokens,
-                            onDismiss = { searchOpen = false },
-                            onPlaySong = { song, list ->
-                                val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-                                player.playQueue(list, idx)
-                            },
-                            onOpenAlbum = { detailRoute = DetailRoute.AlbumDetail(it.id) },
-                            onOpenArtist = { detailRoute = DetailRoute.ArtistDetail(it.id) },
-                            onOpenPlaylist = { detailRoute = DetailRoute.PlaylistDetail(it.id) },
-                            onToggleFavorite = { songId ->
-                                val next = if (songId in settings.favoriteSongIds) {
-                                    settings.favoriteSongIds - songId
-                                } else {
-                                    settings.favoriteSongIds + songId
-                                }
-                                prefsStore.setFavorites(next)
-                                settings = settings.copy(favoriteSongIds = next)
-                            },
-                            onOpenSongMore = { actionSheetSong = it },
-                        )
-                    }
-
-                    // Layer 2: Persistent top-right Search & Settings buttons on every screen
-                    if (!searchOpen) {
-                        TopRightPersistentChrome(
-                            onSearchClick = {
-                                searchOpen = true
-                                drawerSettingsOpen = false
-                            },
-                            onMenuClick = {
-                                drawerSettingsOpen = !drawerSettingsOpen
-                            },
-                            modifier = Modifier.align(Alignment.TopEnd),
-                        )
-                    }
-
-                    // Layer 3: Floating 6-tab capsule + dynamic mini-player capsule
-                    FloatingGlassDock(
-                        selectedTab = selectedTab,
-                        onTabSelected = { tab ->
-                            selectedTab = tab
-                            detailRoute = DetailRoute.None
-                            drawerSettingsOpen = false
-                            searchOpen = false
+                    LibraryScreenHost(
+                        selectedTab = state.selectedTab,
+                        detailRoute = state.detailRoute,
+                        onOpenDetail = { state.detailRoute = it },
+                        onCloseDetail = { state.detailRoute = DetailRoute.None },
+                        songs = state.songs,
+                        albums = state.albums,
+                        artists = state.artists,
+                        playlists = state.settings.playlists,
+                        favoriteSongIds = state.settings.favoriteSongIds,
+                        coverOverrides = state.settings.songCoverOverrides,
+                        loadedSongId = loadedSong?.id,
+                        isPlaying = isPlaying,
+                        bottomInsetDp = state.bottomInsetDp,
+                        tokens = tokens,
+                        onPlaySong = { song, list ->
+                            val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                            state.player.playQueue(list, idx)
                         },
-                        showTabLabels = settings.showTabLabels,
+                        onShuffleSongs = { list ->
+                            if (list.isNotEmpty()) {
+                                state.player.shuffleEnabled = true
+                                state.player.playQueue(list.shuffled(), 0)
+                            }
+                        },
+                        onToggleFavorite = { songId ->
+                            val next = if (songId in state.settings.favoriteSongIds) {
+                                state.settings.favoriteSongIds - songId
+                            } else {
+                                state.settings.favoriteSongIds + songId
+                            }
+                            state.prefsStore.setFavorites(next)
+                            state.settings = state.settings.copy(favoriteSongIds = next)
+                        },
+                        onOpenSongMore = { state.actionSheetSong = it },
+                        onCreatePlaylist = { name ->
+                            val newPl = UserPlaylist(
+                                id = "pl_${System.currentTimeMillis()}",
+                                name = name,
+                                songIds = emptyList(),
+                            )
+                            val next = listOf(newPl) + state.settings.playlists
+                            state.prefsStore.setPlaylists(next)
+                            state.settings = state.settings.copy(playlists = next)
+                        },
+                        onDeletePlaylist = { plId ->
+                            val next = state.settings.playlists.filterNot { it.id == plId }
+                            state.prefsStore.setPlaylists(next)
+                            state.settings = state.settings.copy(playlists = next)
+                        },
+                        onRemoveFromPlaylist = { plId, idx ->
+                            val next = PlaylistOperations.removeSongAt(state.settings.playlists, plId, idx)
+                            state.prefsStore.setPlaylists(next)
+                            state.settings = state.settings.copy(playlists = next)
+                        },
+                        onMovePlaylistSong = { plId, from, to ->
+                            val next = PlaylistOperations.moveSong(state.settings.playlists, plId, from, to)
+                            state.prefsStore.setPlaylists(next)
+                            state.settings = state.settings.copy(playlists = next)
+                        },
+                        onOpenAddTrackToPlaylist = { state.addTracksPlaylistId = it },
+                        isRealLibrary = state.isRealLibraryDisplay,
+                        hasAudioPermission = state.hasAudioPermission,
+                        onGrantAudioPermission = onGrantAudioPermission,
+                        onRescanLibrary = { state.rescanNonce++ },
+                        titleOverrides = state.settings.songTitleOverrides,
+                        artistOverrides = state.settings.songArtistOverrides,
+                    )
+
+                    SearchOverlayPanel(
+                        visible = state.searchOpen,
+                        reduceMotion = state.reduceMotion,
+                        songs = state.songs,
+                        albums = state.albums,
+                        artists = state.artists,
+                        playlists = state.settings.playlists,
+                        coverOverrides = state.settings.songCoverOverrides,
+                        titleOverrides = state.settings.songTitleOverrides,
+                        artistOverrides = state.settings.songArtistOverrides,
+                        favoriteSongIds = state.settings.favoriteSongIds,
+                        loadedSongId = loadedSong?.id,
+                        isPlaying = isPlaying,
+                        bottomInsetDp = state.bottomInsetDp,
+                        tokens = tokens,
+                        onDismiss = { state.searchOpen = false },
+                        onPlaySong = { song, list ->
+                            val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                            state.player.playQueue(list, idx)
+                        },
+                        onOpenAlbum = { state.detailRoute = DetailRoute.AlbumDetail(it.id) },
+                        onOpenArtist = { state.detailRoute = DetailRoute.ArtistDetail(it.id) },
+                        onOpenPlaylist = { state.detailRoute = DetailRoute.PlaylistDetail(it.id) },
+                        onToggleFavorite = { songId ->
+                            val next = if (songId in state.settings.favoriteSongIds) {
+                                state.settings.favoriteSongIds - songId
+                            } else {
+                                state.settings.favoriteSongIds + songId
+                            }
+                            state.prefsStore.setFavorites(next)
+                            state.settings = state.settings.copy(favoriteSongIds = next)
+                        },
+                        onOpenSongMore = { state.actionSheetSong = it },
+                    )
+                }
+            }
+
+            if (npProgress > 0.001f && loadedSong != null) {
+                NowPlayingBackdropLayer(
+                    song = loadedSong,
+                    resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
+                    showLyrics = state.nowPlayingShowLyrics,
+                    player = state.player,
+                    settings = state.settings,
+                    reduceMotion = state.reduceMotion,
+                    tokens = tokens,
+                    transitionProgress = npProgress,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassChromeLayer(state: MusicPlayerAppState) {
+    ProvideAppLocals(state) {
+        val loadedSong = state.player.currentSong
+        val npProgress = state.npAnimatable.value
+        val tokens = state.tokens
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (npProgress < 0.99f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = (1f - npProgress * 0.65f).coerceIn(0f, 1f) },
+                ) {
+                    TopRightPersistentChrome(
+                        visible = !state.searchOpen,
+                        reduceMotion = state.reduceMotion,
+                        onSearchClick = {
+                            state.searchOpen = true
+                            state.drawerSettingsOpen = false
+                        },
+                        onMenuClick = {
+                            state.drawerSettingsOpen = !state.drawerSettingsOpen
+                        },
+                        modifier = Modifier.align(Alignment.TopEnd),
+                    )
+
+                    FloatingGlassDock(
+                        selectedTab = state.selectedTab,
+                        onTabSelected = { tab ->
+                            state.selectedTab = tab
+                            state.detailRoute = DetailRoute.None
+                            state.drawerSettingsOpen = false
+                            state.searchOpen = false
+                        },
+                        showTabLabels = state.settings.showTabLabels,
                         miniPlayer = MiniPlayerDisplayState(
                             song = loadedSong,
-                            playbackState = player.playbackState,
+                            playbackState = state.player.playbackState,
                             resolvedCoverIndex = loadedSong?.let {
-                                CoverLoader.resolvedCoverIndex(it, settings.songCoverOverrides)
+                                CoverLoader.resolvedCoverIndex(it, state.settings.songCoverOverrides)
                             },
                             coverSource = loadedSong?.let {
-                                CoverLoader.resolvedCoverSource(it, settings.songCoverOverrides)
+                                CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides)
                             } ?: CoverLoader.CoverSource(),
                             resolvedTitle = loadedSong?.let {
-                                CoverLoader.resolvedTitle(it, settings.songTitleOverrides)
+                                CoverLoader.resolvedTitle(it, state.settings.songTitleOverrides)
                             }.orEmpty(),
                             resolvedArtist = loadedSong?.let {
-                                CoverLoader.resolvedArtist(it, settings.songArtistOverrides)
+                                CoverLoader.resolvedArtist(it, state.settings.songArtistOverrides)
                             }.orEmpty(),
                         ),
                         progressProvider = {
-                            val d = player.durationMs
-                            if (d > 0L) (player.positionMs.toFloat() / d.toFloat()).coerceIn(0f, 1f) else 0f
+                            val d = state.player.durationMs
+                            if (d > 0L) (state.player.positionMs.toFloat() / d.toFloat()).coerceIn(0f, 1f) else 0f
                         },
-                        onTogglePlayPause = { player.togglePlayPause(songs) },
-                        onNextTrack = { player.skipNext() },
+                        onTogglePlayPause = { state.player.togglePlayPause(state.songs) },
+                        onNextTrack = { state.player.skipNext() },
                         onOpenNowPlaying = {
-                            if (loadedSong != null) nowPlayingOpen = true
+                            if (loadedSong != null) state.nowPlayingOpen = true
                         },
-                        onBottomInsetDpChanged = { bottomInsetDp = it },
+                        onBottomInsetDpChanged = { state.bottomInsetDp = it },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
             }
 
-            // Phase 4: Full-screen Now Playing + Static Cover Ambient / Animated Halo + Synced Lyrics
             if (npProgress > 0.001f && loadedSong != null) {
-                NowPlayingOverlay(
+                NowPlayingGlassOverlay(
                     song = loadedSong,
-                    resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, settings.songCoverOverrides),
-                    isFavorite = loadedSong.id in settings.favoriteSongIds,
-                    player = player,
-                    settings = settings,
-                    reduceMotion = reduceMotion,
+                    resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
+                    resolvedArtist = CoverLoader.resolvedArtist(loadedSong, state.settings.songArtistOverrides),
+                    isFavorite = loadedSong.id in state.settings.favoriteSongIds,
+                    showLyrics = state.nowPlayingShowLyrics,
+                    onToggleLyrics = { state.nowPlayingShowLyrics = !state.nowPlayingShowLyrics },
+                    onOpenSheet = { state.nowPlayingSheet = it },
+                    player = state.player,
+                    reduceMotion = state.reduceMotion,
                     tokens = tokens,
                     transitionProgress = npProgress,
-                    onCollapse = { nowPlayingOpen = false },
+                    onCollapse = { state.nowPlayingOpen = false },
                     onToggleFavorite = {
-                        val next = if (loadedSong.id in settings.favoriteSongIds) {
-                            settings.favoriteSongIds - loadedSong.id
+                        val next = if (loadedSong.id in state.settings.favoriteSongIds) {
+                            state.settings.favoriteSongIds - loadedSong.id
                         } else {
-                            settings.favoriteSongIds + loadedSong.id
+                            state.settings.favoriteSongIds + loadedSong.id
                         }
-                        prefsStore.setFavorites(next)
-                        settings = settings.copy(favoriteSongIds = next)
+                        state.prefsStore.setFavorites(next)
+                        state.settings = state.settings.copy(favoriteSongIds = next)
                     },
-                    onOpenSongMore = { actionSheetSong = loadedSong },
-                    onSetSpeed = { sp ->
-                        prefsStore.setPlaybackSpeed(sp)
-                        player.setAudioSpeed(sp)
-                        settings = settings.copy(playbackSpeed = sp)
-                    },
-                    onSetPitch = { pt ->
-                        prefsStore.setPlaybackPitch(pt)
-                        player.setAudioPitch(pt)
-                        settings = settings.copy(playbackPitch = pt)
-                    },
-                    onSetEqEnabled = { en ->
-                        prefsStore.setEqEnabled(en)
-                        player.setEqualizer(en, settings.eqBandsDb)
-                        settings = settings.copy(eqEnabled = en)
-                    },
-                    onSetEqBands = { bands ->
-                        prefsStore.setEqBands(bands)
-                        player.setEqualizer(settings.eqEnabled, bands)
-                        settings = settings.copy(eqBandsDb = bands)
-                    },
-                    onSetLyricsFontScale = { sc ->
-                        prefsStore.setLyricsFontScale(sc)
-                        settings = settings.copy(lyricsFontScale = sc)
-                    },
-                    onSetLyricsAnimStyle = { st ->
-                        prefsStore.setLyricsAnimStyle(st)
-                        settings = settings.copy(lyricsAnimStyleId = st)
-                    },
+                    onOpenSongMore = { state.actionSheetSong = loadedSong },
                 )
             }
+        }
+    }
+}
 
-            if (drawerSettingsOpen) {
+@Composable
+private fun ModalOverlayLayer(
+    state: MusicPlayerAppState,
+    onGrantAudioPermission: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    BackHandler(
+        enabled = state.showAudioRationale || state.audioSettingsModalOpen ||
+            state.nowPlayingSheet != NowPlayingSheet.NONE || state.actionSheetSong != null ||
+            state.addToPlaylistSong != null || state.changeCoverSong != null ||
+            state.addTracksPlaylistId != null || state.drawerSettingsOpen ||
+            state.searchOpen || state.nowPlayingOpen || state.detailRoute != DetailRoute.None,
+    ) {
+        when {
+            state.showAudioRationale -> {
+                state.showAudioRationale = false
+                state.prefsStore.setHasRequestedAudioPermission(true)
+                state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+            }
+            state.audioSettingsModalOpen -> state.audioSettingsModalOpen = false
+            state.nowPlayingSheet != NowPlayingSheet.NONE -> state.nowPlayingSheet = NowPlayingSheet.NONE
+            state.changeCoverSong != null -> state.changeCoverSong = null
+            state.addToPlaylistSong != null -> state.addToPlaylistSong = null
+            state.addTracksPlaylistId != null -> state.addTracksPlaylistId = null
+            state.actionSheetSong != null -> state.actionSheetSong = null
+            state.drawerSettingsOpen -> state.drawerSettingsOpen = false
+            state.searchOpen -> state.searchOpen = false
+            state.nowPlayingOpen -> state.nowPlayingOpen = false
+            state.detailRoute != DetailRoute.None -> state.detailRoute = DetailRoute.None
+        }
+    }
+
+    val anyModalOpen = state.drawerSettingsOpen || state.nowPlayingSheet != NowPlayingSheet.NONE ||
+        state.actionSheetSong != null || state.audioSettingsModalOpen ||
+        state.addToPlaylistSong != null || state.changeCoverSong != null ||
+        state.addTracksPlaylistId != null || state.showAudioRationale
+    if (!anyModalOpen) return
+
+    ProvideAppLocals(state) {
+        val tokens = state.tokens
+        val loadedSong = state.player.currentSong
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (state.drawerSettingsOpen) {
                 DrawerAndSettingsPanel(
-                    settings = settings,
-                    effectiveDark = isDark,
-                    effectiveReduceMotion = reduceMotion,
+                    settings = state.settings,
+                    effectiveDark = state.isDark,
+                    effectiveReduceMotion = state.reduceMotion,
                     tokens = tokens,
                     onSelectTab = { tab ->
-                        selectedTab = tab
-                        detailRoute = DetailRoute.None
+                        state.selectedTab = tab
+                        state.detailRoute = DetailRoute.None
                     },
                     onToggleTabLabels = { v ->
-                        prefsStore.setShowTabLabels(v)
-                        settings = settings.copy(showTabLabels = v)
+                        state.prefsStore.setShowTabLabels(v)
+                        state.settings = state.settings.copy(showTabLabels = v)
                     },
                     onSetDarkOverride = { v ->
-                        prefsStore.setDarkModeOverride(v)
-                        settings = settings.copy(darkModeOverride = v)
+                        state.prefsStore.setDarkModeOverride(v)
+                        state.settings = state.settings.copy(darkModeOverride = v)
                     },
                     onSetPalette = { pal ->
-                        prefsStore.setPalette(pal)
-                        settings = settings.copy(palette = pal)
+                        state.prefsStore.setPalette(pal)
+                        state.settings = state.settings.copy(palette = pal)
                     },
                     onSetFontChoice = { f ->
-                        prefsStore.setFontChoice(f)
-                        settings = settings.copy(fontChoiceId = f)
+                        state.prefsStore.setFontChoice(f)
+                        state.settings = state.settings.copy(fontChoiceId = f)
                     },
                     onSetMotionStyle = { m ->
-                        prefsStore.setMotionStyle(m)
-                        settings = settings.copy(motionStyleId = m)
+                        state.prefsStore.setMotionStyle(m)
+                        state.settings = state.settings.copy(motionStyleId = m)
                     },
                     onSetSpeed = { sp ->
-                        prefsStore.setPlaybackSpeed(sp)
-                        player.setAudioSpeed(sp)
-                        settings = settings.copy(playbackSpeed = sp)
+                        state.prefsStore.setPlaybackSpeed(sp)
+                        state.player.setAudioSpeed(sp)
+                        state.settings = state.settings.copy(playbackSpeed = sp)
                     },
                     onSetPitch = { pt ->
-                        prefsStore.setPlaybackPitch(pt)
-                        player.setAudioPitch(pt)
-                        settings = settings.copy(playbackPitch = pt)
+                        state.prefsStore.setPlaybackPitch(pt)
+                        state.player.setAudioPitch(pt)
+                        state.settings = state.settings.copy(playbackPitch = pt)
                     },
                     onSetEqEnabled = { en ->
-                        prefsStore.setEqEnabled(en)
-                        player.setEqualizer(en, settings.eqBandsDb)
-                        settings = settings.copy(eqEnabled = en)
+                        state.prefsStore.setEqEnabled(en)
+                        state.player.setEqualizer(en, state.settings.eqBandsDb)
+                        state.settings = state.settings.copy(eqEnabled = en)
                     },
                     onSetEqBands = { bands ->
-                        prefsStore.setEqBands(bands)
-                        player.setEqualizer(settings.eqEnabled, bands)
-                        settings = settings.copy(eqBandsDb = bands)
+                        state.prefsStore.setEqBands(bands)
+                        state.player.setEqualizer(state.settings.eqEnabled, bands)
+                        state.settings = state.settings.copy(eqBandsDb = bands)
                     },
                     onSetReduceTransparency = { v ->
-                        prefsStore.setReduceTransparency(v)
-                        settings = settings.copy(reduceTransparency = v)
+                        state.prefsStore.setReduceTransparency(v)
+                        state.settings = state.settings.copy(reduceTransparency = v)
                     },
                     onSetReduceMotion = { v ->
-                        prefsStore.setReduceMotionOverride(v)
-                        settings = settings.copy(reduceMotionOverride = v)
+                        state.prefsStore.setReduceMotionOverride(v)
+                        state.settings = state.settings.copy(reduceMotionOverride = v)
                     },
                     onSetHighContrast = { v ->
-                        prefsStore.setHighContrast(v)
-                        settings = settings.copy(highContrast = v)
+                        state.prefsStore.setHighContrast(v)
+                        state.settings = state.settings.copy(highContrast = v)
                     },
                     onOpenNowPlaying = {
-                        if (loadedSong != null) nowPlayingOpen = true
+                        if (loadedSong != null) state.nowPlayingOpen = true
                     },
                     hasActiveTrack = loadedSong != null,
-                    onDismiss = { drawerSettingsOpen = false },
+                    onDismiss = { state.drawerSettingsOpen = false },
                 )
             }
 
-            // Song Quick Actions Modal
-            actionSheetSong?.let { song ->
+            if (state.nowPlayingSheet != NowPlayingSheet.NONE) {
+                NowPlayingSheetHost(
+                    activeSheet = state.nowPlayingSheet,
+                    player = state.player,
+                    settings = state.settings,
+                    tokens = tokens,
+                    onSetSpeed = { sp ->
+                        state.prefsStore.setPlaybackSpeed(sp)
+                        state.player.setAudioSpeed(sp)
+                        state.settings = state.settings.copy(playbackSpeed = sp)
+                    },
+                    onSetPitch = { pt ->
+                        state.prefsStore.setPlaybackPitch(pt)
+                        state.player.setAudioPitch(pt)
+                        state.settings = state.settings.copy(playbackPitch = pt)
+                    },
+                    onSetEqEnabled = { en ->
+                        state.prefsStore.setEqEnabled(en)
+                        state.player.setEqualizer(en, state.settings.eqBandsDb)
+                        state.settings = state.settings.copy(eqEnabled = en)
+                    },
+                    onSetEqBands = { bands ->
+                        state.prefsStore.setEqBands(bands)
+                        state.player.setEqualizer(state.settings.eqEnabled, bands)
+                        state.settings = state.settings.copy(eqBandsDb = bands)
+                    },
+                    onSetLyricsFontScale = { sc ->
+                        state.prefsStore.setLyricsFontScale(sc)
+                        state.settings = state.settings.copy(lyricsFontScale = sc)
+                    },
+                    onSetLyricsAnimStyle = { st ->
+                        state.prefsStore.setLyricsAnimStyle(st)
+                        state.settings = state.settings.copy(lyricsAnimStyleId = st)
+                    },
+                    onDismiss = { state.nowPlayingSheet = NowPlayingSheet.NONE },
+                )
+            }
+
+            state.actionSheetSong?.let { song ->
                 SongMoreActionsSheet(
                     song = song,
-                    isFavorite = song.id in settings.favoriteSongIds,
+                    isFavorite = song.id in state.settings.favoriteSongIds,
                     tokens = tokens,
-                    onPlayNow = { player.playSong(song, songs) },
-                    onPlayNext = { player.playNext(song) },
-                    onAddToQueue = { player.addToQueue(song) },
+                    onPlayNow = { state.player.playSong(song, state.songs) },
+                    onPlayNext = { state.player.playNext(song) },
+                    onAddToQueue = { state.player.addToQueue(song) },
                     onToggleFavorite = {
-                        val next = if (song.id in settings.favoriteSongIds) {
-                            settings.favoriteSongIds - song.id
+                        val next = if (song.id in state.settings.favoriteSongIds) {
+                            state.settings.favoriteSongIds - song.id
                         } else {
-                            settings.favoriteSongIds + song.id
+                            state.settings.favoriteSongIds + song.id
                         }
-                        prefsStore.setFavorites(next)
-                        settings = settings.copy(favoriteSongIds = next)
+                        state.prefsStore.setFavorites(next)
+                        state.settings = state.settings.copy(favoriteSongIds = next)
                     },
-                    onAddToPlaylist = { addToPlaylistSong = song },
-                    onChangeCover = { changeCoverSong = song },
+                    onAddToPlaylist = { state.addToPlaylistSong = song },
+                    onChangeCover = { state.changeCoverSong = song },
                     onShare = { AppThemeSupport.shareSong(context, song) },
                     onGoToAlbum = {
-                        val album = albums.firstOrNull { it.title == song.album }
+                        val album = state.albums.firstOrNull { it.title == song.album }
                         if (album != null) {
-                            nowPlayingOpen = false
-                            detailRoute = DetailRoute.AlbumDetail(album.id)
+                            state.nowPlayingOpen = false
+                            state.detailRoute = DetailRoute.AlbumDetail(album.id)
                         }
                     },
                     onGoToArtist = {
-                        val artist = artists.firstOrNull { it.name == song.artist }
+                        val artist = state.artists.firstOrNull { it.name == song.artist }
                         if (artist != null) {
-                            nowPlayingOpen = false
-                            detailRoute = DetailRoute.ArtistDetail(artist.id)
+                            state.nowPlayingOpen = false
+                            state.detailRoute = DetailRoute.ArtistDetail(artist.id)
                         }
                     },
-                    onOpenAudioSettings = { audioSettingsModalOpen = true },
-                    onDismiss = { actionSheetSong = null },
+                    onOpenAudioSettings = { state.audioSettingsModalOpen = true },
+                    onDismiss = { state.actionSheetSong = null },
                 )
             }
 
-            if (audioSettingsModalOpen) {
+            if (state.audioSettingsModalOpen) {
                 NowPlayingAudioSheet(
-                    settings = settings,
+                    settings = state.settings,
                     tokens = tokens,
                     onSetSpeed = { sp ->
-                        prefsStore.setPlaybackSpeed(sp)
-                        player.setAudioSpeed(sp)
-                        settings = settings.copy(playbackSpeed = sp)
+                        state.prefsStore.setPlaybackSpeed(sp)
+                        state.player.setAudioSpeed(sp)
+                        state.settings = state.settings.copy(playbackSpeed = sp)
                     },
                     onSetPitch = { pt ->
-                        prefsStore.setPlaybackPitch(pt)
-                        player.setAudioPitch(pt)
-                        settings = settings.copy(playbackPitch = pt)
+                        state.prefsStore.setPlaybackPitch(pt)
+                        state.player.setAudioPitch(pt)
+                        state.settings = state.settings.copy(playbackPitch = pt)
                     },
                     onSetEqEnabled = { en ->
-                        prefsStore.setEqEnabled(en)
-                        player.setEqualizer(en, settings.eqBandsDb)
-                        settings = settings.copy(eqEnabled = en)
+                        state.prefsStore.setEqEnabled(en)
+                        state.player.setEqualizer(en, state.settings.eqBandsDb)
+                        state.settings = state.settings.copy(eqEnabled = en)
                     },
                     onSetEqBands = { bands ->
-                        prefsStore.setEqBands(bands)
-                        player.setEqualizer(settings.eqEnabled, bands)
-                        settings = settings.copy(eqBandsDb = bands)
+                        state.prefsStore.setEqBands(bands)
+                        state.player.setEqualizer(state.settings.eqEnabled, bands)
+                        state.settings = state.settings.copy(eqBandsDb = bands)
                     },
-                    onDismiss = { audioSettingsModalOpen = false },
+                    onDismiss = { state.audioSettingsModalOpen = false },
                 )
             }
 
-            addToPlaylistSong?.let { song ->
+            state.addToPlaylistSong?.let { song ->
                 AddToPlaylistModal(
                     song = song,
-                    playlists = settings.playlists,
+                    playlists = state.settings.playlists,
                     tokens = tokens,
                     onAddToPlaylist = { plId ->
-                        val next = PlaylistOperations.addSong(settings.playlists, plId, song.id)
-                        prefsStore.setPlaylists(next)
-                        settings = settings.copy(playlists = next)
+                        val next = PlaylistOperations.addSong(state.settings.playlists, plId, song.id)
+                        state.prefsStore.setPlaylists(next)
+                        state.settings = state.settings.copy(playlists = next)
                     },
-                    onDismiss = { addToPlaylistSong = null },
+                    onDismiss = { state.addToPlaylistSong = null },
                 )
             }
 
-            changeCoverSong?.let { song ->
+            state.changeCoverSong?.let { song ->
                 ChangeCoverSheet(
                     song = song,
-                    currentCoverIndex = CoverLoader.resolvedCoverIndex(song, settings.songCoverOverrides),
+                    currentCoverIndex = CoverLoader.resolvedCoverIndex(song, state.settings.songCoverOverrides),
                     tokens = tokens,
                     onSelectCover = { covOrNull ->
-                        val next = settings.songCoverOverrides.toMutableMap()
+                        val next = state.settings.songCoverOverrides.toMutableMap()
                         next[song.id] = covOrNull ?: CoverLoader.COVERLESS_OVERRIDE
-                        prefsStore.setCoverOverrides(next)
-                        settings = settings.copy(songCoverOverrides = next)
+                        state.prefsStore.setCoverOverrides(next)
+                        state.settings = state.settings.copy(songCoverOverrides = next)
                     },
-                    onDismiss = { changeCoverSong = null },
+                    onDismiss = { state.changeCoverSong = null },
                 )
             }
 
-            addTracksPlaylistId?.let { plId ->
-                val target = settings.playlists.firstOrNull { it.id == plId }
+            state.addTracksPlaylistId?.let { plId ->
+                val target = state.settings.playlists.firstOrNull { it.id == plId }
                 if (target != null) {
                     AddTracksToPlaylistModal(
                         playlist = target,
-                        allSongs = songs,
-                        coverOverrides = settings.songCoverOverrides,
-                        titleOverrides = settings.songTitleOverrides,
-                        artistOverrides = settings.songArtistOverrides,
+                        allSongs = state.songs,
+                        coverOverrides = state.settings.songCoverOverrides,
+                        titleOverrides = state.settings.songTitleOverrides,
+                        artistOverrides = state.settings.songArtistOverrides,
                         tokens = tokens,
                         onAddSong = { songId ->
-                            val next = PlaylistOperations.addSong(settings.playlists, plId, songId)
-                            prefsStore.setPlaylists(next)
-                            settings = settings.copy(playlists = next)
+                            val next = PlaylistOperations.addSong(state.settings.playlists, plId, songId)
+                            state.prefsStore.setPlaylists(next)
+                            state.settings = state.settings.copy(playlists = next)
                         },
-                        onDismiss = { addTracksPlaylistId = null },
+                        onDismiss = { state.addTracksPlaylistId = null },
                     )
                 }
             }
 
-            if (showAudioRationale) {
+            if (state.showAudioRationale) {
                 AudioPermissionRationaleModal(
                     tokens = tokens,
                     onContinue = {
-                        showAudioRationale = false
-                        prefsStore.setHasRequestedAudioPermission(true)
-                        settings = settings.copy(hasRequestedAudioPermission = true)
-                        audioPermissionLauncher.launch(LocalMusicRepository.requiredAudioPermission())
+                        state.showAudioRationale = false
+                        state.prefsStore.setHasRequestedAudioPermission(true)
+                        state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+                        onGrantAudioPermission()
                     },
                     onNotNow = {
-                        showAudioRationale = false
-                        prefsStore.setHasRequestedAudioPermission(true)
-                        settings = settings.copy(hasRequestedAudioPermission = true)
+                        state.showAudioRationale = false
+                        state.prefsStore.setHasRequestedAudioPermission(true)
+                        state.settings = state.settings.copy(hasRequestedAudioPermission = true)
                     },
                 )
             }
