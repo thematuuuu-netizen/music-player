@@ -245,8 +245,7 @@ class SwitchPhysics(initialChecked: Boolean = false) {
         if (dragging) {
             val raw = dragStartThumbPos + dragAccumDxDp / TRAVEL_DP
             val clamped = raw.coerceIn(0.0, 1.0)
-            val over = raw - clamped
-            rubberOffsetDp = over * TRAVEL_DP * RUBBER_BAND
+            rubberOffsetDp = 0.0
             positionSpring.snap(clamped)
             sweepSpring.target = if (clamped >= 0.5) 1.0 else 0.0
         }
@@ -321,18 +320,20 @@ class SwitchPhysics(initialChecked: Boolean = false) {
     val liftProgress: Float get() = liftSpring.value.coerceIn(0.0, 1.0).toFloat()
 
     val thumbCenterXDp: Float
-        get() = (INSET_DP + THUMB_WIDTH_DP / 2.0 + TRAVEL_DP * positionSpring.value + rubberOffsetDp + flex.drift).toFloat()
+        get() = (INSET_DP + THUMB_WIDTH_DP / 2.0 + TRAVEL_DP * positionSpring.value.coerceIn(0.0, 1.0))
+            .coerceIn(MIN_THUMB_CENTER_X_DP, MAX_THUMB_CENTER_X_DP)
+            .toFloat()
 
     val thumbWidthDp: Float
         get() {
             val base = THUMB_WIDTH_DP + (LIFTED_WIDTH_DP - THUMB_WIDTH_DP) * liftProgress
-            return (base * flex.scaleXValue).toFloat()
+            return (base * flex.scaleXValue).toFloat().coerceIn(THUMB_WIDTH_DP.toFloat(), LIFTED_WIDTH_DP.toFloat())
         }
 
     val thumbHeightDp: Float
         get() {
             val base = THUMB_HEIGHT_DP + (LIFTED_HEIGHT_DP - THUMB_HEIGHT_DP) * liftProgress
-            return (base * flex.scaleYValue).toFloat()
+            return (base * flex.scaleYValue).toFloat().coerceIn(THUMB_HEIGHT_DP.toFloat(), LIFTED_HEIGHT_DP.toFloat())
         }
 
     companion object {
@@ -345,6 +346,8 @@ class SwitchPhysics(initialChecked: Boolean = false) {
         const val LIFTED_WIDTH_DP: Double = 58.0
         const val LIFTED_HEIGHT_DP: Double = 38.33
         const val TRAVEL_DP: Double = TRACK_WIDTH_DP - 2.0 * INSET_DP - THUMB_WIDTH_DP // 22dp
+        const val MIN_THUMB_CENTER_X_DP: Double = INSET_DP + THUMB_WIDTH_DP / 2.0 // 20.5dp
+        const val MAX_THUMB_CENTER_X_DP: Double = MIN_THUMB_CENTER_X_DP + TRAVEL_DP // 42.5dp
         const val RUBBER_BAND: Double = 0.31
         const val TAP_LIFT_S: Double = 0.15
         const val DISABLED_ALPHA: Float = 0.5f

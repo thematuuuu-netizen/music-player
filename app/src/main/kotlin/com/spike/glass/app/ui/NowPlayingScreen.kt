@@ -1247,7 +1247,12 @@ private fun LyricsOptionsSheet(
                 style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
             )
             SettingsGroupCard(title = "Font Scale (${(fontScale * 100).toInt()}%)", tokens = tokens) {
-                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
                     PrimaryActionPill(
                         label = "Smaller",
                         container = Color(tokens.surfaceSubtleArgb),

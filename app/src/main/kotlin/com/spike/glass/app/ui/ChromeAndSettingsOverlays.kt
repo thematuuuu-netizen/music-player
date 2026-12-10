@@ -632,7 +632,9 @@ fun DrawerAndSettingsPanel(
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
             ) {
                 SettingsSectionTab.entries.forEach { sec ->
                     val sel = activeSection == sec
@@ -670,7 +672,12 @@ fun DrawerAndSettingsPanel(
 
                     if (matchesFilter("theme", "dark", "light", "system", "appearance")) {
                         SettingsGroupCard(title = "Theme", tokens = tokens) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
                                 listOf(
                                     null to "System",
                                     false to "Light",
@@ -966,6 +973,9 @@ fun AudioParameterStepperCard(
         Row(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
             verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
         ) {
             PrimaryActionPill(
                 label = "− 0.05x",
@@ -1011,12 +1021,14 @@ fun EqBandControls(
             ) {
                 BasicText(
                     text = "$label (${if (gain >= 0f) "+" else ""}${gain.roundToInt()}dB)",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
                         fontFamily = font,
                         color = if (enabled) textPrimary else textSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                     ),
-                    modifier = Modifier.width(108.dp),
+                    modifier = Modifier.width(96.dp),
                 )
                 Box(
                     contentAlignment = Alignment.Center,

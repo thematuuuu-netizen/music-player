@@ -170,6 +170,24 @@ private class MusicPlayerAppState(
 
     val isRealLibraryDisplay: Boolean
         get() = hasRealLocalTracks || waitingInitialLocalScan
+
+    var onSystemBarsChanged: ((Boolean) -> Unit)? = null
+
+    /**
+     * Synchronously aligns appearance tokens, system bars, `backdropContentView`, and every
+     * registered QWEA0 glass view in the exact frame a theme/palette/accessibility setting flips
+     * (`KNOWN-BUGS.md` §19, zero `SideEffect`, zero 1-frame lag).
+     */
+    fun syncThemeAndGlassImmediate() {
+        val darkNow = isDark
+        val tokensNow = tokens
+        appearance.setSystemDark(darkNow)
+        appearance.reduceTransparency = settings.reduceTransparency
+        appearance.contrast = settings.highContrast
+        appearance.sample(backdropLumaEstimate(tokensNow), snapImmediately = true)
+        onSystemBarsChanged?.invoke(darkNow)
+        backdropState.notifySceneChanged()
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -252,7 +270,9 @@ class MainActivity : ComponentActivity() {
             initialPermission = initialPermission,
             initialSystemDark = systemDarkNow,
             initialSystemReduceMotion = systemReduceMotionNow,
-        )
+        ).apply {
+            onSystemBarsChanged = { dark -> applySystemBarsTheme(dark) }
+        }
         appState = state
 
         audioPermissionLauncher = registerForActivityResult(
@@ -357,7 +377,10 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val night = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        appState?.systemDark = night
+        appState?.let {
+            it.systemDark = night
+            it.syncThemeAndGlassImmediate()
+        }
     }
 
     private fun applySystemBarsTheme(dark: Boolean) {
@@ -424,7 +447,10 @@ private fun BackdropCoordinatorAndContent(
 ) {
     val systemDark = isSystemInDarkTheme()
     LaunchedEffect(systemDark) {
-        state.systemDark = systemDark
+        if (state.systemDark != systemDark) {
+            state.systemDark = systemDark
+            state.syncThemeAndGlassImmediate()
+        }
     }
 
     val isDark = state.isDark
@@ -482,10 +508,11 @@ private fun BackdropCoordinatorAndContent(
         }
     }
 
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
+    val runUiClock = isPlaying && state.backdropState.isForeground
+    LaunchedEffect(runUiClock) {
+        if (!runUiClock) return@LaunchedEffect
         var lastNs = 0L
-        while (isPlaying) {
+        while (runUiClock) {
             withFrameNanos { ns ->
                 val dtMs = if (lastNs == 0L) 16L else ((ns - lastNs) / 1_000_000L).coerceIn(0L, 200L)
                 lastNs = ns
@@ -836,18 +863,22 @@ private fun ModalOverlayLayer(
                     onToggleTabLabels = { v ->
                         state.prefsStore.setShowTabLabels(v)
                         state.settings = state.settings.copy(showTabLabels = v)
+                        state.syncThemeAndGlassImmediate()
                     },
                     onSetDarkOverride = { v ->
                         state.prefsStore.setDarkModeOverride(v)
                         state.settings = state.settings.copy(darkModeOverride = v)
+                        state.syncThemeAndGlassImmediate()
                     },
                     onSetPalette = { pal ->
                         state.prefsStore.setPalette(pal)
                         state.settings = state.settings.copy(palette = pal)
+                        state.syncThemeAndGlassImmediate()
                     },
                     onSetFontChoice = { f ->
                         state.prefsStore.setFontChoice(f)
                         state.settings = state.settings.copy(fontChoiceId = f)
+                        state.syncThemeAndGlassImmediate()
                     },
                     onSetMotionStyle = { m ->
                         state.prefsStore.setMotionStyle(m)
@@ -876,14 +907,17 @@ private fun ModalOverlayLayer(
                     onSetReduceTransparency = { v ->
                         state.prefsStore.setReduceTransparency(v)
                         state.settings = state.settings.copy(reduceTransparency = v)
+                        state.syncThemeAndGlassImmediate()
                     },
                     onSetReduceMotion = { v ->
                         state.prefsStore.setReduceMotionOverride(v)
                         state.settings = state.settings.copy(reduceMotionOverride = v)
+                        state.syncThemeAndGlassImmediate()
                     },
                     onSetHighContrast = { v ->
                         state.prefsStore.setHighContrast(v)
                         state.settings = state.settings.copy(highContrast = v)
+                        state.syncThemeAndGlassImmediate()
                     },
                     onOpenNowPlaying = {
                         if (loadedSong != null) state.nowPlayingOpen = true

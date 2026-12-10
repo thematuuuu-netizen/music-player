@@ -128,6 +128,7 @@ class GlassBackdropState(
 
     fun notifySceneChanged() {
         sceneDrawTick.intValue = sceneDrawTick.intValue + 1
+        backdropView?.invalidate()
         invalidateAllGlassViews()
     }
 

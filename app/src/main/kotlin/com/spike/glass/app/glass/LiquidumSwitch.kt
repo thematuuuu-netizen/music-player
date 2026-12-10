@@ -43,11 +43,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.physics.SwitchPhysics
+import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private data class SwitchTrackSnapshot(
+    val cardSurfaceColor: Color,
     val trackColor: Color,
     val alphaMult: Float,
     val thumbCxPx: Float,
@@ -140,6 +142,9 @@ fun LiquidumSwitch(
     val hitHeightDp = DesignTokens.MIN_TOUCH_TARGET_DP.dp
 
     val pxPerDp = density.density
+    val cardSurfaceColor = Color(
+        themeEnv?.tokens?.surfaceArgb ?: AppColorPalettes.tokensFor(isDark).surfaceArgb,
+    )
     val offColor = Color(if (isDark) SwitchPhysics.OFF_DARK_ARGB else SwitchPhysics.OFF_LIGHT_ARGB)
     val onColor = activeColor ?: Color(if (isDark) SwitchPhysics.ON_DARK_ARGB else SwitchPhysics.ON_LIGHT_ARGB)
 
@@ -151,14 +156,17 @@ fun LiquidumSwitch(
     val thumbWpx = switchPhysics.thumbWidthDp * pxPerDp
     val thumbHpx = switchPhysics.thumbHeightDp * pxPerDp
     val trackWpx = (SwitchPhysics.TRACK_WIDTH_DP * pxPerDp).toFloat()
-    val clampedThumbCxPx = (switchPhysics.thumbCenterXDp * pxPerDp).coerceIn(
-        thumbWpx * 0.5f,
-        (trackWpx - thumbWpx * 0.5f).coerceAtLeast(thumbWpx * 0.5f),
-    )
+    val minRestingCxPx = (SwitchPhysics.MIN_THUMB_CENTER_X_DP * pxPerDp).toFloat()
+    val maxRestingCxPx = (SwitchPhysics.MAX_THUMB_CENTER_X_DP * pxPerDp).toFloat()
+    val clampedThumbCxPx = (switchPhysics.thumbCenterXDp * pxPerDp).coerceIn(minRestingCxPx, maxRestingCxPx)
+    val minGlassCxPx = (thumbWpx * 0.5f).coerceAtMost(trackWpx * 0.5f)
+    val maxGlassCxPx = (trackWpx - thumbWpx * 0.5f).coerceAtLeast(trackWpx * 0.5f)
+    val clampedGlassCxPx = clampedThumbCxPx.coerceIn(minGlassCxPx, maxGlassCxPx)
 
     val trackState: MutableState<SwitchTrackSnapshot> = remember {
         mutableStateOf(
             SwitchTrackSnapshot(
+                cardSurfaceColor = cardSurfaceColor,
                 trackColor = trackColor,
                 alphaMult = alphaMult,
                 thumbCxPx = clampedThumbCxPx,
@@ -169,6 +177,7 @@ fun LiquidumSwitch(
         )
     }
     trackState.value = SwitchTrackSnapshot(
+        cardSurfaceColor = cardSurfaceColor,
         trackColor = trackColor,
         alphaMult = alphaMult,
         thumbCxPx = clampedThumbCxPx,
@@ -275,9 +284,10 @@ fun LiquidumSwitch(
                     )
                     val boxHpx = DesignTokens.MIN_TOUCH_TARGET_DP * pxPerDp
                     thumbGlass.visibility = View.VISIBLE
-                    thumbGlass.translationX = clampedThumbCxPx - wPx * 0.5f
-                    thumbGlass.translationY = boxHpx * 0.5f - hPx * 0.5f
+                    thumbGlass.translationX = clampedGlassCxPx - wPx * 0.5f
+                    thumbGlass.translationY = (boxHpx * 0.5f - hPx * 0.5f).coerceIn(0f, (boxHpx - hPx).coerceAtLeast(0f))
                     thumbGlass.alpha = (lift * 4f).coerceIn(0f, 1f) * alphaMult
+                    hosts.trackCompose.invalidate()
                     thumbGlass.invalidate()
                 } else if (thumbGlass.visibility != View.GONE) {
                     thumbGlass.visibility = View.GONE
@@ -291,6 +301,14 @@ fun LiquidumSwitch(
 @Composable
 private fun SwitchTrackCanvas(state: SwitchTrackSnapshot) {
     Canvas(modifier = Modifier.fillMaxSize()) {
+        // Opaque isolation backing prevents any underlying drawer/library text (e.g. ":30")
+        // from bleeding into QWEA0's lifted CLEAR lens capture (`KNOWN-BUGS.md` §19).
+        drawRect(
+            color = state.cardSurfaceColor,
+            topLeft = Offset.Zero,
+            size = size,
+        )
+
         val pxPerDp = density
         val trackW = (SwitchPhysics.TRACK_WIDTH_DP * pxPerDp).toFloat()
         val trackH = (SwitchPhysics.TRACK_HEIGHT_DP * pxPerDp).toFloat()

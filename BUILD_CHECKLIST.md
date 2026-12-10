@@ -111,8 +111,12 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
 
 ## Fix Phase 5 — EQ toggle backdrop/drag clamp + theme same-frame invalidation + album mini-player race + drawer clipping fixes
 
-- [ ] Isolate `LiquidumSwitch` lens from library list behind drawer (`":30"` bleed fix) and clamp thumb strictly within track bounds (`22dp` travel, Liquidum `(452, 44.8)` snap, zero overshoot).
-- [ ] Synchronous same-frame glass/tint/icon invalidation on theme change; fix drawer chip/stepper horizontal clipping; fix atomic album mini-player state & add play-from-album regression test.
+- [x] Isolate `LiquidumSwitch` lens from library list behind drawer (`":30"` bleed fix) and clamp thumb strictly within track bounds (`22dp` travel, Liquidum `(452, 44.8)` snap, zero overshoot).
+  - Updated `SwitchPhysics` (`GlassControlsPhysics.kt`) to clamp `thumbCenterXDp` strictly to `[20.5dp, 42.5dp]` (`22dp` travel, zero rubber overshoot) with overdamped `(452, 44.8)` snap; updated `LiquidumSwitch.kt` (`SwitchTrackCanvas`) to fill `hosts.trackCompose` opaquely with `cardSurfaceColor` and clamp `liftedThumbGlass` strictly inside `hosts.trackCompose` (`0..63dp x 0..48dp`) so underlying library text (`":30"`) never bleeds into QWEA0's `CLEAR` lens capture.
+- [x] Synchronous same-frame glass/tint/icon invalidation on theme change; fix drawer chip/stepper horizontal clipping; fix atomic album mini-player state & add play-from-album regression test.
+  - Added `MusicPlayerAppState.syncThemeAndGlassImmediate()` (`MainActivity.kt`) + `backdropView?.invalidate()` inside `GlassBackdropState.notifySceneChanged()` (`GlassBackdrop.kt`) + `enableDynamicBackground = false` across `Qwea0GlassHost.kt` so theme/palette/accessibility toggles invalidate backdrop, QWEA0 glass, system bars, and strict white/black icons in the exact same frame (`Frame N`, zero `SideEffect`).
+  - Added `.fillMaxWidth().horizontalScroll(rememberScrollState())` to `Theme`, `SettingsSectionTab`, `AudioParameterStepperCard`, and `LyricsOptionsSheet` font-scale pill rows + `96.dp` single-line ellipsis EQ band labels (`ChromeAndSettingsOverlays.kt`, `NowPlayingScreen.kt`).
+  - Made `AudioPlaybackController` playback transitions atomic via single `PlaybackSnapshot` (`AudioPlaybackController.kt`), added `AtomicQueueSnapshot` in `:design` (`PlaybackMath.kt`), fixed `AlbumDetailView` parameter header (`LibraryScreens.kt`), fixed all 10 `FloatingGlassDock.kt` physics API mismatches with synchronous `MiniPlayerVisibilityPhysics` sync, and added `Phase5RegressionTest.kt`.
 
 ## Fix Phase 6 — Battery audit, zero-at-rest proofs, full guard verification & final report
 

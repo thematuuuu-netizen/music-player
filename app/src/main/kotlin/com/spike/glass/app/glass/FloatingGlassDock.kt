@@ -161,8 +161,20 @@ fun FloatingGlassDock(
     val snap = themeEnv?.appearanceSnapshot ?: fallbackAppearance.snapshot()
     val tokens = themeEnv?.tokens ?: AppColorPalettes.tokensFor(snap.isDark)
 
-    val tabPhysics = remember { TabBarPhysics(tabCount = tabs.size, initialIndex = tabs.indexOf(selectedTab)) }
-    val miniPhysics = remember { MiniPlayerVisibilityPhysics() }
+    val tabPhysics = remember {
+        TabBarPhysics(
+            count = tabs.size,
+            initialSelectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0),
+        )
+    }
+    val miniPhysics = remember {
+        MiniPlayerVisibilityPhysics(
+            initialVisible = MiniPlayerVisibilityPhysics.shouldShowMiniPlayer(
+                miniPlayer.hasLoadedTrack,
+                miniPlayer.playbackState,
+            ),
+        )
+    }
     val miniPressPhysics = remember { GlassPressPhysics(360.0, DesignTokens.CAPSULE_HEIGHT_DP.toDouble()) }
     tabPhysics.reduceMotion = reduceMotion
     miniPhysics.reduceMotion = reduceMotion
@@ -179,26 +191,31 @@ fun FloatingGlassDock(
     }
 
     val targetIdx = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    if (tabPhysics.selectedIndex != targetIdx && !tabPhysics.dragging) {
+    if (tabPhysics.selectedIndex != targetIdx && !tabPhysics.isPressed) {
         tabPhysics.select(targetIdx)
         runningTicker = true
     }
 
     // Synchronous playback-state sync guarantees Mini-Player Row + Glass mount on the exact
     // frame any track starts playing (no 1-frame LaunchedEffect lag on album/artist taps).
-    val miniStateChanged = miniPhysics.setPlaybackState(
-        hasLoadedTrack = miniPlayer.hasLoadedTrack,
-        playbackState = miniPlayer.playbackState,
+    val wantMiniVisible = MiniPlayerVisibilityPhysics.shouldShowMiniPlayer(
+        miniPlayer.hasLoadedTrack,
+        miniPlayer.playbackState,
     )
-    if (miniStateChanged || miniPhysics.isActive) {
+    if (miniPhysics.targetVisible != wantMiniVisible) {
+        miniPhysics.setPlaybackState(
+            hasLoadedTrack = miniPlayer.hasLoadedTrack,
+            playbackState = miniPlayer.playbackState,
+        )
+        runningTicker = true
+    } else if (!miniPhysics.isSettled) {
         runningTicker = true
     }
 
     val isMiniMounted = miniPhysics.isMounted && lastRetainedSong != null
 
     val dockBottomPadDp = DesignTokens.BOTTOM_OFFSET_DP
-    val dockSidePadDp = DesignTokens.SPACE_MD_DP
-    val miniGapDp = DesignTokens.MINI_GAP_DP
+    val miniGapDp = DesignTokens.CAPSULE_GAP_DP
     val capsuleHeightDp = DesignTokens.CAPSULE_HEIGHT_DP
     val totalHeightDp = if (isMiniMounted) {
         capsuleHeightDp * 2f + miniGapDp
@@ -206,8 +223,10 @@ fun FloatingGlassDock(
         capsuleHeightDp
     }
 
-    LaunchedEffect(isMiniMounted) {
-        onBottomInsetDpChanged(dockBottomPadDp + totalHeightDp + 12f)
+    LaunchedEffect(isMiniMounted, miniPhysics.extraBottomInsetDp) {
+        onBottomInsetDpChanged(
+            dockBottomPadDp + capsuleHeightDp + miniPhysics.extraBottomInsetDp,
+        )
     }
 
     DisposableEffect(backdrop, runningTicker) {
@@ -227,12 +246,15 @@ fun FloatingGlassDock(
                     clockSec += dt
                     lastNs = ns
                 }
-                val tActive = tabPhysics.tick(dt, clockSec)
+                val tActive = tabPhysics.tick(clockSec)
                 val mActive = miniPhysics.tick(dt)
                 val pActive = miniPressPhysics.tick(dt)
                 animTick++
                 if (!tActive && !mActive && !pActive) {
                     runningTicker = false
+                    if (!miniPhysics.isMounted && !miniPhysics.targetVisible) {
+                        lastRetainedSong = null
+                    }
                 }
             }
         }
@@ -293,19 +315,20 @@ fun FloatingGlassDock(
     }
 
     Box(
+        contentAlignment = Alignment.BottomCenter,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = dockSidePadDp.dp, end = dockSidePadDp.dp, bottom = dockBottomPadDp.dp),
+            .padding(bottom = dockBottomPadDp.dp),
     ) {
         BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth(DesignTokens.CAPSULE_WIDTH_FRACTION)
                 .height(totalHeightDp.dp)
                 .onSizeChanged { dockWidthPx = it.width },
         ) {
             val widthDp = maxWidth.value.toDouble()
-            tabPhysics.setBounds(widthDp, capsuleHeightDp.toDouble())
+            tabPhysics.layout(widthDp, capsuleHeightDp.toDouble(), tabs.size)
             miniPressPhysics.setSize(widthDp, capsuleHeightDp.toDouble())
 
             @Suppress("UNUSED_VARIABLE")
@@ -313,8 +336,8 @@ fun FloatingGlassDock(
             @Suppress("UNUSED_VARIABLE")
             val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
 
-            val pillRectDp = tabPhysics.pillRectDp()
-            val lensRectDp = tabPhysics.lensRectDp()
+            val pillRectDp = tabPhysics.pillRectDp
+            val lensRectDp = tabPhysics.lensRectDp
             val lift = tabPhysics.liftProgress
             val restingWeight = (1f - lift).coerceIn(0f, 1f)
             val isDark = snap.isDark
@@ -325,10 +348,10 @@ fun FloatingGlassDock(
                 tabs = tabs,
                 selectedIndex = tabPhysics.selectedIndex,
                 showLabels = showTabLabels,
-                pillLeftDp = pillRectDp.left.toFloat(),
-                pillTopDp = pillRectDp.top.toFloat(),
-                pillWidthDp = pillRectDp.width.toFloat(),
-                pillHeightDp = pillRectDp.height.toFloat(),
+                pillLeftDp = pillRectDp.left,
+                pillTopDp = pillRectDp.top,
+                pillWidthDp = pillRectDp.width,
+                pillHeightDp = pillRectDp.height,
                 restingWeight = restingWeight,
                 isDark = isDark,
                 accentColor = accentColor,
@@ -579,10 +602,10 @@ fun FloatingGlassDock(
             }
 
             // 2. Stationary Floating 6-Tab QWEA0 REGULAR Capsule + CLEAR Drag Droplet
-            val platterSx = tabPhysics.platterScaleX
-            val platterSy = tabPhysics.platterScaleY
-            val platterDx = tabPhysics.platterDriftX * pxPerDp
-            val platterDy = tabPhysics.platterDriftY * pxPerDp
+            val platterSx = tabPhysics.platterScaleX.toFloat()
+            val platterSy = tabPhysics.platterScaleY.toFloat()
+            val platterDx = (tabPhysics.platterDriftX * pxPerDp).toFloat()
+            val platterDy = (tabPhysics.platterDriftY * pxPerDp).toFloat()
 
             Box(
                 modifier = Modifier
@@ -674,9 +697,10 @@ fun FloatingGlassDock(
                                 backdropSource = hosts.contentView,
                             )
                             droplet.visibility = View.VISIBLE
-                            droplet.translationX = lensRectDp.left.toFloat() * pxPerDp
-                            droplet.translationY = lensRectDp.top.toFloat() * pxPerDp
+                            droplet.translationX = lensRectDp.left * pxPerDp
+                            droplet.translationY = lensRectDp.top * pxPerDp
                             droplet.alpha = (lift * 4f).coerceIn(0f, 1f)
+                            hosts.contentView.invalidate()
                             droplet.invalidate()
                         } else if (droplet.visibility != View.GONE) {
                             droplet.visibility = View.GONE

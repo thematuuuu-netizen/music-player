@@ -41,6 +41,11 @@ import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
+data class PlaybackSnapshot(
+    val song: Song? = null,
+    val playbackState: PlaybackUiState = PlaybackUiState.IDLE,
+)
+
 /**
  * Unified Media3 (`ExoPlayer` + `MediaSession`) & fallback synthetic PCM controller (`§§2, 4, 5`).
  *
@@ -64,8 +69,15 @@ class AudioPlaybackController(
     var currentIndex by mutableIntStateOf(-1)
         private set
 
-    var playbackState by mutableStateOf(PlaybackUiState.IDLE)
+    var playbackSnapshot by mutableStateOf(PlaybackSnapshot())
         private set
+
+    val playbackState: PlaybackUiState
+        get() = playbackSnapshot.playbackState
+
+    /** Atomic single-source-of-truth snapshot so mini-player & Now Playing never disagree (`§7`). */
+    val currentSong: Song?
+        get() = playbackSnapshot.song
 
     var positionMs by mutableLongStateOf(0L)
         private set
@@ -106,10 +118,6 @@ class AudioPlaybackController(
         private set
     var sleepStopAfterCurrentTrack by mutableStateOf(false)
         private set
-
-    /** Atomic single-source-of-truth snapshot so mini-player & Now Playing never disagree (`§7`). */
-    val currentSong: Song?
-        get() = queue.getOrNull(currentIndex)
 
     private val eqProcessor = FiveBandEqProcessor(SAMPLE_RATE_HZ).apply {
         enabled = initialEqEnabled
@@ -188,6 +196,7 @@ class AudioPlaybackController(
             if (index < currentIndex) {
                 currentIndex -= 1
             }
+            playbackSnapshot = PlaybackSnapshot(queue.getOrNull(currentIndex), playbackState)
         }
     }
 
@@ -199,6 +208,7 @@ class AudioPlaybackController(
         if (currentId != null) {
             currentIndex = queue.indexOfFirst { it.id == currentId }
         }
+        playbackSnapshot = PlaybackSnapshot(queue.getOrNull(currentIndex), playbackState)
     }
 
     fun togglePlayPause(fallbackLibrary: List<Song> = SyntheticLibrary.songs) {
@@ -211,7 +221,7 @@ class AudioPlaybackController(
 
     fun pause() {
         if (playbackState == PlaybackUiState.PLAYING) {
-            playbackState = PlaybackUiState.PAUSED
+            playbackSnapshot = playbackSnapshot.copy(playbackState = PlaybackUiState.PAUSED)
             mediaAudioProcessor.setPlaybackActive(false)
             exoPlayer?.pause()
             stopAudioWorker()
@@ -221,7 +231,7 @@ class AudioPlaybackController(
     fun resume() {
         val song = currentSong ?: return
         if (playbackState != PlaybackUiState.PLAYING) {
-            playbackState = PlaybackUiState.PLAYING
+            playbackSnapshot = PlaybackSnapshot(song = song, playbackState = PlaybackUiState.PLAYING)
             if (song.contentUri != null) {
                 mediaAudioProcessor.setPlaybackActive(true)
                 ensureMedia3Player()?.let { player ->
@@ -239,10 +249,10 @@ class AudioPlaybackController(
         mediaAudioProcessor.setPlaybackActive(false)
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
-        playbackState = PlaybackUiState.STOPPED
         queue.clear()
         currentIndex = -1
         positionMs = 0L
+        playbackSnapshot = PlaybackSnapshot(song = null, playbackState = PlaybackUiState.STOPPED)
         sleepTimerRemainingMs = 0L
         sleepStopAfterCurrentTrack = false
         lastPlaybackError = null
@@ -409,7 +419,7 @@ class AudioPlaybackController(
         }
         durationMs = if (song.durationMs > 0L) song.durationMs else PlaybackTimeFormat.parseDurationMs(song.duration)
         positionMs = 0L
-        playbackState = PlaybackUiState.PLAYING
+        playbackSnapshot = PlaybackSnapshot(song = song, playbackState = PlaybackUiState.PLAYING)
         eqProcessor.resetState()
 
         if (song.contentUri != null && appContext != null) {

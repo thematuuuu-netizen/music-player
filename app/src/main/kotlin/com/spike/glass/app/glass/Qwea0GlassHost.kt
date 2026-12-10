@@ -98,7 +98,7 @@ object Qwea0GlassConfigs {
 
         view.enableAdaptiveTint = isForeground && !reduceTransparency
         view.enableSensorHighlight = false
-        view.enableDynamicBackground = isForeground && isDynamic
+        view.enableDynamicBackground = false
         view.enablePressEffect = false
         view.accessibilityMode = if (reduceTransparency) {
             GlassAccessibilityMode.FORCE_OPAQUE
@@ -157,7 +157,7 @@ object Qwea0GlassConfigs {
 
         view.enableAdaptiveTint = false
         view.enableSensorHighlight = false
-        view.enableDynamicBackground = isForeground && isDynamic
+        view.enableDynamicBackground = false
         view.enablePressEffect = false
         view.accessibilityMode = if (reduceTransparency) {
             GlassAccessibilityMode.FORCE_OPAQUE
@@ -213,7 +213,7 @@ object Qwea0GlassConfigs {
 
         view.enableAdaptiveTint = false
         view.enableSensorHighlight = false
-        view.enableDynamicBackground = isForeground
+        view.enableDynamicBackground = false
         view.enablePressEffect = false
         view.accessibilityMode = if (reduceTransparency) {
             GlassAccessibilityMode.FORCE_OPAQUE
