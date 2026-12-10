@@ -1,5 +1,5 @@
 <resources>
     <style name="Theme.GlassSpike" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-        <item name="android:windowBackground">#FFFFFFFF</item>
+        <item name="android:windowBackground">@color/launch_background</item>
     </style>
 </resources>
