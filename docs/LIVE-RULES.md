@@ -1,6 +1,6 @@
 # LIVE-RULES.md — canonical rules, always read the latest from `main`
 
-Updated: 2026-12-09 (Tehran). Owner: the user + Muse (orchestrator).
+Updated: 2026-12-10 (Tehran). Owner: the user + Muse (orchestrator).
 Source of this update: external system review (Gemini, brief-only),
 each suggestion accepted or rejected by Muse; only accepted rules are
 below. Rejected suggestions are listed at the end so no session
@@ -29,20 +29,32 @@ session was assigned.
    accepted arena branch is merged into `main`, this file comes with
    the merge unchanged.
 
-## Current base warning (2026-12-09)
+## Current base (2026-12-10)
 
-The code on `main` is still the old, rejected 2026-12-07 glass spike
-(Haze/Backdrop variants, benchmark module, uncompiled-on-paper
-skeleton). It is NOT the product and NOT a valid session base. The
-live rebuild is on the arena branch named in the task prompt
-(currently `arena/68af2179-music-player`, based on `74abeae`).
-`main` currently serves only as the canonical home of this rules file.
-After the rebuild phase is phone-accepted, the accepted arena branch
-is merged into `main` (rule 9) and `main` becomes the real base; the
-old spike remains reachable in git history, so no archive branch is
-kept. Until that merge, any session that finds itself based on
-`main`'s old code must stop at the hard gate and report — that is the
-wrong-base failure this system already paid for twice.
+The phone-tested rebuild was accepted by the user as the base and
+merged into `main` (PR #1, main HEAD `f3796f8`, containing rebuild
+`b165014`). `main` is now the canonical base: every new session starts
+based on main and must contain `f3796f8`. The old arena branch is
+deleted when the next session starts. Known defects (battery, Now
+Playing layout, toggle, theme lag, mini-player bug) are tracked in
+the task prompt / KNOWN-BUGS; acceptance as base does not mean fixed.
+
+## Glass decision (2026-12-10, supersedes liquidum-only glass)
+
+Glass MATERIAL comes from the real QWEA0/Liquid-Glass-Android library
+(JitPack `com.github.QWEA0:liquidglass:v2.0.11`, or its `:liquidglass`
+module vendored verbatim) — never a hand-written imitation shader.
+Capsules (tab bar, mini-player, Now Playing big capsule) use frosted
+REGULAR material; buttons use clear low-blur CLEAR material.
+Animations, springs, selection motion, icons and toggle behaviour
+stay exactly liquidum (github.com/mohamedalsamrai/liquidum); changing
+the material must not change motion or icons. The previous liquidum
+glass material code is removed and replaced behind the glass
+boundary, nothing else touched. Icons: white in dark mode, black in
+light mode. The user may attach exactly two Now Playing reference
+images (clean + colour-marked); that is the only image input.
+Real phone music (MediaStore) is the primary library; the synthetic
+50 are fallback only.
 
 Local compile checks: if the agent environment actually has a working
 Gradle/Kotlin toolchain, run a compile check before pushing and report
@@ -53,7 +65,8 @@ VM. CI remains the APK builder; the phone remains acceptance.
 ## Accepted rules (2026-12-09)
 
 1. **Honest self-QA.** Never claim a visual side-by-side comparison
-   you cannot actually see. You receive no images. Produce renders/
+   you cannot actually see. You receive only the images the task
+   prompt names (2026-12-10: two Now Playing references). Produce renders/
    screenshots for the user where the toolchain allows, report the
    numeric checks behind them, and leave visual judgement to the
    user's phone. A fabricated visual pass is a failed phase.
@@ -74,8 +87,8 @@ VM. CI remains the APK builder; the phone remains acceptance.
 4. **Levyra is a note, never code.** Levyra (GPL) exists in this repo
    only as a written layout/control-placement reference. Zero Levyra
    source, asset or icon files in the repo — verify with
-   `git ls-files` in the Phase 2 report. Glass, motion and skin come
-   from liquidum only.
+   `git ls-files` in the Phase 2 report. Glass material is QWEA0 (2026-12-10 decision above); motion,
+   icons and toggle behaviour come from liquidum only.
 5. **Delete superseded lines cleanly.** When a rule/spec line is
    replaced, remove the old line from repo docs instead of narrating
    its history to every session. Status summaries stay; archaeology
