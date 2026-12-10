@@ -116,6 +116,8 @@ fun SearchOverlayPanel(
     artists: List<Artist>,
     playlists: List<UserPlaylist>,
     coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String> = emptyMap(),
+    artistOverrides: Map<Int, String> = emptyMap(),
     favoriteSongIds: Set<Int>,
     loadedSongId: Int?,
     isPlaying: Boolean,
@@ -140,11 +142,13 @@ fun SearchOverlayPanel(
     val queryState = rememberTextFieldState()
     val query = queryState.text.toString().trim()
 
-    val matchedSongs = remember(query, songs) {
+    val matchedSongs = remember(query, songs, titleOverrides, artistOverrides) {
         if (query.isEmpty()) songs.take(12)
         else songs.filter {
-            it.title.contains(query, ignoreCase = true) ||
-                it.artist.contains(query, ignoreCase = true) ||
+            val t = CoverLoader.resolvedTitle(it, titleOverrides)
+            val a = CoverLoader.resolvedArtist(it, artistOverrides)
+            t.contains(query, ignoreCase = true) ||
+                a.contains(query, ignoreCase = true) ||
                 it.album.contains(query, ignoreCase = true)
         }
     }
@@ -338,6 +342,9 @@ fun SearchOverlayPanel(
                 OpaqueSongRow(
                     song = song,
                     coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                    coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                    titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                    artistText = CoverLoader.resolvedArtist(song, artistOverrides),
                     isCurrent = loadedSongId == song.id,
                     isPlaying = isPlaying && loadedSongId == song.id,
                     isFavorite = song.id in favoriteSongIds,
@@ -1216,6 +1223,8 @@ fun AddTracksToPlaylistModal(
     playlist: UserPlaylist,
     allSongs: List<Song>,
     coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String> = emptyMap(),
+    artistOverrides: Map<Int, String> = emptyMap(),
     tokens: AppColorTokens,
     onAddSong: (Int) -> Unit,
     onDismiss: () -> Unit,
@@ -1271,20 +1280,22 @@ fun AddTracksToPlaylistModal(
                             .clickable(enabled = !already) { onAddSong(song.id) }
                             .padding(vertical = 6.dp),
                     ) {
+                        val covSrc = CoverLoader.resolvedCoverSource(song, coverOverrides)
                         SongArtworkBox(
                             songId = song.id,
-                            coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                            coverIndex = covSrc.coverIndex,
+                            coverSource = covSrc,
                             size = 44.dp,
                             cornerRadius = 8.dp,
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             BasicText(
-                                text = song.title,
+                                text = CoverLoader.resolvedTitle(song, titleOverrides),
                                 style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 14.sp),
                             )
                             BasicText(
-                                text = song.artist,
+                                text = CoverLoader.resolvedArtist(song, artistOverrides),
                                 style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
                             )
                         }
@@ -1299,6 +1310,77 @@ fun AddTracksToPlaylistModal(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun AudioPermissionRationaleModal(
+    tokens: AppColorTokens,
+    onContinue: () -> Unit,
+    onNotNow: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val accent = Color(tokens.accentArgb)
+    val onAccent = Color(tokens.onAccentArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onNotNow),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DesignTokens.SPACE_LG_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_LG_DP.dp),
+        ) {
+            BasicText(
+                text = "Access your local music",
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+            BasicText(
+                text = "Spike Music scans audio files stored on your phone using Android MediaStore so you can browse and play your local songs, albums, and artists with live EQ, pitch, and speed controls.",
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textSecondary,
+                    fontSize = 14.sp,
+                ),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_MD_DP.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                PrimaryActionPill(
+                    label = "Not Now",
+                    container = Color(tokens.surfaceArgb),
+                    contentColor = textPrimary,
+                    onClick = onNotNow,
+                )
+                PrimaryActionPill(
+                    label = "Allow Audio Access",
+                    container = accent,
+                    contentColor = onAccent,
+                    onClick = onContinue,
+                )
             }
         }
     }

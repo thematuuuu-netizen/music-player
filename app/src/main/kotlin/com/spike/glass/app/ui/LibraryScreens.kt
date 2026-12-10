@@ -113,6 +113,12 @@ fun LibraryScreenHost(
     onRemoveFromPlaylist: (String, Int) -> Unit,
     onMovePlaylistSong: (String, Int, Int) -> Unit,
     onOpenAddTrackToPlaylist: (String) -> Unit,
+    isRealLibrary: Boolean = true,
+    hasAudioPermission: Boolean = true,
+    onGrantAudioPermission: () -> Unit = {},
+    onRescanLibrary: () -> Unit = {},
+    titleOverrides: Map<Int, String> = emptyMap(),
+    artistOverrides: Map<Int, String> = emptyMap(),
 ) {
     val bg = Color(tokens.backgroundArgb)
     Box(
@@ -128,6 +134,8 @@ fun LibraryScreenHost(
                         album = album,
                         allSongs = songs,
                         coverOverrides = coverOverrides,
+                        titleOverrides = titleOverrides,
+                        artistOverrides = artistOverrides,
                         favoriteSongIds = favoriteSongIds,
                         loadedSongId = loadedSongId,
                         isPlaying = isPlaying,
@@ -149,6 +157,8 @@ fun LibraryScreenHost(
                         allSongs = songs,
                         allAlbums = albums,
                         coverOverrides = coverOverrides,
+                        titleOverrides = titleOverrides,
+                        artistOverrides = artistOverrides,
                         favoriteSongIds = favoriteSongIds,
                         loadedSongId = loadedSongId,
                         isPlaying = isPlaying,
@@ -170,6 +180,8 @@ fun LibraryScreenHost(
                         playlist = playlist,
                         allSongs = songs,
                         coverOverrides = coverOverrides,
+                        titleOverrides = titleOverrides,
+                        artistOverrides = artistOverrides,
                         loadedSongId = loadedSongId,
                         isPlaying = isPlaying,
                         bottomInsetDp = bottomInsetDp,
@@ -196,6 +208,12 @@ fun LibraryScreenHost(
                         playlists = playlists,
                         favoriteSongIds = favoriteSongIds,
                         coverOverrides = coverOverrides,
+                        titleOverrides = titleOverrides,
+                        artistOverrides = artistOverrides,
+                        isRealLibrary = isRealLibrary,
+                        hasAudioPermission = hasAudioPermission,
+                        onGrantAudioPermission = onGrantAudioPermission,
+                        onRescanLibrary = onRescanLibrary,
                         loadedSongId = loadedSongId,
                         isPlaying = isPlaying,
                         bottomInsetDp = bottomInsetDp,
@@ -226,6 +244,12 @@ fun LibraryScreenHost(
                     GlassTab.SONGS -> SongsTabView(
                         songs = songs,
                         coverOverrides = coverOverrides,
+                        titleOverrides = titleOverrides,
+                        artistOverrides = artistOverrides,
+                        isRealLibrary = isRealLibrary,
+                        hasAudioPermission = hasAudioPermission,
+                        onGrantAudioPermission = onGrantAudioPermission,
+                        onRescanLibrary = onRescanLibrary,
                         favoriteSongIds = favoriteSongIds,
                         loadedSongId = loadedSongId,
                         isPlaying = isPlaying,
@@ -249,6 +273,8 @@ fun LibraryScreenHost(
                         songs = songs,
                         favoriteSongIds = favoriteSongIds,
                         coverOverrides = coverOverrides,
+                        titleOverrides = titleOverrides,
+                        artistOverrides = artistOverrides,
                         loadedSongId = loadedSongId,
                         isPlaying = isPlaying,
                         bottomInsetDp = bottomInsetDp,
@@ -348,6 +374,12 @@ private fun HomeTabView(
     playlists: List<UserPlaylist>,
     favoriteSongIds: Set<Int>,
     coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String>,
+    artistOverrides: Map<Int, String>,
+    isRealLibrary: Boolean,
+    hasAudioPermission: Boolean,
+    onGrantAudioPermission: () -> Unit,
+    onRescanLibrary: () -> Unit,
     loadedSongId: Int?,
     isPlaying: Boolean,
     bottomInsetDp: Float,
@@ -367,9 +399,9 @@ private fun HomeTabView(
     val onAccent = Color(tokens.onAccentArgb)
 
     val featuredSongs = remember(songs, coverOverrides) {
-        val withArt = songs.filter { CoverLoader.resolvedCoverIndex(it, coverOverrides) != null }
-        val others = songs.filter { CoverLoader.resolvedCoverIndex(it, coverOverrides) == null }.take(5)
-        withArt + others
+        val withArt = songs.filter { CoverLoader.resolvedCoverSource(it, coverOverrides).hasArt }
+        val others = songs.filter { !CoverLoader.resolvedCoverSource(it, coverOverrides).hasArt }.take(5)
+        (withArt + others).take(16)
     }
     val favSongs = remember(songs, favoriteSongIds) { songs.filter { it.id in favoriteSongIds } }
 
@@ -380,9 +412,24 @@ private fun HomeTabView(
         item(key = "home_header") {
             TabPageHeader(
                 title = "Home",
-                subtitle = "${songs.size} tracks • ${albums.size} albums",
+                subtitle = if (isRealLibrary) {
+                    "${songs.size} local tracks • ${albums.size} albums"
+                } else {
+                    "Fallback demo • ${songs.size} tracks"
+                },
                 tokens = tokens,
             )
+        }
+
+        if (!isRealLibrary) {
+            item(key = "home_local_status") {
+                LocalLibraryStatusBanner(
+                    hasAudioPermission = hasAudioPermission,
+                    tokens = tokens,
+                    onGrantPermission = onGrantAudioPermission,
+                    onRescan = onRescanLibrary,
+                )
+            }
         }
 
         item(key = "home_quick_actions") {
@@ -419,7 +466,7 @@ private fun HomeTabView(
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_MD_DP.dp),
             ) {
                 items(featuredSongs, key = { it.id }) { song ->
-                    val covIdx = CoverLoader.resolvedCoverIndex(song, coverOverrides)
+                    val covSrc = CoverLoader.resolvedCoverSource(song, coverOverrides)
                     Column(
                         modifier = Modifier
                             .width(136.dp)
@@ -430,13 +477,14 @@ private fun HomeTabView(
                     ) {
                         SongArtworkBox(
                             songId = song.id,
-                            coverIndex = covIdx,
+                            coverIndex = covSrc.coverIndex,
+                            coverSource = covSrc,
                             size = 120.dp,
                             cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
                         )
                         Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
                         BasicText(
-                            text = song.title,
+                            text = CoverLoader.resolvedTitle(song, titleOverrides),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
@@ -447,7 +495,7 @@ private fun HomeTabView(
                             ),
                         )
                         BasicText(
-                            text = song.artist,
+                            text = CoverLoader.resolvedArtist(song, artistOverrides),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
@@ -471,7 +519,7 @@ private fun HomeTabView(
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_MD_DP.dp),
             ) {
                 items(albums, key = { it.id }) { album ->
-                    val resolvedCover = CoverLoader.resolvedAlbumCoverIndex(album, songs, coverOverrides)
+                    val resolvedCoverSrc = CoverLoader.resolvedAlbumCoverSource(album, songs, coverOverrides)
                     Column(
                         modifier = Modifier
                             .width(124.dp)
@@ -480,7 +528,8 @@ private fun HomeTabView(
                     ) {
                         SongArtworkBox(
                             songId = album.id + 100,
-                            coverIndex = resolvedCover,
+                            coverIndex = resolvedCoverSrc.coverIndex,
+                            coverSource = resolvedCoverSrc,
                             size = 124.dp,
                             cornerRadius = DesignTokens.RADIUS_MD_DP.dp,
                         )
@@ -555,6 +604,9 @@ private fun HomeTabView(
             OpaqueSongRow(
                 song = song,
                 coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                artistText = CoverLoader.resolvedArtist(song, artistOverrides),
                 isCurrent = loadedSongId == song.id,
                 isPlaying = isPlaying && loadedSongId == song.id,
                 isFavorite = song.id in favoriteSongIds,
@@ -571,6 +623,12 @@ private fun HomeTabView(
 private fun SongsTabView(
     songs: List<Song>,
     coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String>,
+    artistOverrides: Map<Int, String>,
+    isRealLibrary: Boolean,
+    hasAudioPermission: Boolean,
+    onGrantAudioPermission: () -> Unit,
+    onRescanLibrary: () -> Unit,
     favoriteSongIds: Set<Int>,
     loadedSongId: Int?,
     isPlaying: Boolean,
@@ -582,13 +640,13 @@ private fun SongsTabView(
     onOpenSongMore: (Song) -> Unit,
 ) {
     var sortOrder by remember { mutableStateOf(SongSortOrder.DEFAULT) }
-    val sorted = remember(songs, sortOrder, coverOverrides) {
+    val sorted = remember(songs, sortOrder, coverOverrides, titleOverrides, artistOverrides) {
         when (sortOrder) {
             SongSortOrder.DEFAULT -> songs
-            SongSortOrder.TITLE -> songs.sortedBy { it.title }
-            SongSortOrder.ARTIST -> songs.sortedBy { it.artist }
+            SongSortOrder.TITLE -> songs.sortedBy { CoverLoader.resolvedTitle(it, titleOverrides).lowercase() }
+            SongSortOrder.ARTIST -> songs.sortedBy { CoverLoader.resolvedArtist(it, artistOverrides).lowercase() }
             SongSortOrder.ARTWORK -> songs.sortedByDescending {
-                CoverLoader.resolvedCoverIndex(it, coverOverrides) != null
+                CoverLoader.resolvedCoverSource(it, coverOverrides).hasArt
             }
         }
     }
@@ -605,9 +663,24 @@ private fun SongsTabView(
         item(key = "songs_header") {
             TabPageHeader(
                 title = "Songs",
-                subtitle = "${sorted.size} tracks • 7 covered, ${sorted.count { CoverLoader.resolvedCoverIndex(it, coverOverrides) == null }} Halo",
+                subtitle = if (isRealLibrary) {
+                    "${sorted.size} local tracks"
+                } else {
+                    "Fallback demo • ${sorted.size} tracks"
+                },
                 tokens = tokens,
             )
+        }
+
+        if (!isRealLibrary) {
+            item(key = "songs_local_status") {
+                LocalLibraryStatusBanner(
+                    hasAudioPermission = hasAudioPermission,
+                    tokens = tokens,
+                    onGrantPermission = onGrantAudioPermission,
+                    onRescan = onRescanLibrary,
+                )
+            }
         }
 
         item(key = "songs_controls") {
@@ -640,6 +713,9 @@ private fun SongsTabView(
             OpaqueSongRow(
                 song = song,
                 coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                artistText = CoverLoader.resolvedArtist(song, artistOverrides),
                 isCurrent = loadedSongId == song.id,
                 isPlaying = isPlaying && loadedSongId == song.id,
                 isFavorite = song.id in favoriteSongIds,
@@ -701,7 +777,7 @@ private fun AlbumsTabView(
         }
 
         items(albums, key = { it.id }) { album ->
-            val covIdx = CoverLoader.resolvedAlbumCoverIndex(album, songs, coverOverrides)
+            val covSrc = CoverLoader.resolvedAlbumCoverSource(album, songs, coverOverrides)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -712,7 +788,8 @@ private fun AlbumsTabView(
             ) {
                 SongArtworkBox(
                     songId = album.id + 100,
-                    coverIndex = covIdx,
+                    coverIndex = covSrc.coverIndex,
+                    coverSource = covSrc,
                     size = null,
                     cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
                     modifier = Modifier
@@ -752,7 +829,6 @@ private fun ArtistsTabView(
     onOpenArtist: (Artist) -> Unit,
 ) {
     val font = LocalAppFontFamily.current
-    val context = LocalContext.current
     val textPrimary = Color(tokens.textPrimaryArgb)
     val textSecondary = Color(tokens.textSecondaryArgb)
     val divider = Color(tokens.dividerArgb)
@@ -772,7 +848,12 @@ private fun ArtistsTabView(
         items(artists, key = { it.id }) { artist ->
             val trackCount = remember(artist.name, songs) { songs.count { it.artist == artist.name } }
             val albumCount = remember(artist.name, albums) { albums.count { it.artist == artist.name } }
-            val portrait = remember(artist.coverIndex) { CoverLoader.loadBitmap(context, artist.coverIndex, 160) }
+            val portraitSrc = remember(artist.coverIndex, artist.albumArtUri) {
+                CoverLoader.CoverSource(coverIndex = artist.coverIndex, artUri = artist.albumArtUri)
+            }
+            val portrait = CoverLoader.rememberCoverBitmap(portraitSrc, 160)
+            val grad = remember(artist.id) { CoverLoader.coverlessGradient(artist.id) }
+            val haloCfg = remember { HaloConfig() }
 
             Column {
                 Row(
@@ -794,6 +875,20 @@ private fun ArtistsTabView(
                                 contentDescription = artist.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                grad.first,
+                                                Color(haloCfg.color0Argb).copy(alpha = 0.45f),
+                                                grad.second,
+                                            ),
+                                        ),
+                                    ),
                             )
                         }
                     }
@@ -920,7 +1015,7 @@ private fun PlaylistsTabView(
 
         items(playlists, key = { it.id }) { playlist ->
             val firstSong = playlist.songIds.firstOrNull()?.let { id -> allSongs.firstOrNull { it.id == id } }
-            val covIdx = firstSong?.let { CoverLoader.resolvedCoverIndex(it, coverOverrides) }
+            val covSrc = firstSong?.let { CoverLoader.resolvedCoverSource(it, coverOverrides) }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -932,7 +1027,8 @@ private fun PlaylistsTabView(
             ) {
                 SongArtworkBox(
                     songId = playlist.id.hashCode().and(0xFF),
-                    coverIndex = covIdx,
+                    coverIndex = covSrc?.coverIndex,
+                    coverSource = covSrc,
                     size = 52.dp,
                     cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
                 )
@@ -970,6 +1066,8 @@ private fun FavoritesTabView(
     songs: List<Song>,
     favoriteSongIds: Set<Int>,
     coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String>,
+    artistOverrides: Map<Int, String>,
     loadedSongId: Int?,
     isPlaying: Boolean,
     bottomInsetDp: Float,
@@ -1025,6 +1123,9 @@ private fun FavoritesTabView(
                 OpaqueSongRow(
                     song = song,
                     coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                    coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                    titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                    artistText = CoverLoader.resolvedArtist(song, artistOverrides),
                     isCurrent = loadedSongId == song.id,
                     isPlaying = isPlaying && loadedSongId == song.id,
                     isFavorite = true,
@@ -1059,6 +1160,8 @@ private fun AlbumDetailView(
     album: Album,
     allSongs: List<Song>,
     coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String>,
+    artistOverrides: Map<Int, String>,
     favoriteSongIds: Set<Int>,
     loadedSongId: Int?,
     isPlaying: Boolean,
@@ -1073,7 +1176,7 @@ private fun AlbumDetailView(
     val albumSongs = remember(album, allSongs) {
         album.songIds.mapNotNull { id -> allSongs.firstOrNull { it.id == id } }
     }
-    val resolvedCov = CoverLoader.resolvedAlbumCoverIndex(album, allSongs, coverOverrides)
+    val resolvedCovSrc = CoverLoader.resolvedAlbumCoverSource(album, allSongs, coverOverrides)
     val accent = Color(tokens.accentArgb)
     val onAccent = Color(tokens.onAccentArgb)
     val surface = Color(tokens.surfaceArgb)
@@ -1100,7 +1203,8 @@ private fun AlbumDetailView(
             ) {
                 SongArtworkBox(
                     songId = album.id + 100,
-                    coverIndex = resolvedCov,
+                    coverIndex = resolvedCovSrc.coverIndex,
+                    coverSource = resolvedCovSrc,
                     size = 196.dp,
                     cornerRadius = DesignTokens.RADIUS_LG_DP.dp,
                 )
@@ -1125,6 +1229,9 @@ private fun AlbumDetailView(
             OpaqueSongRow(
                 song = song,
                 coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                artistText = CoverLoader.resolvedArtist(song, artistOverrides),
                 isCurrent = loadedSongId == song.id,
                 isPlaying = isPlaying && loadedSongId == song.id,
                 isFavorite = song.id in favoriteSongIds,
@@ -1143,6 +1250,8 @@ private fun ArtistDetailView(
     allSongs: List<Song>,
     allAlbums: List<Album>,
     coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String>,
+    artistOverrides: Map<Int, String>,
     favoriteSongIds: Set<Int>,
     loadedSongId: Int?,
     isPlaying: Boolean,
@@ -1228,6 +1337,9 @@ private fun ArtistDetailView(
             OpaqueSongRow(
                 song = song,
                 coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                artistText = CoverLoader.resolvedArtist(song, artistOverrides),
                 isCurrent = loadedSongId == song.id,
                 isPlaying = isPlaying && loadedSongId == song.id,
                 isFavorite = song.id in favoriteSongIds,
@@ -1245,6 +1357,8 @@ private fun PlaylistDetailView(
     playlist: UserPlaylist,
     allSongs: List<Song>,
     coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String> = emptyMap(),
+    artistOverrides: Map<Int, String> = emptyMap(),
     loadedSongId: Int?,
     isPlaying: Boolean,
     bottomInsetDp: Float,
@@ -1324,16 +1438,18 @@ private fun PlaylistDetailView(
                     .clickable { onPlaySong(song, playlistSongs) }
                     .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 6.dp),
             ) {
+                val covSrc = CoverLoader.resolvedCoverSource(song, coverOverrides)
                 SongArtworkBox(
                     songId = song.id,
-                    coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                    coverIndex = covSrc.coverIndex,
+                    coverSource = covSrc,
                     size = 48.dp,
                     cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
                 )
                 Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_MD_DP.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     BasicText(
-                        text = song.title,
+                        text = CoverLoader.resolvedTitle(song, titleOverrides),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
@@ -1344,7 +1460,7 @@ private fun PlaylistDetailView(
                         ),
                     )
                     BasicText(
-                        text = "${song.artist} • ${song.duration}",
+                        text = "${CoverLoader.resolvedArtist(song, artistOverrides)} • ${song.duration}",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
@@ -1386,6 +1502,9 @@ fun OpaqueSongRow(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onMoreClick: () -> Unit,
+    coverSource: CoverLoader.CoverSource? = null,
+    titleText: String = song.title,
+    artistText: String = song.artist,
 ) {
     val font = LocalAppFontFamily.current
     val textPrimary = Color(tokens.textPrimaryArgb)
@@ -1405,13 +1524,14 @@ fun OpaqueSongRow(
             SongArtworkBox(
                 songId = song.id,
                 coverIndex = coverIndex,
+                coverSource = coverSource,
                 size = 48.dp,
                 cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
             )
             Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_MD_DP.dp))
             Column(modifier = Modifier.weight(1f)) {
                 BasicText(
-                    text = song.title,
+                    text = titleText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
@@ -1423,7 +1543,7 @@ fun OpaqueSongRow(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 BasicText(
-                    text = "${song.artist} • ${song.album}",
+                    text = "$artistText • ${song.album}",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
@@ -1449,7 +1569,7 @@ fun OpaqueSongRow(
             )
             SmallIconButton(
                 icon = AppIcons.More,
-                contentDescription = "Track options for ${song.title}",
+                contentDescription = "Track options for $titleText",
                 tint = textSecondary,
                 onClick = onMoreClick,
             )
@@ -1471,11 +1591,10 @@ fun SongArtworkBox(
     size: Dp?,
     cornerRadius: Dp,
     modifier: Modifier = Modifier,
+    coverSource: CoverLoader.CoverSource? = null,
 ) {
-    val context = LocalContext.current
-    val coverBmp = remember(coverIndex) {
-        coverIndex?.let { CoverLoader.loadBitmap(context, it, 256) }
-    }
+    val resolvedSrc = coverSource ?: CoverLoader.CoverSource(coverIndex = coverIndex)
+    val coverBmp = CoverLoader.rememberCoverBitmap(resolvedSrc, 256)
     val grad = remember(songId) { CoverLoader.coverlessGradient(songId) }
     val haloCfg = remember { HaloConfig() }
     val sizeMod = if (size != null) modifier.size(size) else modifier
@@ -1506,6 +1625,62 @@ fun SongArtworkBox(
                     ),
             )
         }
+    }
+}
+
+@Composable
+private fun LocalLibraryStatusBanner(
+    hasAudioPermission: Boolean,
+    tokens: AppColorTokens,
+    onGrantPermission: () -> Unit,
+    onRescan: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val divider = Color(tokens.dividerArgb)
+    val accent = Color(tokens.accentArgb)
+    val onAccent = Color(tokens.onAccentArgb)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp)
+            .clip(RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
+            .background(surface)
+            .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
+            .padding(DesignTokens.SPACE_MD_DP.dp),
+    ) {
+        BasicText(
+            text = if (hasAudioPermission) "No local tracks found on device" else "Local music permission denied",
+            style = TextStyle(
+                fontFamily = font,
+                color = textPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        BasicText(
+            text = if (hasAudioPermission) {
+                "MediaStore scanned your device audio and found 0 tracks. Showing the clearly separated 50-track fallback demo library below."
+            } else {
+                "Grant local audio access so Spike Music can scan your phone's Music library. Showing the separated 50-track fallback demo library below."
+            },
+            style = TextStyle(
+                fontFamily = font,
+                color = textSecondary,
+                fontSize = 13.sp,
+            ),
+        )
+        Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_MD_DP.dp))
+        PrimaryActionPill(
+            label = if (hasAudioPermission) "Rescan Device Music" else "Grant Audio Permission",
+            container = accent,
+            contentColor = onAccent,
+            onClick = if (hasAudioPermission) onRescan else onGrantPermission,
+        )
     }
 }
 

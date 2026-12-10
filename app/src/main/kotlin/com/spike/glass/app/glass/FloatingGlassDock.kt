@@ -90,6 +90,11 @@ data class MiniPlayerDisplayState(
     val song: Song?,
     val playbackState: PlaybackUiState,
     val resolvedCoverIndex: Int? = song?.coverIndex,
+    val coverSource: CoverLoader.CoverSource = song?.let {
+        CoverLoader.CoverSource(coverIndex = resolvedCoverIndex, artUri = it.albumArtUri, fallbackContentUri = it.contentUri)
+    } ?: CoverLoader.CoverSource(),
+    val resolvedTitle: String = song?.title.orEmpty(),
+    val resolvedArtist: String = song?.artist.orEmpty(),
 ) {
     val isPlaying: Boolean get() = playbackState == PlaybackUiState.PLAYING
     val hasLoadedTrack: Boolean get() = song != null
@@ -526,13 +531,25 @@ fun FloatingGlassDock(
                     val textPrimary = Color(themeEnv?.tokens?.textPrimaryArgb ?: activeTokens.textPrimaryArgb)
                     val textSecondary = Color(themeEnv?.tokens?.textSecondaryArgb ?: activeTokens.textSecondaryArgb)
                     val dividerTrack = Color(themeEnv?.tokens?.dividerArgb ?: activeTokens.dividerArgb)
-                    val coverIdx = if (miniPlayer.song?.id == displaySong.id) {
-                        miniPlayer.resolvedCoverIndex
+                    val coverSrc = if (miniPlayer.song?.id == displaySong.id) {
+                        miniPlayer.coverSource
                     } else {
-                        displaySong.coverIndex
+                        CoverLoader.CoverSource(
+                            coverIndex = displaySong.coverIndex,
+                            artUri = displaySong.albumArtUri,
+                            fallbackContentUri = displaySong.contentUri,
+                        )
                     }
-                    val coverBitmap = remember(coverIdx) {
-                        coverIdx?.let { CoverLoader.loadBitmap(context, it, 128) }
+                    val coverBitmap = CoverLoader.rememberCoverBitmap(coverSrc, 128)
+                    val titleText = if (miniPlayer.song?.id == displaySong.id) {
+                        miniPlayer.resolvedTitle.ifBlank { displaySong.title }
+                    } else {
+                        displaySong.title
+                    }
+                    val artistText = if (miniPlayer.song?.id == displaySong.id) {
+                        miniPlayer.resolvedArtist.ifBlank { displaySong.artist }
+                    } else {
+                        displaySong.artist
                     }
                     val haloCfg = remember { HaloConfig() }
 
@@ -593,7 +610,7 @@ fun FloatingGlassDock(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             BasicText(
-                                text = displaySong.title,
+                                text = titleText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(
@@ -604,7 +621,7 @@ fun FloatingGlassDock(
                                 ),
                             )
                             BasicText(
-                                text = displaySong.artist,
+                                text = artistText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(

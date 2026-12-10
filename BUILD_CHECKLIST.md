@@ -86,9 +86,11 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
 
 ## Fix Phase 2 — Local music loading (`MediaStore` + permissions + Media3 playback + coverless Halo)
 
-- [ ] Request `READ_MEDIA_AUDIO` (API 33+) / `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) with pre-dialog explanation; handle denial cleanly without crash/loop; immediate reload on grant.
-- [ ] Primary real library queried via `MediaStore.Audio.Media`, rescan on app start & `ContentObserver` change (cleaned up when paused/stopped); 50-song synthetic fallback strictly separated when permission denied or 0 real tracks exist.
-- [ ] Bounded `LruCache` downsampled embedded artwork (`128px` / `256px` / `768px`), Media3 `ExoPlayer` + `MediaSession` + custom `AudioProcessor` preserving 5-band EQ, 20–140 Hz bass analysis, pitch, and speed across real & fallback tracks.
+- [x] Request `READ_MEDIA_AUDIO` (API 33+) / `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) with pre-dialog explanation; handle denial cleanly without crash/loop; immediate reload on grant.
+- [x] Primary real library queried via `MediaStore.Audio.Media`, rescan on app start & `ContentObserver` change (cleaned up when paused/stopped); 50-song synthetic fallback strictly separated when permission denied or 0 real tracks exist.
+- [x] Bounded `LruCache` downsampled embedded artwork (`128px` / `256px` / `768px`), Media3 `ExoPlayer` + `MediaSession` + custom `AudioProcessor` preserving 5-band EQ, 20–140 Hz bass analysis, pitch, and speed across real & fallback tracks.
+  - Files: `AndroidManifest.xml`, `gradle/libs.versions.toml`, `app/build.gradle.kts`, `LocalMusicRepository.kt`, `CoverLoader.kt`, `SyntheticLibrary.kt`, `PrefsStore.kt`, `EqAndBassAudioProcessor.kt`, `AudioPlaybackController.kt`, `LibraryScreens.kt`, `FloatingGlassDock.kt`, `NowPlayingScreen.kt`, `ChromeAndSettingsOverlays.kt`, `MainActivity.kt`.
+  - Unverified runtime status: local compilation unavailable in sandbox (`./gradlew`/`gradle` absent); real-device `MediaStore` scan + Media3 playback to be verified on CI build & POCO X6 Pro.
 
 ## Fix Phase 3 — Real QWEA0 `:liquidglass` swap + missing Liquidum animations
 

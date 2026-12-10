@@ -1,8 +1,12 @@
 package com.spike.glass.app.player
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.net.Uri
+import android.os.Handler
+import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -10,6 +14,20 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.common.AudioAttributes as Media3AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.session.MediaSession
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
 import com.spike.glass.design.player.BassEnergyTracker
@@ -24,21 +42,24 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * Live synthesized PCM audio + playback transport controller (`§5`).
+ * Unified Media3 (`ExoPlayer` + `MediaSession`) & fallback synthetic PCM controller (`§§2, 4, 5`).
  *
- * - Advances real playback position cleanly at active `speed` (`0.50x..2.00x`).
- * - Applies live `pitch` multiplier (`0.50x..2.00x`) and `FiveBandEqProcessor` (`60Hz..14kHz`)
- *   directly on rendered audio samples before `AudioTrack.write(...)`.
- * - Feeds `BassEnergyTracker` (20–140 Hz, `0.85` smoothing, `+8%` cap) exclusively from our own
- *   playback stream (no microphone permission).
- * - Spawns audio thread ONLY while playing; zero CPU/audio work when paused or stopped.
+ * - Real device tracks (`song.contentUri != null`): decoded via Media3 `ExoPlayer` with live
+ *   `PlaybackParameters(speed, pitch)` and `EqAndBassAudioProcessor` (`FiveBandEqProcessor` +
+ *   20–140 Hz `BassEnergyTracker` with `+8%` cap and zero microphone permission).
+ * - Synthetic fallback tracks (`song.contentUri == null`): synthesized via bounded PCM `AudioTrack`.
+ * - Zero background audio workers, zero bass analysis, zero timers when paused, stopped, or idle.
  */
+@OptIn(UnstableApi::class)
 class AudioPlaybackController(
     initialSpeed: Float = 1.0f,
     initialPitch: Float = 1.0f,
     initialEqEnabled: Boolean = false,
     initialEqBandsDb: List<Float> = List(5) { 0f },
+    context: Context? = null,
 ) {
+    private val appContext: Context? = context?.applicationContext
+
     val queue = mutableStateListOf<Song>()
     var currentIndex by mutableIntStateOf(-1)
         private set
@@ -76,6 +97,9 @@ class AudioPlaybackController(
     var haloPhase by mutableFloatStateOf(0f)
         private set
 
+    var lastPlaybackError by mutableStateOf<String?>(null)
+        private set
+
     private var haloSongSeededId: Int = -1
 
     var sleepTimerRemainingMs by mutableLongStateOf(0L)
@@ -83,6 +107,7 @@ class AudioPlaybackController(
     var sleepStopAfterCurrentTrack by mutableStateOf(false)
         private set
 
+    /** Atomic single-source-of-truth snapshot so mini-player & Now Playing never disagree (`§7`). */
     val currentSong: Song?
         get() = queue.getOrNull(currentIndex)
 
@@ -90,7 +115,24 @@ class AudioPlaybackController(
         enabled = initialEqEnabled
         setGains(initialEqBandsDb)
     }
-    private val bassTracker = BassEnergyTracker(SAMPLE_RATE_HZ)
+
+    @Volatile
+    private var mediaBassTracker = BassEnergyTracker(44100)
+    private val syntheticBassTracker = BassEnergyTracker(SAMPLE_RATE_HZ)
+
+    private val mediaAudioProcessor = EqAndBassAudioProcessor(
+        bassTrackerProvider = { mediaBassTracker },
+        onTrackerSampleRateChanged = { sr ->
+            if (sr > 0) {
+                mediaBassTracker = BassEnergyTracker(sr)
+            }
+        },
+    ).apply {
+        setEqualizer(initialEqEnabled, initialEqBandsDb)
+    }
+
+    private var exoPlayer: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
 
     @Volatile
     private var audioWorkerRunning = false
@@ -170,32 +212,52 @@ class AudioPlaybackController(
     fun pause() {
         if (playbackState == PlaybackUiState.PLAYING) {
             playbackState = PlaybackUiState.PAUSED
+            mediaAudioProcessor.setPlaybackActive(false)
+            exoPlayer?.pause()
             stopAudioWorker()
         }
     }
 
     fun resume() {
-        if (currentSong != null && playbackState != PlaybackUiState.PLAYING) {
+        val song = currentSong ?: return
+        if (playbackState != PlaybackUiState.PLAYING) {
             playbackState = PlaybackUiState.PLAYING
-            startAudioWorkerIfNeeded()
+            if (song.contentUri != null) {
+                mediaAudioProcessor.setPlaybackActive(true)
+                ensureMedia3Player()?.let { player ->
+                    player.playbackParameters = PlaybackParameters(speed, pitch)
+                    player.play()
+                }
+            } else {
+                startAudioWorkerIfNeeded()
+            }
         }
     }
 
     fun stopAndClear() {
         stopAudioWorker()
+        mediaAudioProcessor.setPlaybackActive(false)
+        exoPlayer?.stop()
+        exoPlayer?.clearMediaItems()
         playbackState = PlaybackUiState.STOPPED
         queue.clear()
         currentIndex = -1
         positionMs = 0L
         sleepTimerRemainingMs = 0L
         sleepStopAfterCurrentTrack = false
-        bassTracker.reset()
+        lastPlaybackError = null
+        syntheticBassTracker.reset()
+        mediaBassTracker.reset()
         bassEnergyNormalized = 0f
         bassBrightnessMultiplier = 1.3f
     }
 
     fun seekTo(ms: Long) {
-        positionMs = ms.coerceIn(0L, durationMs)
+        val clamped = ms.coerceIn(0L, durationMs)
+        positionMs = clamped
+        if (currentSong?.contentUri != null) {
+            exoPlayer?.seekTo(clamped)
+        }
     }
 
     fun skipNext(fromAutoAdvance: Boolean = false) {
@@ -204,10 +266,15 @@ class AudioPlaybackController(
             sleepStopAfterCurrentTrack = false
             pause()
             positionMs = 0L
+            if (currentSong?.contentUri != null) exoPlayer?.seekTo(0L)
             return
         }
         if (fromAutoAdvance && repeatMode == RepeatMode.ONE) {
             positionMs = 0L
+            if (currentSong?.contentUri != null) {
+                exoPlayer?.seekTo(0L)
+                exoPlayer?.play()
+            }
             return
         }
         val nextIdx = when {
@@ -231,7 +298,7 @@ class AudioPlaybackController(
     fun skipPrevious() {
         if (queue.isEmpty()) return
         if (positionMs > 3_500L) {
-            positionMs = 0L
+            seekTo(0L)
             return
         }
         val prevIdx = if (currentIndex - 1 >= 0) currentIndex - 1 else queue.lastIndex
@@ -240,10 +307,12 @@ class AudioPlaybackController(
 
     fun setAudioSpeed(newSpeed: Float) {
         speed = newSpeed.coerceIn(0.5f, 2.0f)
+        exoPlayer?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
     fun setAudioPitch(newPitch: Float) {
         pitch = newPitch.coerceIn(0.5f, 2.0f)
+        exoPlayer?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
     fun setEqualizer(enabled: Boolean, bandsDb: List<Float>) {
@@ -251,6 +320,7 @@ class AudioPlaybackController(
         eqBandsDb = bandsDb
         eqProcessor.enabled = enabled
         eqProcessor.setGains(bandsDb)
+        mediaAudioProcessor.setEqualizer(enabled, bandsDb)
     }
 
     fun startSleepTimerMinutes(minutes: Int) {
@@ -269,11 +339,12 @@ class AudioPlaybackController(
     }
 
     /**
-     * Advances playback position & sleep timer by `dtMs` when playing; called by UI frame clock
-     * ONLY while `playbackState == PLAYING`.
+     * Advances playback position (or syncs real Media3 ExoPlayer position) & sleep timer ONLY
+     * while `playbackState == PLAYING`.
      */
     fun stepClock(dtMs: Long) {
-        if (playbackState != PlaybackUiState.PLAYING || currentSong == null) return
+        val song = currentSong ?: return
+        if (playbackState != PlaybackUiState.PLAYING) return
 
         val clampedDt = dtMs.coerceIn(0L, 250L)
         if (sleepTimerRemainingMs > 0L) {
@@ -286,11 +357,20 @@ class AudioPlaybackController(
             sleepTimerRemainingMs = rem
         }
 
-        val nextPos = positionMs + (clampedDt * speed).toLong()
-        if (nextPos >= durationMs) {
-            skipNext(fromAutoAdvance = true)
+        val player = exoPlayer
+        if (song.contentUri != null && player != null) {
+            val dur = player.duration
+            if (dur != C.TIME_UNSET && dur > 0L) {
+                durationMs = dur
+            }
+            positionMs = player.currentPosition.coerceIn(0L, durationMs)
         } else {
-            positionMs = nextPos
+            val nextPos = positionMs + (clampedDt * speed).toLong()
+            if (nextPos >= durationMs) {
+                skipNext(fromAutoAdvance = true)
+            } else {
+                positionMs = nextPos
+            }
         }
     }
 
@@ -299,31 +379,124 @@ class AudioPlaybackController(
      * Never resets phase when paused/hidden (`KNOWN-BUGS §6`).
      */
     fun stepHaloFrame(dtSec: Double, uSpeed: Float, rangeMin: Float, rangeMax: Float, reduceMotion: Boolean) {
-        val active = playbackState == PlaybackUiState.PLAYING && !reduceMotion
+        val song = currentSong
+        val active = song != null && playbackState == PlaybackUiState.PLAYING && !reduceMotion
         if (active) {
             val span = (rangeMax - rangeMin).coerceAtLeast(1f)
             haloPhase = ((haloPhase + (dtSec * uSpeed * 2.5).toFloat()) % span)
         }
-        bassBrightnessMultiplier = bassTracker.stepAnalysisFrame(isPlaying = active, reduceMotion = reduceMotion)
-        bassEnergyNormalized = bassTracker.smoothedLevel
+        val tracker = if (song?.contentUri != null) mediaBassTracker else syntheticBassTracker
+        bassBrightnessMultiplier = tracker.stepAnalysisFrame(isPlaying = active, reduceMotion = reduceMotion)
+        bassEnergyNormalized = tracker.smoothedLevel
     }
 
     fun release() {
         stopAudioWorker()
+        mediaAudioProcessor.setPlaybackActive(false)
+        runCatching { mediaSession?.release() }
+        mediaSession = null
+        runCatching { exoPlayer?.release() }
+        exoPlayer = null
     }
 
     private fun selectIndexAndPlay(index: Int) {
         currentIndex = index
         val song = queue[index]
+        lastPlaybackError = null
         if (haloSongSeededId != song.id) {
             haloSongSeededId = song.id
-            haloPhase = (song.id * 1.37f) % 20f
+            haloPhase = (song.id.and(0xFF) * 1.37f) % 20f
         }
-        durationMs = PlaybackTimeFormat.parseDurationMs(song.duration)
+        durationMs = if (song.durationMs > 0L) song.durationMs else PlaybackTimeFormat.parseDurationMs(song.duration)
         positionMs = 0L
         playbackState = PlaybackUiState.PLAYING
         eqProcessor.resetState()
+
+        if (song.contentUri != null && appContext != null) {
+            stopAudioWorker()
+            mediaAudioProcessor.setPlaybackActive(true)
+            val player = ensureMedia3Player()
+            if (player != null) {
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(song.title)
+                    .setArtist(song.artist)
+                    .setAlbumTitle(song.album)
+                    .setArtworkUri(song.albumArtUri?.let(Uri::parse))
+                    .build()
+                val item = MediaItem.Builder()
+                    .setMediaId(song.id.toString())
+                    .setUri(Uri.parse(song.contentUri))
+                    .setMediaMetadata(metadata)
+                    .build()
+                player.setMediaItem(item)
+                player.playbackParameters = PlaybackParameters(speed, pitch)
+                player.prepare()
+                player.play()
+                return
+            }
+        }
+
+        // Synthetic fallback (or unit tests without Android Context)
+        mediaAudioProcessor.setPlaybackActive(false)
+        exoPlayer?.pause()
         startAudioWorkerIfNeeded()
+    }
+
+    private fun ensureMedia3Player(): ExoPlayer? {
+        val ctx = appContext ?: return null
+        exoPlayer?.let { return it }
+
+        val renderersFactory = object : DefaultRenderersFactory(ctx) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioOutputPlaybackParameters(false)
+                    .setAudioProcessors(arrayOf(mediaAudioProcessor))
+                    .build()
+            }
+        }
+
+        val player = ExoPlayer.Builder(ctx, renderersFactory)
+            .setAudioAttributes(
+                Media3AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true,
+            )
+            .build()
+
+        player.addListener(
+            object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY) {
+                        val d = player.duration
+                        if (d != C.TIME_UNSET && d > 0L) {
+                            durationMs = d
+                        }
+                    } else if (state == Player.STATE_ENDED) {
+                        if (currentSong?.contentUri != null && playbackState == PlaybackUiState.PLAYING) {
+                            skipNext(fromAutoAdvance = true)
+                        }
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    lastPlaybackError = error.localizedMessage ?: "Audio playback error"
+                    if (playbackState == PlaybackUiState.PLAYING) {
+                        pause()
+                    }
+                }
+            },
+        )
+
+        exoPlayer = player
+        mediaSession = runCatching { MediaSession.Builder(ctx, player).build() }.getOrNull()
+        return player
     }
 
     private fun startAudioWorkerIfNeeded() {
@@ -386,8 +559,8 @@ class AudioPlaybackController(
         try {
             while (audioWorkerRunning && playbackState == PlaybackUiState.PLAYING) {
                 val songId = currentSong?.id ?: 0
-                val rootMidi = 45 + (songId % 11) // A2..G#3 root per track
-                val bpm = 78.0 + (songId % 7) * 6.0
+                val rootMidi = 45 + (songId.and(0xFF) % 11)
+                val bpm = 78.0 + (songId.and(0xFF) % 7) * 6.0
                 val beatPeriodSec = 60.0 / bpm
                 val curSpeed = speed.toDouble()
                 val curPitch = pitch.toDouble()
@@ -406,12 +579,10 @@ class AudioPlaybackController(
                         else -> 3
                     }
                     val rootFreq = midiToHz(rootMidi + chordRootOffset) * curPitch
-                    val fifthFreq = rootFreq * 1.4983
                     val thirdFreq = rootFreq * 1.1892
                     val leadIntervals = intArrayOf(0, 3, 7, 10, 12, 10, 7, 3)
                     val leadFreq = midiToHz(rootMidi + 12 + chordRootOffset + leadIntervals[stepIdx]) * curPitch
 
-                    // Warm soft kick envelope on beats 0 and 2 so 20-140 Hz BassEnergyTracker detects real kicks
                     val kickActive = (beatTime.toInt() % 2 == 0)
                     val kickEnv = if (kickActive) exp(-beatPhase * 9.5) else exp(-beatPhase * 4.5) * 0.25
                     val kickFreq = (48.0 + 68.0 * exp(-beatPhase * 22.0)) * curPitch
@@ -431,7 +602,7 @@ class AudioPlaybackController(
                 }
 
                 eqProcessor.processBlock(floatBuf, blockFrames)
-                bassTracker.pushSamples(floatBuf, blockFrames)
+                syntheticBassTracker.pushSamples(floatBuf, blockFrames)
 
                 if (audioTrack != null) {
                     for (i in 0 until blockFrames) {

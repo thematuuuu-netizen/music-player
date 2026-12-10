@@ -133,7 +133,14 @@ fun NowPlayingOverlay(
     var scrubbingProgress by remember { mutableStateOf<Float?>(null) }
 
     val haloCfg = remember { HaloConfig() }
-    val showHaloBackdrop = showLyrics || resolvedCoverIndex == null
+    val coverSrc = remember(song.id, resolvedCoverIndex, settings.songCoverOverrides) {
+        CoverLoader.resolvedCoverSource(song, settings.songCoverOverrides).let { src ->
+            if (resolvedCoverIndex != null) src.copy(coverIndex = resolvedCoverIndex) else src
+        }
+    }
+    val coverBitmap = CoverLoader.rememberCoverBitmap(coverSrc, 768)
+    val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverBitmap != null)
+    val showHaloBackdrop = showLyrics || coverBitmap == null
 
     // Freeze at current phase when paused or hidden; never reset time (`§6` / `KNOWN-BUGS §6`)
     LaunchedEffect(showHaloBackdrop, isPlaying, reduceMotion) {
@@ -162,13 +169,6 @@ fun NowPlayingOverlay(
                 }
             }
         }
-    }
-
-    val coverBitmap = remember(resolvedCoverIndex) {
-        resolvedCoverIndex?.let { CoverLoader.loadBitmap(context, it, 768) }
-    }
-    val coverPalette = remember(resolvedCoverIndex) {
-        resolvedCoverIndex?.let { CoverLoader.extractArtworkPaletteArgb(context, it) }
     }
 
     val haloBaseLayer = rememberGraphicsLayer()

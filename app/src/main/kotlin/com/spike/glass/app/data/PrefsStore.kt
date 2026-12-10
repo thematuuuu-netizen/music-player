@@ -27,6 +27,9 @@ data class AppSettingsState(
     val favoriteSongIds: Set<Int> = DEFAULT_FAVORITE_IDS,
     val playlists: List<UserPlaylist> = DEFAULT_PLAYLISTS,
     val songCoverOverrides: Map<Int, Int> = emptyMap(),
+    val songTitleOverrides: Map<Int, String> = emptyMap(),
+    val songArtistOverrides: Map<Int, String> = emptyMap(),
+    val hasRequestedAudioPermission: Boolean = false,
 ) {
     companion object {
         val DEFAULT_FAVORITE_IDS: Set<Int> = setOf(3, 9, 16, 22, 30)
@@ -95,6 +98,12 @@ class PrefsStore(context: Context) {
         val overridesRaw = prefs.getString(KEY_COVER_OVERRIDES, null)
         val overrides = if (overridesRaw.isNullOrBlank()) emptyMap() else decodeCoverOverrides(overridesRaw)
 
+        val titleRaw = prefs.getString(KEY_TITLE_OVERRIDES, null)
+        val titleOverrides = if (titleRaw.isNullOrBlank()) emptyMap() else decodeStringMap(titleRaw)
+
+        val artistRaw = prefs.getString(KEY_ARTIST_OVERRIDES, null)
+        val artistOverrides = if (artistRaw.isNullOrBlank()) emptyMap() else decodeStringMap(artistRaw)
+
         return AppSettingsState(
             showTabLabels = prefs.getBoolean(KEY_SHOW_TAB_LABELS, false),
             darkModeOverride = darkPref,
@@ -113,6 +122,9 @@ class PrefsStore(context: Context) {
             favoriteSongIds = favIds,
             playlists = playlists,
             songCoverOverrides = overrides,
+            songTitleOverrides = titleOverrides,
+            songArtistOverrides = artistOverrides,
+            hasRequestedAudioPermission = prefs.getBoolean(KEY_AUDIO_PERMISSION_REQUESTED, false),
         )
     }
 
@@ -189,6 +201,35 @@ class PrefsStore(context: Context) {
         prefs.edit().putString(KEY_COVER_OVERRIDES, raw).apply()
     }
 
+    fun setTitleOverrides(overrides: Map<Int, String>) {
+        prefs.edit().putString(KEY_TITLE_OVERRIDES, encodeStringMap(overrides)).apply()
+    }
+
+    fun setArtistOverrides(overrides: Map<Int, String>) {
+        prefs.edit().putString(KEY_ARTIST_OVERRIDES, encodeStringMap(overrides)).apply()
+    }
+
+    fun setHasRequestedAudioPermission(requested: Boolean) {
+        prefs.edit().putBoolean(KEY_AUDIO_PERMISSION_REQUESTED, requested).apply()
+    }
+
+    private fun encodeStringMap(map: Map<Int, String>): String =
+        map.entries.joinToString("\n") { (k, v) ->
+            val encoded = java.net.URLEncoder.encode(v, "UTF-8")
+            "$k=$encoded"
+        }
+
+    private fun decodeStringMap(raw: String): Map<Int, String> =
+        raw.lineSequence().mapNotNull { line ->
+            val idx = line.indexOf('=')
+            if (idx <= 0) return@mapNotNull null
+            val k = line.substring(0, idx).toIntOrNull() ?: return@mapNotNull null
+            val v = runCatching {
+                java.net.URLDecoder.decode(line.substring(idx + 1), "UTF-8")
+            }.getOrNull() ?: return@mapNotNull null
+            k to v
+        }.toMap()
+
     private fun encodePlaylists(list: List<UserPlaylist>): String =
         list.joinToString("\n") { pl ->
             val safeName = pl.name.replace("|", "/").replace("\n", " ")
@@ -241,5 +282,8 @@ class PrefsStore(context: Context) {
         private const val KEY_FAVORITES = "favorite_song_ids"
         private const val KEY_PLAYLISTS = "user_playlists"
         private const val KEY_COVER_OVERRIDES = "song_cover_overrides"
+        private const val KEY_TITLE_OVERRIDES = "song_title_overrides"
+        private const val KEY_ARTIST_OVERRIDES = "song_artist_overrides"
+        private const val KEY_AUDIO_PERMISSION_REQUESTED = "audio_permission_requested"
     }
 }

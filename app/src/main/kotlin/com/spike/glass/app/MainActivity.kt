@@ -1,13 +1,17 @@
 package com.spike.glass.app
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -21,6 +25,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,7 +36,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.spike.glass.app.data.CoverLoader
+import com.spike.glass.app.data.LocalLibrarySnapshot
+import com.spike.glass.app.data.LocalMusicRepository
 import com.spike.glass.app.data.PrefsStore
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
@@ -47,6 +58,7 @@ import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.app.ui.AddToPlaylistModal
 import com.spike.glass.app.ui.AddTracksToPlaylistModal
 import com.spike.glass.app.ui.AppThemeSupport
+import com.spike.glass.app.ui.AudioPermissionRationaleModal
 import com.spike.glass.app.ui.ChangeCoverSheet
 import com.spike.glass.app.ui.DetailRoute
 import com.spike.glass.app.ui.DrawerAndSettingsPanel
@@ -66,6 +78,8 @@ import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -136,10 +150,131 @@ private fun MusicPlayerRoot(
             initialPitch = settings.playbackPitch,
             initialEqEnabled = settings.eqEnabled,
             initialEqBandsDb = settings.eqBandsDb,
+            context = context,
         )
     }
     DisposableEffect(player) {
         onDispose { player.release() }
+    }
+
+    var hasAudioPermission by remember { mutableStateOf(LocalMusicRepository.hasAudioPermission(context)) }
+    var rescanNonce by remember { mutableIntStateOf(0) }
+    var localSnapshot by remember { mutableStateOf<LocalLibrarySnapshot?>(null) }
+    var hasCompletedInitialLocalScan by remember { mutableStateOf(!hasAudioPermission) }
+    var showAudioRationale by remember {
+        mutableStateOf(!hasAudioPermission && !settings.hasRequestedAudioPermission)
+    }
+
+    var selectedTab by remember { mutableStateOf(GlassTab.HOME) }
+    var detailRoute by remember { mutableStateOf<DetailRoute>(DetailRoute.None) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasAudioPermission = granted
+        prefsStore.setHasRequestedAudioPermission(true)
+        settings = settings.copy(hasRequestedAudioPermission = true)
+        if (granted) {
+            hasCompletedInitialLocalScan = false
+            rescanNonce++
+        } else {
+            hasCompletedInitialLocalScan = true
+        }
+    }
+
+    // Foreground-scoped MediaStore ContentObserver: attaches on ON_START (or immediate grant while
+    // started) and immediately detaches on ON_STOP so background battery draw is zero (`§2`, `§4`).
+    val lifecycleOwner = context as? LifecycleOwner
+    DisposableEffect(lifecycleOwner, context, hasAudioPermission) {
+        var unregisterObserver: (() -> Unit)? = null
+        if (lifecycleOwner != null) {
+            if (hasAudioPermission && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                unregisterObserver = LocalMusicRepository.registerObserver(context) {
+                    rescanNonce++
+                }
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> {
+                        val grantedNow = LocalMusicRepository.hasAudioPermission(context)
+                        if (grantedNow != hasAudioPermission) {
+                            hasAudioPermission = grantedNow
+                            if (grantedNow) {
+                                showAudioRationale = false
+                                hasCompletedInitialLocalScan = false
+                                rescanNonce++
+                            }
+                        }
+                        if (grantedNow && unregisterObserver == null) {
+                            unregisterObserver = LocalMusicRepository.registerObserver(context) {
+                                rescanNonce++
+                            }
+                        }
+                    }
+                    Lifecycle.Event.ON_STOP -> {
+                        unregisterObserver?.invoke()
+                        unregisterObserver = null
+                    }
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                unregisterObserver?.invoke()
+                unregisterObserver = null
+            }
+        } else {
+            onDispose { }
+        }
+    }
+
+    LaunchedEffect(hasAudioPermission, rescanNonce) {
+        if (hasAudioPermission) {
+            val prevIsReal = localSnapshot?.isRealLibrary == true
+            val scanned = withContext(Dispatchers.IO) {
+                LocalMusicRepository.scanDeviceMusic(context)
+            }
+            localSnapshot = scanned
+            hasCompletedInitialLocalScan = true
+            if (scanned.isRealLibrary && !prevIsReal) {
+                detailRoute = DetailRoute.None
+            }
+        } else {
+            localSnapshot = null
+            hasCompletedInitialLocalScan = true
+        }
+    }
+
+    val requestPermissionFromBanner: () -> Unit = {
+        val perm = LocalMusicRepository.requiredAudioPermission()
+        val grantedNow = LocalMusicRepository.hasAudioPermission(context)
+        if (grantedNow) {
+            hasAudioPermission = true
+            hasCompletedInitialLocalScan = false
+            rescanNonce++
+        } else {
+            val activity = context as? ComponentActivity
+            val canShowSystemPrompt = activity != null && (
+                !settings.hasRequestedAudioPermission ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+                )
+            if (canShowSystemPrompt) {
+                prefsStore.setHasRequestedAudioPermission(true)
+                settings = settings.copy(hasRequestedAudioPermission = true)
+                audioPermissionLauncher.launch(perm)
+            } else {
+                // Permanently denied on Android: open app settings directly without looping
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     val appearance = remember {
@@ -162,8 +297,6 @@ private fun MusicPlayerRoot(
 
     val backdropState = rememberGlassBackdropState()
 
-    var selectedTab by remember { mutableStateOf(GlassTab.HOME) }
-    var detailRoute by remember { mutableStateOf<DetailRoute>(DetailRoute.None) }
     var searchOpen by remember { mutableStateOf(false) }
     var drawerSettingsOpen by remember { mutableStateOf(false) }
     var nowPlayingOpen by remember { mutableStateOf(false) }
@@ -178,9 +311,25 @@ private fun MusicPlayerRoot(
         mutableFloatStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
     }
 
-    val songs = remember { SyntheticLibrary.songs }
-    val albums = remember { SyntheticLibrary.albums }
-    val artists = remember { SyntheticLibrary.artists }
+    val snap = localSnapshot
+    val hasRealLocalTracks = hasAudioPermission && (snap?.isRealLibrary == true)
+    val waitingInitialLocalScan = hasAudioPermission && !hasCompletedInitialLocalScan
+    val songs = when {
+        hasRealLocalTracks -> snap!!.songs
+        waitingInitialLocalScan -> emptyList()
+        else -> SyntheticLibrary.songs
+    }
+    val albums = when {
+        hasRealLocalTracks -> snap!!.albums
+        waitingInitialLocalScan -> emptyList()
+        else -> SyntheticLibrary.albums
+    }
+    val artists = when {
+        hasRealLocalTracks -> snap!!.artists
+        waitingInitialLocalScan -> emptyList()
+        else -> SyntheticLibrary.artists
+    }
+    val isRealLibraryDisplay = hasRealLocalTracks || waitingInitialLocalScan
 
     val loadedSong = player.currentSong
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
@@ -226,11 +375,16 @@ private fun MusicPlayerRoot(
     }
 
     BackHandler(
-        enabled = audioSettingsModalOpen || actionSheetSong != null || addToPlaylistSong != null ||
-            changeCoverSong != null || addTracksPlaylistId != null || drawerSettingsOpen ||
-            searchOpen || nowPlayingOpen || detailRoute != DetailRoute.None,
+        enabled = showAudioRationale || audioSettingsModalOpen || actionSheetSong != null ||
+            addToPlaylistSong != null || changeCoverSong != null || addTracksPlaylistId != null ||
+            drawerSettingsOpen || searchOpen || nowPlayingOpen || detailRoute != DetailRoute.None,
     ) {
         when {
+            showAudioRationale -> {
+                showAudioRationale = false
+                prefsStore.setHasRequestedAudioPermission(true)
+                settings = settings.copy(hasRequestedAudioPermission = true)
+            }
             audioSettingsModalOpen -> audioSettingsModalOpen = false
             changeCoverSong != null -> changeCoverSong = null
             addToPlaylistSong != null -> addToPlaylistSong = null
@@ -342,6 +496,12 @@ private fun MusicPlayerRoot(
                                 settings = settings.copy(playlists = next)
                             },
                             onOpenAddTrackToPlaylist = { addTracksPlaylistId = it },
+                            isRealLibrary = isRealLibraryDisplay,
+                            hasAudioPermission = hasAudioPermission,
+                            onGrantAudioPermission = requestPermissionFromBanner,
+                            onRescanLibrary = { rescanNonce++ },
+                            titleOverrides = settings.songTitleOverrides,
+                            artistOverrides = settings.songArtistOverrides,
                         )
                     }
 
@@ -352,6 +512,8 @@ private fun MusicPlayerRoot(
                             artists = artists,
                             playlists = settings.playlists,
                             coverOverrides = settings.songCoverOverrides,
+                            titleOverrides = settings.songTitleOverrides,
+                            artistOverrides = settings.songArtistOverrides,
                             favoriteSongIds = settings.favoriteSongIds,
                             loadedSongId = loadedSong?.id,
                             isPlaying = isPlaying,
@@ -408,6 +570,15 @@ private fun MusicPlayerRoot(
                             resolvedCoverIndex = loadedSong?.let {
                                 CoverLoader.resolvedCoverIndex(it, settings.songCoverOverrides)
                             },
+                            coverSource = loadedSong?.let {
+                                CoverLoader.resolvedCoverSource(it, settings.songCoverOverrides)
+                            } ?: CoverLoader.CoverSource(),
+                            resolvedTitle = loadedSong?.let {
+                                CoverLoader.resolvedTitle(it, settings.songTitleOverrides)
+                            }.orEmpty(),
+                            resolvedArtist = loadedSong?.let {
+                                CoverLoader.resolvedArtist(it, settings.songArtistOverrides)
+                            }.orEmpty(),
                         ),
                         progressProvider = {
                             val d = player.durationMs
@@ -651,6 +822,8 @@ private fun MusicPlayerRoot(
                         playlist = target,
                         allSongs = songs,
                         coverOverrides = settings.songCoverOverrides,
+                        titleOverrides = settings.songTitleOverrides,
+                        artistOverrides = settings.songArtistOverrides,
                         tokens = tokens,
                         onAddSong = { songId ->
                             val next = PlaylistOperations.addSong(settings.playlists, plId, songId)
@@ -660,6 +833,23 @@ private fun MusicPlayerRoot(
                         onDismiss = { addTracksPlaylistId = null },
                     )
                 }
+            }
+
+            if (showAudioRationale) {
+                AudioPermissionRationaleModal(
+                    tokens = tokens,
+                    onContinue = {
+                        showAudioRationale = false
+                        prefsStore.setHasRequestedAudioPermission(true)
+                        settings = settings.copy(hasRequestedAudioPermission = true)
+                        audioPermissionLauncher.launch(LocalMusicRepository.requiredAudioPermission())
+                    },
+                    onNotNow = {
+                        showAudioRationale = false
+                        prefsStore.setHasRequestedAudioPermission(true)
+                        settings = settings.copy(hasRequestedAudioPermission = true)
+                    },
+                )
             }
         }
     }
