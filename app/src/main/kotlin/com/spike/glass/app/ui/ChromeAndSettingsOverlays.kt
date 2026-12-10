@@ -70,6 +70,8 @@ import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LiquidumSwitch
 import com.spike.glass.app.glass.LocalGlassBackdrop
+import com.spike.glass.app.glass.LocalGlassThemeEnv
+import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AccentPalette
@@ -287,10 +289,11 @@ fun SearchOverlayPanel(
                     .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
                     .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
             ) {
+                val iconInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
                 Image(
                     imageVector = AppIcons.Search,
                     contentDescription = null,
-                    colorFilter = ColorFilter.tint(textSecondary),
+                    colorFilter = ColorFilter.tint(iconInk),
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
@@ -327,7 +330,7 @@ fun SearchOverlayPanel(
                         Image(
                             imageVector = AppIcons.Close,
                             contentDescription = null,
-                            colorFilter = ColorFilter.tint(textSecondary),
+                            colorFilter = ColorFilter.tint(iconInk),
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -342,6 +345,7 @@ fun SearchOverlayPanel(
             )
         }
 
+        val resultChevronInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
@@ -370,7 +374,7 @@ fun SearchOverlayPanel(
                         Image(
                             imageVector = AppIcons.ChevronRight,
                             contentDescription = null,
-                            colorFilter = ColorFilter.tint(textSecondary),
+                            colorFilter = ColorFilter.tint(resultChevronInk),
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -400,7 +404,7 @@ fun SearchOverlayPanel(
                         Image(
                             imageVector = AppIcons.ChevronRight,
                             contentDescription = null,
-                            colorFilter = ColorFilter.tint(textSecondary),
+                            colorFilter = ColorFilter.tint(resultChevronInk),
                             modifier = Modifier.size(18.dp),
                         )
                     }

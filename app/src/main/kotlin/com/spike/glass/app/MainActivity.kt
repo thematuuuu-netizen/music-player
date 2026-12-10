@@ -52,6 +52,7 @@ import com.spike.glass.app.data.SyntheticLibrary
 import com.spike.glass.app.glass.FloatingGlassDock
 import com.spike.glass.app.glass.GlassBackdropState
 import com.spike.glass.app.glass.GlassThemeEnv
+import com.spike.glass.app.glass.HaloFrameStepper
 import com.spike.glass.app.glass.HardwareShaderHost
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
@@ -672,6 +673,22 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
         val npProgress = state.npAnimatable.value
         val tokens = state.tokens
 
+        val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
+            loadedSong?.let { CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides) }
+                ?: CoverLoader.CoverSource()
+        }
+        val miniCoverBitmap = CoverLoader.rememberCoverBitmap(miniCoverSource, 160)
+        val miniCoverlessActive = loadedSong != null &&
+            miniCoverBitmap == null &&
+            npProgress < 0.05f &&
+            state.backdropState.isForeground
+
+        HaloFrameStepper(
+            active = miniCoverlessActive,
+            player = state.player,
+            reduceMotion = state.reduceMotion,
+        )
+
         Box(modifier = Modifier.fillMaxSize()) {
             if (npProgress < 0.99f) {
                 Box(
@@ -707,15 +724,16 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                             resolvedCoverIndex = loadedSong?.let {
                                 CoverLoader.resolvedCoverIndex(it, state.settings.songCoverOverrides)
                             },
-                            coverSource = loadedSong?.let {
-                                CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides)
-                            } ?: CoverLoader.CoverSource(),
+                            coverSource = miniCoverSource,
                             resolvedTitle = loadedSong?.let {
                                 CoverLoader.resolvedTitle(it, state.settings.songTitleOverrides)
                             }.orEmpty(),
                             resolvedArtist = loadedSong?.let {
                                 CoverLoader.resolvedArtist(it, state.settings.songArtistOverrides)
                             }.orEmpty(),
+                            haloPhase = state.player.haloPhase,
+                            haloBrightness = state.player.bassBrightnessMultiplier,
+                            haloBassLift = state.player.bassEnergyNormalized,
                         ),
                         progressProvider = {
                             val d = state.player.durationMs
@@ -755,7 +773,6 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         state.prefsStore.setFavorites(next)
                         state.settings = state.settings.copy(favoriteSongIds = next)
                     },
-                    onOpenSongMore = { state.actionSheetSong = loadedSong },
                 )
             }
         }
@@ -879,6 +896,7 @@ private fun ModalOverlayLayer(
             if (state.nowPlayingSheet != NowPlayingSheet.NONE) {
                 NowPlayingSheetHost(
                     activeSheet = state.nowPlayingSheet,
+                    currentSong = loadedSong,
                     player = state.player,
                     settings = state.settings,
                     tokens = tokens,
@@ -910,6 +928,40 @@ private fun ModalOverlayLayer(
                         state.prefsStore.setLyricsAnimStyle(st)
                         state.settings = state.settings.copy(lyricsAnimStyleId = st)
                     },
+                    onSaveSongTags = { songId, title, artist ->
+                        val nextTitles = state.settings.songTitleOverrides.toMutableMap()
+                        val cleanTitle = title.trim()
+                        if (cleanTitle.isNotEmpty()) {
+                            nextTitles[songId] = cleanTitle
+                        } else {
+                            nextTitles.remove(songId)
+                        }
+                        val nextArtists = state.settings.songArtistOverrides.toMutableMap()
+                        val cleanArtist = artist.trim()
+                        if (cleanArtist.isNotEmpty()) {
+                            nextArtists[songId] = cleanArtist
+                        } else {
+                            nextArtists.remove(songId)
+                        }
+                        state.prefsStore.setTitleOverrides(nextTitles)
+                        state.prefsStore.setArtistOverrides(nextArtists)
+                        state.settings = state.settings.copy(
+                            songTitleOverrides = nextTitles,
+                            songArtistOverrides = nextArtists,
+                        )
+                    },
+                    onResetSongTags = { songId ->
+                        val nextTitles = state.settings.songTitleOverrides - songId
+                        val nextArtists = state.settings.songArtistOverrides - songId
+                        state.prefsStore.setTitleOverrides(nextTitles)
+                        state.prefsStore.setArtistOverrides(nextArtists)
+                        state.settings = state.settings.copy(
+                            songTitleOverrides = nextTitles,
+                            songArtistOverrides = nextArtists,
+                        )
+                    },
+                    onOpenChangeCover = { song -> state.changeCoverSong = song },
+                    onSwitchSheet = { nextSheet -> state.nowPlayingSheet = nextSheet },
                     onDismiss = { state.nowPlayingSheet = NowPlayingSheet.NONE },
                 )
             }

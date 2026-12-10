@@ -4,99 +4,10 @@ package com.spike.glass.design.glass
  * AGSL 1.0 shaders for Android API 33+ (`RuntimeShader` + `RenderEffect.createRuntimeShaderEffect`).
  *
  * Interactive glass chrome uses real `QWEA0/Liquid-Glass-Android` (`GlassMaterial.REGULAR` /
- * `GlassMaterial.CLEAR`) — the legacy hand-written `PLATTER_AGSL`, `LENS_AGSL`, and
- * `GLASS_BUTTON_AGSL` shims have been deleted.
+ * `GlassMaterial.CLEAR`), and artwork backgrounds use static cover-palette gradients. Only the
+ * animated coverless/lyrics Halo shader (`HALO_AGSL`) remains here.
  */
 object AgslShaders {
-
-    private const val SHARED_MATERIAL_HELPERS = """
-        float roundBox(float2 pos, float4 boxShape, float radiusVal) {
-            float2 qVal = abs(pos - boxShape.xy) - boxShape.zw + radiusVal;
-            return length(max(qVal, 0.0)) + min(max(qVal.x, qVal.y), 0.0) - radiusVal;
-        }
-    """
-
-    /**
-     * Static Apple-method artwork ambient shader (`§6` + `ambient-artwork/SKILL.md`).
-     * Stacks 4 rotated, quadratically twisted square copies at 25%, 50%, 80%, and 125% viewport
-     * width and oversaturates them prior to the GPU blur pass. Zero animation, zero bass reaction.
-     */
-    const val COVER_AMBIENT_AGSL: String = """
-        uniform shader uCover;
-        uniform float2 uSize;
-        uniform float4 uCoverSize; // xy: source cover pixel dims
-        uniform float4 uStyle;     // x: saturation (1.72), y: lumaGain (0.72), z: twistRadians (1.15), w: seed
-
-        const float3 kAmbLuma = float3(0.2126, 0.7152, 0.0722);
-
-        float2 rot2d(float2 p, float ang) {
-            float ca = cos(ang);
-            float sa = sin(ang);
-            return float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
-        }
-
-        float2 twistUv(float2 uv, float2 pivot, float radius, float ang) {
-            float2 d = uv - pivot;
-            float dist = length(d);
-            if (dist < radius) {
-                float ratio = (radius - dist) / max(radius, 0.001);
-                d = rot2d(d, ratio * ratio * ang);
-            }
-            return pivot + d;
-        }
-
-        float3 sampleMirroredCover(float2 uvNorm) {
-            float2 m = abs(mod(uvNorm, 2.0) - 1.0);
-            float2 px = clamp(m * uCoverSize.xy, float2(0.5), max(uCoverSize.xy - float2(0.5), float2(0.5)));
-            return uCover.eval(px).rgb;
-        }
-
-        float3 layerSample(float2 uv, float scaleFrac, float2 centerShift, float baseRot, float twistAng) {
-            float invScale = 1.0 / max(scaleFrac, 0.1);
-            float2 local = rot2d((uv - float2(0.5) - centerShift) * invScale, baseRot);
-            float2 twisted = twistUv(local + float2(0.5), float2(0.5), 0.78, twistAng);
-            return sampleMirroredCover(twisted);
-        }
-
-        half4 main(float2 fragCoord) {
-            float2 normCoord = fragCoord / max(uSize, float2(1.0));
-            float aspect = uSize.y / max(uSize.x, 1.0);
-            float2 squareUv = float2(normCoord.x, (normCoord.y - 0.5) * aspect + 0.5);
-
-            float s = uStyle.w;
-            float twistAmt = uStyle.z;
-            float3 c125 = layerSample(squareUv, 1.25, float2(-0.04, 0.03), 0.32 + s, twistAmt);
-            float3 c080 = layerSample(squareUv, 0.80, float2(0.18, 0.22), -0.48 + s * 0.5, -twistAmt * 0.9);
-            float3 c050 = layerSample(squareUv, 0.50, float2(-0.22, -0.18), 0.85, twistAmt * 0.75);
-            float3 c025 = layerSample(squareUv, 0.25, float2(0.20, -0.24), -1.10, -twistAmt * 0.65);
-
-            float3 blended = c125 * 0.34 + c080 * 0.28 + c050 * 0.22 + c025 * 0.16;
-            float lum = dot(blended, kAmbLuma);
-            float3 vivid = clamp(lum + (blended - lum) * uStyle.x, 0.0, 1.0) * uStyle.y;
-            return half4(vivid, 1.0);
-        }
-    """
-
-    /**
-     * Rounded-rectangle distance-field feather mask (`25%..33%` smoothstep per side) dissolving the
-     * cover artwork invisibly into its static ambient backdrop (`ambient-artwork/SKILL.md`).
-     */
-    const val FEATHER_COVER_AGSL: String = """
-        uniform shader uScene;
-        uniform float2 uSize;
-        uniform float4 uFeather; // x: cornerRadiusPx, y: featherPx
-
-        $SHARED_MATERIAL_HELPERS
-
-        half4 main(float2 fragCoord) {
-            float2 safePos = clamp(fragCoord, float2(0.5), max(uSize - float2(0.5), float2(0.5)));
-            half4 srcCol = uScene.eval(safePos);
-            float4 boxCfg = float4(uSize * 0.5, uSize * 0.5);
-            float distInside = -roundBox(fragCoord, boxCfg, uFeather.x);
-            float edgeAlpha = smoothstep(0.0, max(uFeather.y, 1.0), distInside);
-            return half4(srcCol.rgb * edgeAlpha, srcCol.a * edgeAlpha);
-        }
-    """
 
     /**
      * Animated 3-colour 3D displaced plane Halo (`§6` + `shadergradient/SKILL.md` + `KNOWN-BUGS §6`).
@@ -209,16 +120,15 @@ object AgslShaders {
             float2 safeSize = max(uSize, float2(1.0));
             float2 ndc = (fragCoord / safeSize) * 2.0 - 1.0;
             float aspect = safeSize.x / safeSize.y;
-            float tanHalfFov = tan(uView.y * 0.5); // FOV 90 deg -> 1.0
+            float tanHalfFov = tan(uView.y * 0.5);
 
-            // Camera (distance 1.96, azimuth 180, polar 90), object pos (-1.4,0,0), rot (0, 10deg, 50deg)
             float2 viewRay = float2(ndc.x * aspect, ndc.y) * tanHalfFov * (uView.x * 0.65);
             float2 shifted = viewRay - float2(uView.z * 0.38, 0.0);
             float cz = cos(uView.w);
             float sz = sin(uView.w);
             float2 planeCoord = float2(
                 shifted.x * cz - shifted.y * sz,
-                (shifted.x * sz + shifted.y * cz) * cos(0.1745) // 10 deg y-tilt projection
+                (shifted.x * sz + shifted.y * cz) * cos(0.1745)
             );
 
             float tLoop = sin(uParams.z * 0.31415926) * 2.4 + uParams.z * uParams.w * 0.35;
@@ -234,7 +144,6 @@ object AgslShaders {
             float3 keyLight = normalize(float3(-0.45, -0.55, 0.72));
             float sheen = clamp(dot(surfNrm, keyLight) * 0.5 + 0.5, 0.0, 1.0);
 
-            // Broad perceptual Oklab stops across height + diagonal plane orientation
             float bandVal = clamp((h0 / max(strengthVal, 0.1)) * 0.85 + 0.18 * (planeCoord.x - planeCoord.y * 0.5), 0.0, 1.0);
             float w1 = smoothstep(0.10, 0.62, bandVal);
             float w2 = smoothstep(0.46, 0.94, bandVal);
@@ -245,17 +154,14 @@ object AgslShaders {
             float3 mixLab = mix(mix(lab0, lab1, w1), lab2, w2);
             float3 colLin = max(oklabToLin(mixLab), float3(0.0));
 
-            // Gentle 3D environment dome & soft specular highlight (no harsh white clipping)
             float envTerm = uLight.z * (0.45 + 0.55 * sheen);
             float gain = mix(0.68, 1.14, sheen) * uLight.x + envTerm * 0.12;
             colLin *= gain;
 
-            // Soft vignette + subtle non-shimmering film grain
             float distCenter = length(ndc * float2(0.75, 0.62));
             float softEdge = 1.0 - 0.34 * smoothstep(0.35, 1.18, distCenter);
             colLin *= softEdge;
 
-            // Tone-curve soft compression preventing RGB saturation clipping at brightness 1.3+
             colLin = colLin / (1.0 + 0.28 * colLin);
             float3 outSrgb = linToSrgb(colLin);
 
@@ -268,8 +174,6 @@ object AgslShaders {
     """
 
     val allShaders: Map<String, String> = mapOf(
-        "COVER_AMBIENT_AGSL" to COVER_AMBIENT_AGSL,
-        "FEATHER_COVER_AGSL" to FEATHER_COVER_AGSL,
         "HALO_AGSL" to HALO_AGSL,
     )
 }

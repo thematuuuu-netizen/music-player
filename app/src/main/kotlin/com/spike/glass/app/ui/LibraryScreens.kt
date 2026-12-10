@@ -333,7 +333,9 @@ private fun TabPageHeader(
                 Image(
                     imageVector = AppIcons.ChevronLeft,
                     contentDescription = null,
-                    colorFilter = ColorFilter.tint(textPrimary),
+                    colorFilter = ColorFilter.tint(
+                        strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false),
+                    ),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -913,7 +915,9 @@ private fun ArtistsTabView(
                     Image(
                         imageVector = AppIcons.ChevronRight,
                         contentDescription = null,
-                        colorFilter = ColorFilter.tint(textSecondary),
+                        colorFilter = ColorFilter.tint(
+                            strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false),
+                        ),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -1053,7 +1057,9 @@ private fun PlaylistsTabView(
                 Image(
                     imageVector = AppIcons.ChevronRight,
                     contentDescription = null,
-                    colorFilter = ColorFilter.tint(textSecondary),
+                    colorFilter = ColorFilter.tint(
+                        strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false),
+                    ),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -1163,8 +1169,7 @@ private fun AlbumDetailView(
     titleOverrides: Map<Int, String>,
     artistOverrides: Map<Int, String>,
     favoriteSongIds: Set<Int>,
-    loadedSongId: Int?,
-    isPlaying: Boolean,
+    loadedSongId: ying: Boolean,
     bottomInsetDp: Float,
     tokens: AppColorTokens,
     onBack: () -> Unit,
@@ -1466,24 +1471,25 @@ private fun PlaylistDetailView(
                         style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
                     )
                 }
+                val iconInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
                 if (idx > 0) {
                     SmallIconButton(
                         icon = AppIcons.ChevronLeft,
                         contentDescription = "Move up",
-                        tint = textSecondary,
+                        tint = iconInk,
                         onClick = { onMove(idx, idx - 1) },
                     )
                 }
                 SmallIconButton(
                     icon = AppIcons.Close,
                     contentDescription = "Remove from playlist",
-                    tint = destructive,
+                    tint = iconInk,
                     onClick = { onRemoveAt(idx) },
                 )
                 SmallIconButton(
                     icon = AppIcons.More,
                     contentDescription = "More options",
-                    tint = textSecondary,
+                    tint = iconInk,
                     onClick = { onOpenSongMore(song) },
                 )
             }
@@ -1561,16 +1567,17 @@ fun OpaqueSongRow(
                     fontSize = 12.sp,
                 ),
             )
+            val iconInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
             SmallIconButton(
                 icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
                 contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
-                tint = if (isFavorite) accent else textSecondary,
+                tint = iconInk.copy(alpha = if (isFavorite) 1f else 0.72f),
                 onClick = onToggleFavorite,
             )
             SmallIconButton(
                 icon = AppIcons.More,
                 contentDescription = "Track options for $titleText",
-                tint = textSecondary,
+                tint = iconInk,
                 onClick = onMoreClick,
             )
         }
@@ -1760,5 +1767,8 @@ private fun SmallIconButton(
             colorFilter = ColorFilter.tint(tint),
             modifier = Modifier.size(20.dp),
         )
+    }
+}
+     )
     }
 }

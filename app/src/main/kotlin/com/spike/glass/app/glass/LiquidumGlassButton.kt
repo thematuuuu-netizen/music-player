@@ -224,7 +224,7 @@ fun LiquidumGlassButton(
             )
         }
 
-        val iconColor = (tintOverride ?: Color(AppColorPalettes.tokensFor(isDark).textPrimaryArgb))
+        val iconColor = (tintOverride ?: strictIconInk(isDark))
             .copy(alpha = viewAlpha)
         Image(
             imageVector = icon,
@@ -340,7 +340,7 @@ fun LiquidumPressIconButton(
         @Suppress("UNUSED_VARIABLE")
         val tickRead = animTick
         val pxPerDp = density.density
-        val iconColor = (tintOverride ?: Color(AppColorPalettes.tokensFor(isDark).textPrimaryArgb))
+        val iconColor = (tintOverride ?: strictIconInk(isDark))
             .copy(alpha = if (enabled) 1f else 0.5f)
         Image(
             imageVector = icon,

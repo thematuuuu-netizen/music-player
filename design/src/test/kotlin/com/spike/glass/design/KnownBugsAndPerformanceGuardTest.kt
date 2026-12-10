@@ -45,7 +45,7 @@ class KnownBugsAndPerformanceGuardTest {
         val sourceViolations = ShaderSourceGuard.scanSources(sourceMap)
         assertTrue(sourceViolations.isEmpty(), "ShaderSourceGuard violations: $sourceViolations")
 
-        // §2 Self-test: AGSL validator must catch legacy `float2 half =` keyword error and pass all 6 production shaders
+        // §2 Self-test: AGSL validator must catch legacy `float2 half =` keyword error and pass remaining HALO_AGSL shader
         assertTrue(AgslValidator.validate("bad", "half4 main(float2 c) { float2 half = c; return half4(0); }").isNotEmpty())
         AgslShaders.allShaders.forEach { (name, src) ->
             val errors = AgslValidator.validate(name, src)

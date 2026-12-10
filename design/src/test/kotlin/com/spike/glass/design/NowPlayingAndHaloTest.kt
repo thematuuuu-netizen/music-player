@@ -38,13 +38,10 @@ class NowPlayingAndHaloTest {
         assertEquals(0.85f, cfg.bassSmoothing)
         assertEquals(8f, cfg.bassBrightnessCapPercent)
 
-        // Confirm HALO_AGSL enforces 4-octave FBM & Oklab perceptual mixing
+        // Confirm HALO_AGSL enforces 4-octave FBM & Oklab perceptual mixing, and deleted legacy ambient shaders are absent
         assertTrue(AgslShaders.HALO_AGSL.contains("for (int oct = 0; oct < 4; oct++)"))
         assertTrue(AgslShaders.HALO_AGSL.contains("linToOklab"))
-        assertTrue(AgslShaders.COVER_AMBIENT_AGSL.contains("1.25"))
-        assertTrue(AgslShaders.COVER_AMBIENT_AGSL.contains("0.80"))
-        assertTrue(AgslShaders.COVER_AMBIENT_AGSL.contains("0.50"))
-        assertTrue(AgslShaders.COVER_AMBIENT_AGSL.contains("0.25"))
+        assertEquals(setOf("HALO_AGSL"), AgslShaders.allShaders.keys)
     }
 
     @Test

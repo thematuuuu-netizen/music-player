@@ -85,7 +85,6 @@ import com.spike.glass.design.physics.TabBarPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
-import com.spike.glass.design.tokens.HaloConfig
 import kotlin.math.roundToInt
 
 data class MiniPlayerDisplayState(
@@ -101,6 +100,9 @@ data class MiniPlayerDisplayState(
     } ?: CoverLoader.CoverSource(),
     val resolvedTitle: String = song?.title.orEmpty(),
     val resolvedArtist: String = song?.artist.orEmpty(),
+    val haloPhase: Float = 0f,
+    val haloBrightness: Float = 1.3f,
+    val haloBassLift: Float = 0f,
 ) {
     val isPlaying: Boolean get() = playbackState == PlaybackUiState.PLAYING
     val hasLoadedTrack: Boolean get() = song != null
@@ -366,7 +368,7 @@ fun FloatingGlassDock(
                 } else {
                     displaySong.artist
                 }
-                val haloCfg = remember { HaloConfig() }
+                val strictInk = strictIconInk(isDark)
 
                 Box(
                     modifier = Modifier
@@ -474,19 +476,13 @@ fun FloatingGlassDock(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.sweepGradient(
-                                                listOf(
-                                                    Color(haloCfg.color0Argb),
-                                                    Color(haloCfg.color1Argb),
-                                                    Color(haloCfg.color2Argb),
-                                                    Color(haloCfg.color0Argb),
-                                                ),
-                                            ),
-                                        ),
+                                AnimatedHaloSurface(
+                                    phase = miniPlayer.haloPhase,
+                                    brightness = miniPlayer.haloBrightness,
+                                    bassLift = miniPlayer.haloBassLift,
+                                    reduceMotion = reduceMotion,
+                                    maxBufferPx = 128,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                         }
@@ -555,7 +551,7 @@ fun FloatingGlassDock(
                             Image(
                                 imageVector = if (miniPlayer.isPlaying) AppIcons.Pause else AppIcons.Play,
                                 contentDescription = null,
-                                colorFilter = ColorFilter.tint(textPrimary),
+                                colorFilter = ColorFilter.tint(strictInk),
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -574,7 +570,7 @@ fun FloatingGlassDock(
                             Image(
                                 imageVector = AppIcons.Next,
                                 contentDescription = null,
-                                colorFilter = ColorFilter.tint(textPrimary),
+                                colorFilter = ColorFilter.tint(strictInk),
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -755,9 +751,7 @@ private fun iconForTab(tab: GlassTab): ImageVector = when (tab) {
 private fun TabBarCrispContent(snapshot: TabContentRenderSnapshot) {
     val tabs = snapshot.tabs
     val painters = tabs.map { rememberVectorPainter(iconForTab(it)) }
-    val inkColor = Color(
-        if (snapshot.isDark) AppColorPalettes.darkTokens().textPrimaryArgb else AppColorPalettes.lightTokens().textPrimaryArgb,
-    )
+    val inkColor = strictIconInk(snapshot.isDark)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Resting indicator pill (drawn beneath crisp icons while resting; crossfades out when lens lifts)

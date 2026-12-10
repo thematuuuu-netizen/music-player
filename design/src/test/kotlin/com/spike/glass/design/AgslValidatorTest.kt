@@ -11,7 +11,8 @@ class AgslValidatorTest {
     fun allProductionShadersPassValidation() {
         val violations = AgslValidator.validateAll()
         assertTrue(violations.isEmpty(), "Unexpected AGSL violations: $violations")
-        assertEquals(3, AgslShaders.allShaders.size)
+        assertEquals(1, AgslShaders.allShaders.size)
+        assertTrue(AgslShaders.allShaders.containsKey("HALO_AGSL"))
     }
 
     @Test
