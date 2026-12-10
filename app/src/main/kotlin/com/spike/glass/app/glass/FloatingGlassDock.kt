@@ -1,5 +1,9 @@
 package com.spike.glass.app.glass
 
+import android.graphics.Color as AndroidColor
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -8,6 +12,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,13 +21,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +41,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -40,20 +49,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,46 +66,72 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.ui.LocalAppFontFamily
-import com.spike.glass.design.glass.ShaderRenderMode
 import com.spike.glass.design.optics.GlassAppearance
-import com.spike.glass.design.optics.GlassOptics
-import com.spike.glass.design.optics.LensOptics
+import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.MiniPlayerVisibilityPhysics
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.physics.TabBarPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
-import com.spike.glass.design.tokens.HaloConfig
-import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 data class MiniPlayerDisplayState(
     val song: Song?,
     val playbackState: PlaybackUiState,
     val resolvedCoverIndex: Int? = song?.coverIndex,
+    val coverSource: CoverLoader.CoverSource = song?.let {
+        CoverLoader.CoverSource(
+            coverIndex = resolvedCoverIndex,
+            artUri = it.albumArtUri,
+            fallbackContentUri = it.contentUri,
+        )
+    } ?: CoverLoader.CoverSource(),
+    val resolvedTitle: String = song?.title.orEmpty(),
+    val resolvedArtist: String = song?.artist.orEmpty(),
+    val haloPhase: Float = 0f,
+    val haloBrightness: Float = 1.3f,
+    val haloBassLift: Float = 0f,
 ) {
     val isPlaying: Boolean get() = playbackState == PlaybackUiState.PLAYING
     val hasLoadedTrack: Boolean get() = song != null
 }
 
+private data class TabContentRenderSnapshot(
+    val tabs: List<GlassTab>,
+    val selectedIndex: Int,
+    val showLabels: Boolean,
+    val pillLeftDp: Float,
+    val pillTopDp: Float,
+    val pillWidthDp: Float,
+    val pillHeightDp: Float,
+    val restingWeight: Float,
+    val isDark: Boolean,
+    val accentColor: Color,
+    val fontFamily: FontFamily,
+)
+
+private class TabBarHostViews(
+    val rootGlass: BatterySafeLiquidGlassView,
+    val contentView: ComposeView,
+    val dropletGlass: BatterySafeLiquidGlassView,
+)
+
 /**
- * Floating 6-tab Liquidum capsule dock + Addition 2 dynamic mini-player capsule.
- *
- * - Shares ONE `dockBackdropLayer` and ONE `platterLayer` blur pass across both capsules.
- * - Keeps tab capsule stationary and unchanged in size when mini-player appears/disappears.
- * - Unmounts mini-player completely when exit settles (0 capture/shader/ticker cost when absent).
- * - Uses crisp static Compose vector icons + optional labels (labels OFF by default, §5).
+ * Floating 6-tab capsule + dynamic Mini-Player capsule powered by real QWEA0 `REGULAR` glass
+ * (`GlassMaterial.REGULAR`, exact §3 optics) and `CLEAR` tab-bar selection `droplet`, driven by
+ * untouched [TabBarPhysics], [MiniPlayerVisibilityPhysics], and Liquidum [GlassPressPhysics].
  */
 @Composable
 fun FloatingGlassDock(
@@ -119,24 +149,24 @@ fun FloatingGlassDock(
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
     val density = LocalDensity.current
-    val context = LocalContext.current
+    val appFont = LocalAppFontFamily.current
 
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
-    val currentOnInsetChanged by rememberUpdatedState(onBottomInsetDpChanged)
+    val currentOnOpenNowPlaying by rememberUpdatedState(onOpenNowPlaying)
+    val tabs = remember { GlassTab.entries }
 
     val reduceMotion = themeEnv?.reduceMotion ?: false
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
-    val resolvedTokens = themeEnv?.tokens ?: AppColorPalettes.tokensFor(false)
-    val fallbackAppearance = remember { GlassAppearance(initialDark = false, heightDp = DesignTokens.CAPSULE_HEIGHT_DP.toDouble()) }
-    val appearance = themeEnv?.appearance ?: fallbackAppearance
-    val snap = themeEnv?.appearanceSnapshot ?: appearance.snapshot()
-    val accentColor = Color(resolvedTokens.accentArgb)
-    val appFont = LocalAppFontFamily.current
+    val fallbackAppearance = remember { GlassAppearance(initialDark = false) }
+    val snap = themeEnv?.appearanceSnapshot ?: fallbackAppearance.snapshot()
+    val tokens = themeEnv?.tokens ?: AppColorPalettes.tokensFor(snap.isDark)
 
-    val tabs = GlassTab.entries
-    val tabPhysics = remember { TabBarPhysics(count = tabs.size, initialSelectedIndex = selectedTab.ordinal) }
-    tabPhysics.reduceMotion = reduceMotion
-
+    val tabPhysics = remember {
+        TabBarPhysics(
+            count = tabs.size,
+            initialSelectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0),
+        )
+    }
     val miniPhysics = remember {
         MiniPlayerVisibilityPhysics(
             initialVisible = MiniPlayerVisibilityPhysics.shouldShowMiniPlayer(
@@ -145,33 +175,63 @@ fun FloatingGlassDock(
             ),
         )
     }
+    val miniPressPhysics = remember { GlassPressPhysics(360.0, DesignTokens.CAPSULE_HEIGHT_DP.toDouble()) }
+    tabPhysics.reduceMotion = reduceMotion
     miniPhysics.reduceMotion = reduceMotion
+    miniPressPhysics.reduceMotion = reduceMotion
 
     var runningTicker by remember { mutableStateOf(false) }
     var animTick by remember { mutableIntStateOf(0) }
     var clockSec by remember { mutableStateOf(0.0) }
-    var dockPosInRoot by remember { mutableStateOf(Offset.Zero) }
-    var lastRetainedSong by remember { mutableStateOf<Song?>(miniPlayer.song) }
+    var dockWidthPx by remember { mutableIntStateOf(0) }
 
+    var lastRetainedSong by remember { mutableStateOf(miniPlayer.song) }
     if (miniPlayer.song != null) {
         lastRetainedSong = miniPlayer.song
     }
 
-    LaunchedEffect(selectedTab) {
-        if (tabPhysics.selectedIndex != selectedTab.ordinal) {
-            tabPhysics.select(selectedTab.ordinal)
-            runningTicker = true
-        }
+    val targetIdx = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    if (tabPhysics.selectedIndex != targetIdx && !tabPhysics.isPressed) {
+        tabPhysics.select(targetIdx)
+        runningTicker = true
     }
 
-    LaunchedEffect(miniPlayer.hasLoadedTrack, miniPlayer.playbackState) {
-        miniPhysics.setPlaybackState(miniPlayer.hasLoadedTrack, miniPlayer.playbackState)
-        if (!miniPhysics.isSettled || miniPhysics.targetVisible) {
-            runningTicker = true
-        }
-        currentOnInsetChanged(
-            DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP + miniPhysics.extraBottomInsetDp,
+    // Synchronous playback-state sync guarantees Mini-Player Row + Glass mount on the exact
+    // frame any track starts playing (no 1-frame LaunchedEffect lag on album/artist taps).
+    val wantMiniVisible = MiniPlayerVisibilityPhysics.shouldShowMiniPlayer(
+        miniPlayer.hasLoadedTrack,
+        miniPlayer.playbackState,
+    )
+    if (miniPhysics.targetVisible != wantMiniVisible) {
+        miniPhysics.setPlaybackState(
+            hasLoadedTrack = miniPlayer.hasLoadedTrack,
+            playbackState = miniPlayer.playbackState,
         )
+        runningTicker = true
+    } else if (!miniPhysics.isSettled) {
+        runningTicker = true
+    }
+
+    val isMiniMounted = miniPhysics.isMounted && lastRetainedSong != null
+
+    val dockBottomPadDp = DesignTokens.BOTTOM_OFFSET_DP
+    val miniGapDp = DesignTokens.CAPSULE_GAP_DP
+    val capsuleHeightDp = DesignTokens.CAPSULE_HEIGHT_DP
+    val totalHeightDp = if (isMiniMounted) {
+        capsuleHeightDp * 2f + miniGapDp
+    } else {
+        capsuleHeightDp
+    }
+
+    LaunchedEffect(isMiniMounted, miniPhysics.extraBottomInsetDp) {
+        onBottomInsetDpChanged(
+            dockBottomPadDp + capsuleHeightDp + miniPhysics.extraBottomInsetDp,
+        )
+    }
+
+    DisposableEffect(backdrop, runningTicker) {
+        val endMotion = if (runningTicker) backdrop?.beginAnimationMotion() else null
+        onDispose { endMotion?.invoke() }
     }
 
     LaunchedEffect(runningTicker) {
@@ -179,26 +239,20 @@ fun FloatingGlassDock(
         var lastNs = 0L
         while (runningTicker) {
             withFrameNanos { ns ->
-                val dt = if (lastNs == 0L) {
-                    1.0 / 60.0
+                val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                if (lastNs == 0L) {
+                    lastNs = ns
                 } else {
-                    ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                    clockSec += dt
+                    lastNs = ns
                 }
-                lastNs = ns
-                clockSec += dt
-
-                val tabMoving = tabPhysics.tick(clockSec)
-                val miniMoving = miniPhysics.tick(dt)
-                val appMoving = appearance.tick(dt)
+                val tActive = tabPhysics.tick(clockSec)
+                val mActive = miniPhysics.tick(dt)
+                val pActive = miniPressPhysics.tick(dt)
                 animTick++
-
-                currentOnInsetChanged(
-                    DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP + miniPhysics.extraBottomInsetDp,
-                )
-
-                if (!tabMoving && !miniMoving && !appMoving) {
+                if (!tActive && !mActive && !pActive) {
                     runningTicker = false
-                    if (!miniPhysics.isMounted) {
+                    if (!miniPhysics.isMounted && !miniPhysics.targetVisible) {
                         lastRetainedSong = null
                     }
                 }
@@ -206,352 +260,229 @@ fun FloatingGlassDock(
         }
     }
 
-    val dockBackdropLayer = rememberGraphicsLayer()
-    val platterLayer = rememberGraphicsLayer()
-    val lensSceneLayer = rememberGraphicsLayer()
-    val lensLayer = rememberGraphicsLayer()
+    var tabHostViews by remember { mutableStateOf<TabBarHostViews?>(null) }
+    var miniGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
 
-    val tabIcons = remember {
-        listOf(
-            AppIcons.Artists,
-            AppIcons.Albums,
-            AppIcons.Home,
-            AppIcons.Songs,
-            AppIcons.Playlists,
-            AppIcons.Favorite,
-        )
-    }
-    val vectorPainters = tabIcons.map { rememberVectorPainter(it) }
-    val textMeasurer = rememberTextMeasurer()
-    val tabLabelStyle = remember(appFont) {
-        TextStyle(
-            fontFamily = appFont,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.1.sp,
-        )
-    }
-    val measuredTabLabels = remember(showTabLabels, tabLabelStyle) {
-        if (showTabLabels) tabs.map { textMeasurer.measure(it.label, style = tabLabelStyle) } else emptyList()
+    DisposableEffect(backdrop, tabHostViews) {
+        val hosts = tabHostViews
+        if (backdrop != null && hosts != null) {
+            backdrop.registerGlassView(hosts.rootGlass)
+            backdrop.registerGlassView(hosts.dropletGlass)
+        }
+        onDispose {
+            if (backdrop != null && hosts != null) {
+                backdrop.unregisterGlassView(hosts.rootGlass)
+                backdrop.unregisterGlassView(hosts.dropletGlass)
+            }
+        }
     }
 
-    val isMiniMounted = miniPhysics.isMounted && lastRetainedSong != null
-    val stackHeightDp = if (isMiniMounted) {
-        DesignTokens.CAPSULE_HEIGHT_DP * 2f + DesignTokens.CAPSULE_GAP_DP
-    } else {
-        DesignTokens.CAPSULE_HEIGHT_DP
-    }
-    val tabTopInStackDp = if (isMiniMounted) {
-        DesignTokens.CAPSULE_HEIGHT_DP + DesignTokens.CAPSULE_GAP_DP
-    } else {
-        0f
+    DisposableEffect(backdrop, miniGlassRef, isMiniMounted) {
+        val glass = miniGlassRef
+        if (backdrop != null && glass != null && isMiniMounted) {
+            backdrop.registerGlassView(glass)
+        }
+        onDispose {
+            if (backdrop != null && glass != null) {
+                backdrop.unregisterGlassView(glass)
+            }
+        }
     }
 
-    val barOptics = remember(reduceTransparency) {
-        GlassOptics.forDimensions(
-            smallSideDp = DesignTokens.CAPSULE_HEIGHT_DP.toDouble(),
-            largeSideDp = DesignTokens.CAPSULE_HEIGHT_DP.toDouble(),
-            reduceTransparency = reduceTransparency,
+    val accentColor = Color(tokens.accentArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val dividerTrack = Color(tokens.dividerArgb)
+
+    val pxPerDp = density.density
+    val capsuleHeightPx = capsuleHeightDp * pxPerDp
+    val tabContentState: MutableState<TabContentRenderSnapshot> = remember {
+        mutableStateOf(
+            TabContentRenderSnapshot(
+                tabs = tabs,
+                selectedIndex = tabPhysics.selectedIndex,
+                showLabels = showTabLabels,
+                pillLeftDp = 0f,
+                pillTopDp = 0f,
+                pillWidthDp = 0f,
+                pillHeightDp = 0f,
+                restingWeight = 1f,
+                isDark = snap.isDark,
+                accentColor = accentColor,
+                fontFamily = appFont,
+            ),
         )
     }
 
     Box(
+        contentAlignment = Alignment.BottomCenter,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(bottom = DesignTokens.BOTTOM_OFFSET_DP.dp),
-        contentAlignment = Alignment.BottomCenter,
+            .padding(bottom = dockBottomPadDp.dp),
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth(DesignTokens.CAPSULE_WIDTH_FRACTION)
-                .height(stackHeightDp.dp)
-                .onGloballyPositioned { coords -> dockPosInRoot = coords.positionInRoot() }
-                .onSizeChanged { intSize ->
-                    val wDp = intSize.width / density.density.toDouble()
-                    tabPhysics.layout(
-                        widthDp = wDp,
-                        heightDp = DesignTokens.CAPSULE_HEIGHT_DP.toDouble(),
-                        tabCount = tabs.size,
-                    )
-                },
+                .height(totalHeightDp.dp)
+                .onSizeChanged { dockWidthPx = it.width },
         ) {
-            fun DrawScope.drawTabForeground(offsetX: Float, offsetY: Float) {
-                val pxPerDp = density.density
-                val iconSizePx = DesignTokens.TAB_ICON_SIZE_DP * pxPerDp
-                for (i in tabs.indices) {
-                    val isSel = i == tabPhysics.selectedIndex
-                    val color = tabIconColor(snap, isSel, accentColor)
-                    val cxDp = tabPhysics.widthDp / 2.0 + tabPhysics.platterDriftX +
-                        (tabPhysics.tabCenterDp(i) - tabPhysics.widthDp / 2.0) * tabPhysics.platterScaleX
-                    val centerX = offsetX + (cxDp * pxPerDp).toFloat()
+            val widthDp = maxWidth.value.toDouble()
+            tabPhysics.layout(widthDp, capsuleHeightDp.toDouble(), tabs.size)
+            miniPressPhysics.setSize(widthDp, capsuleHeightDp.toDouble())
 
-                    val iconYDp = if (showTabLabels) {
-                        DesignTokens.TAB_SYMBOL_CENTER_Y_LABELED_DP
-                    } else {
-                        DesignTokens.TAB_ICON_CENTER_Y_UNLABELED_DP
-                    }
-                    val cyDp = DesignTokens.CAPSULE_HEIGHT_DP / 2.0 + tabPhysics.platterDriftY +
-                        (iconYDp - DesignTokens.CAPSULE_HEIGHT_DP / 2.0) * tabPhysics.platterScaleY
-                    val centerY = offsetY + (cyDp * pxPerDp).toFloat()
+            @Suppress("UNUSED_VARIABLE")
+            val tickVal = animTick
+            @Suppress("UNUSED_VARIABLE")
+            val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
 
-                    val drawIconW = iconSizePx * tabPhysics.platterScaleX.toFloat()
-                    val drawIconH = iconSizePx * tabPhysics.platterScaleY.toFloat()
-                    translate(left = centerX - drawIconW * 0.5f, top = centerY - drawIconH * 0.5f) {
-                        with(vectorPainters[i]) {
-                            draw(
-                                size = Size(drawIconW, drawIconH),
-                                colorFilter = ColorFilter.tint(color),
-                            )
-                        }
-                    }
+            val pillRectDp = tabPhysics.pillRectDp
+            val lensRectDp = tabPhysics.lensRectDp
+            val lift = tabPhysics.liftProgress
+            val restingWeight = (1f - lift).coerceIn(0f, 1f)
+            val isDark = snap.isDark
+            val isDynamic = backdrop?.isDynamicActive ?: false
+            val isForeground = backdrop?.isForeground ?: true
 
-                    if (showTabLabels && i < measuredTabLabels.size) {
-                        val measured = measuredTabLabels[i]
-                        val lyDp = DesignTokens.CAPSULE_HEIGHT_DP / 2.0 + tabPhysics.platterDriftY +
-                            (DesignTokens.TAB_LABEL_TOP_DP - DesignTokens.CAPSULE_HEIGHT_DP / 2.0) * tabPhysics.platterScaleY
-                        val textTop = offsetY + (lyDp * pxPerDp).toFloat()
-                        val textLeft = centerX - measured.size.width * 0.5f
-                        drawText(
-                            textLayoutResult = measured,
-                            color = color,
-                            topLeft = Offset(textLeft, textTop),
-                        )
-                    }
-                }
-            }
+            tabContentState.value = TabContentRenderSnapshot(
+                tabs = tabs,
+                selectedIndex = tabPhysics.selectedIndex,
+                showLabels = showTabLabels,
+                pillLeftDp = pillRectDp.left,
+                pillTopDp = pillRectDp.top,
+                pillWidthDp = pillRectDp.width,
+                pillHeightDp = pillRectDp.height,
+                restingWeight = restingWeight,
+                isDark = isDark,
+                accentColor = accentColor,
+                fontFamily = appFont,
+            )
 
-            // Glass backdrop + shared platter/mini-player + clear selection lens Canvas
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                @Suppress("UNUSED_VARIABLE")
-                val frameVer = backdrop?.frameVersion?.intValue ?: 0
-                @Suppress("UNUSED_VARIABLE")
-                val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
-                @Suppress("UNUSED_VARIABLE")
-                val tickVal = animTick
-
-                val pxPerDp = density.density
-                val marginPx = ceil(28f * pxPerDp).toInt()
-                val layerW = ceil(size.width + 2f * marginPx).toInt().coerceAtLeast(2)
-                val layerH = ceil(size.height + 2f * marginPx).toInt().coerceAtLeast(2)
-                val dockIntSize = IntSize(layerW, layerH)
-
-                val tabTopPx = tabTopInStackDp * pxPerDp
-                val platterRect = tabPhysics.platterRectDp
-                val pillRect = tabPhysics.pillRectDp
-                val lensRect = tabPhysics.lensRectDp
-                val lift = tabPhysics.liftProgress
-
-                val miniH = DesignTokens.CAPSULE_HEIGHT_DP * pxPerDp
+            // 1. Mini-Player Capsule (`REGULAR` QWEA0 glass, mounted only while track loaded or exiting)
+            val displaySong = lastRetainedSong
+            if (isMiniMounted && displaySong != null) {
+                val miniTyPx = miniPhysics.translationYDp * pxPerDp
                 val miniScale = miniPhysics.scale
-                val miniAlpha = if (isMiniMounted) miniPhysics.alpha else 0f
-                val miniTransY = miniPhysics.translationYDp * pxPerDp
+                val miniAlpha = miniPhysics.alpha
+                val pressSx = miniPressPhysics.scaleX
+                val pressSy = miniPressPhysics.scaleY
+                val pressDx = miniPressPhysics.driftXDp * pxPerDp
+                val pressDy = miniPressPhysics.driftYDp * pxPerDp
+                val totalSx = miniScale * pressSx
+                val totalSy = miniScale * pressSy
 
-                val platterCx = marginPx + platterRect.centerX * pxPerDp
-                val platterCy = marginPx + tabTopPx + platterRect.centerY * pxPerDp
-                val platterHw = platterRect.halfWidth * pxPerDp
-                val platterHh = platterRect.halfHeight * pxPerDp
-
-                val miniCx = marginPx + size.width * 0.5f
-                val miniCy = marginPx + miniH * 0.5f + miniTransY
-                val miniHw = if (isMiniMounted) size.width * 0.5f * miniScale else 0f
-                val miniHh = if (isMiniMounted) miniH * 0.5f * miniScale else 0f
-
-                var shaderActive = false
-                if (backdrop != null) {
-                    val relX = dockPosInRoot.x - backdrop.scenePositionInRoot.x
-                    val relY = dockPosInRoot.y - backdrop.scenePositionInRoot.y
-                    dockBackdropLayer.clip = true
-                    dockBackdropLayer.record(this, layoutDirection, dockIntSize) {
-                        translate(left = -(relX - marginPx), top = -(relY - marginPx)) {
-                            drawLayer(backdrop.sceneLayer)
-                        }
-                    }
-
-                    val glowSigmaPx = (tabPhysics.glowSigmaDp * pxPerDp).coerceAtLeast(1f)
-                    val glowInv2Var = 0.5f / (glowSigmaPx * glowSigmaPx)
-                    val platterUniforms = PlatterUniforms(
-                        widthPx = layerW.toFloat(),
-                        heightPx = layerH.toFloat(),
-                        density = pxPerDp,
-                        refraction = snap.refraction,
-                        chromaGain = snap.chromaGain,
-                        platterCx = platterCx,
-                        platterCy = platterCy,
-                        platterHw = platterHw,
-                        platterHh = platterHh,
-                        miniCx = miniCx,
-                        miniCy = miniCy,
-                        miniHw = miniHw,
-                        miniHh = miniHh,
-                        miniAlpha = miniAlpha,
-                        platterInnerDp = GlassOptics.PLATTER_INNER_DP.toFloat(),
-                        platterInnerHeightDp = GlassOptics.PLATTER_INNER_HEIGHT_DP.toFloat(),
-                        pillCx = marginPx + pillRect.centerX * pxPerDp,
-                        pillCy = marginPx + tabTopPx + pillRect.centerY * pxPerDp,
-                        pillHw = pillRect.halfWidth * pxPerDp,
-                        pillHh = pillRect.halfHeight * pxPerDp,
-                        pillChroma = snap.pillChroma,
-                        pillLuma = snap.pillLuma,
-                        pillLift = snap.pillLift,
-                        restingWeight = (1f - lift).coerceIn(0f, 1f),
-                        faceBlack = snap.faceBlack,
-                        faceWhite = snap.faceWhite,
-                        faceFillAlpha = snap.faceFillAlpha,
-                        faceFillGray = snap.faceFillGray,
-                        rimChroma = snap.platterRimChroma,
-                        rimLuma = snap.platterRimLuma,
-                        rimLift = snap.platterRimLift,
-                        shadowStrength = snap.platterShadowStrength,
-                        glowCx = marginPx + tabPhysics.glowX * pxPerDp,
-                        glowCy = marginPx + tabTopPx + tabPhysics.glowY * pxPerDp,
-                        glowInv2Var = glowInv2Var,
-                        glowAlpha = tabPhysics.glowAlpha,
-                        washAmount = (GlassOptics.PRESS_WASH_AMOUNT * tabPhysics.press).toFloat(),
-                    )
-
-                    val (mode, platterFx) = backdrop.shaderHost.buildPlatterEffect(
-                        nativeCanvas = drawContext.canvas.nativeCanvas,
-                        heavySigmaPx = barOptics.heavySigmaDp.toFloat() * pxPerDp,
-                        uniforms = platterUniforms,
-                        onScheduleFrame2 = { backdrop.scheduleFrame2IfNeeded() },
-                    )
-
-                    if (mode != ShaderRenderMode.MATTE_FALLBACK && platterFx != null) {
-                        platterLayer.clip = false
-                        platterLayer.renderEffect = platterFx
-                        platterLayer.record(this, layoutDirection, dockIntSize) {
-                            drawLayer(dockBackdropLayer)
-                        }
-                        translate(left = -marginPx.toFloat(), top = -marginPx.toFloat()) {
-                            drawLayer(platterLayer)
-                        }
-                        shaderActive = true
-                    }
-                }
-
-                if (!shaderActive) {
-                    platterLayer.renderEffect = null
-                    if (isMiniMounted) {
-                        drawMatteGlassCapsule(
-                            topLeft = Offset(miniCx - marginPx - miniHw, miniCy - marginPx - miniHh),
-                            size = Size(miniHw * 2f, miniHh * 2f),
-                            snapshot = snap,
-                            alphaMultiplier = miniAlpha,
-                        )
-                    }
-                    drawMatteGlassCapsule(
-                        topLeft = Offset(platterCx - marginPx - platterHw, platterCy - marginPx - platterHh),
-                        size = Size(platterHw * 2f, platterHh * 2f),
-                        snapshot = snap,
-                    )
-                    // Matte resting selection pill
-                    val pillColor = if (snap.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
-                    val pLeft = pillRect.left * pxPerDp
-                    val pTop = tabTopPx + pillRect.top * pxPerDp
-                    val pW = pillRect.width * pxPerDp
-                    val pH = pillRect.height * pxPerDp
-                    drawRoundRect(
-                        color = pillColor,
-                        topLeft = Offset(pLeft, pTop),
-                        size = Size(pW, pH),
-                        cornerRadius = CornerRadius(pH * 0.5f, pH * 0.5f),
-                    )
-                }
-
-                // Draw crisp static icons + labels directly on top of platter
-                drawTabForeground(offsetX = 0f, offsetY = tabTopPx)
-
-                // Lifted clear liquid glass lens over crisp scene + platter + icons
-                if (lift > 0.001f && backdrop != null && shaderActive) {
-                    val lensUniforms = LensUniforms(
-                        widthPx = layerW.toFloat(),
-                        heightPx = layerH.toFloat(),
-                        density = pxPerDp,
-                        refraction = snap.refraction,
-                        lensCx = marginPx + lensRect.centerX * pxPerDp,
-                        lensCy = marginPx + tabTopPx + lensRect.centerY * pxPerDp,
-                        lensHw = lensRect.halfWidth * pxPerDp,
-                        lensHh = lensRect.halfHeight * pxPerDp,
-                        liftProgress = lift,
-                        fade = (4f * lift).coerceIn(0f, 1f),
-                        lensScale = 1f,
-                        warpDp = LensOptics.TAB_BAR.warpDp.toFloat(),
-                        innerDp = LensOptics.TAB_BAR.innerDp.toFloat(),
-                        innerHeightDp = LensOptics.TAB_BAR.innerHeightDp.toFloat(),
-                        saturation = LensOptics.TAB_BAR.saturation.toFloat(),
-                        faceBlack = LensOptics.TAB_BAR.faceBlack.toFloat(),
-                        topShade = LensOptics.TAB_BAR.topShade.toFloat(),
-                        rimStrength = LensOptics.TAB_BAR.rimStrength.toFloat(),
-                        rimShade = LensOptics.TAB_BAR.rimShade.toFloat(),
-                        dispersionScale = LensOptics.TAB_BAR.dispersionScale.toFloat(),
-                        rimChroma = snap.lensRimChroma,
-                        rimLuma = snap.lensRimLuma,
-                        rimLift = snap.lensRimLift,
-                        shadowStrength = LensOptics.TAB_BAR.shadowStrength.toFloat(),
-                        warpHeightDp = LensOptics.TAB_BAR.warpHeightDp.toFloat(),
-                        aberrationDepthDp = LensOptics.TAB_BAR.aberrationDepthDp.toFloat(),
-                    )
-                    val (lensMode, lensFx) = backdrop.shaderHost.buildLensEffect(
-                        nativeCanvas = drawContext.canvas.nativeCanvas,
-                        uniforms = lensUniforms,
-                        onScheduleFrame2 = { backdrop.scheduleFrame2IfNeeded() },
-                    )
-                    if (lensMode == ShaderRenderMode.RUNTIME_SHADER && lensFx != null) {
-                        lensSceneLayer.clip = false
-                        lensSceneLayer.record(this, layoutDirection, dockIntSize) {
-                            drawLayer(dockBackdropLayer)
-                            drawLayer(platterLayer)
-                            drawTabForeground(offsetX = marginPx.toFloat(), offsetY = marginPx + tabTopPx)
-                        }
-                        lensLayer.clip = false
-                        lensLayer.renderEffect = lensFx
-                        lensLayer.record(this, layoutDirection, dockIntSize) {
-                            drawLayer(lensSceneLayer)
-                        }
-                        translate(left = -marginPx.toFloat(), top = -marginPx.toFloat()) {
-                            drawLayer(lensLayer)
-                        }
-                    }
+                val coverSrc = if (miniPlayer.song?.id == displaySong.id) {
+                    miniPlayer.coverSource
                 } else {
-                    lensLayer.renderEffect = null
+                    CoverLoader.CoverSource(
+                        coverIndex = displaySong.coverIndex,
+                        artUri = displaySong.albumArtUri,
+                        fallbackContentUri = displaySong.contentUri,
+                    )
                 }
-            }
+                val coverBitmap = CoverLoader.rememberCoverBitmap(coverSrc, 128)
+                val titleText = if (miniPlayer.song?.id == displaySong.id) {
+                    miniPlayer.resolvedTitle.ifBlank { displaySong.title }
+                } else {
+                    displaySong.title
+                }
+                val artistText = if (miniPlayer.song?.id == displaySong.id) {
+                    miniPlayer.resolvedArtist.ifBlank { displaySong.artist }
+                } else {
+                    displaySong.artist
+                }
+                val strictInk = strictIconInk(isDark)
 
-            // Addition 2 Mini-Player Capsule Foreground (unmounted completely when settled hidden)
-            if (isMiniMounted) {
-                val displaySong = lastRetainedSong
-                if (displaySong != null) {
-                    val activeTokens = AppColorPalettes.tokensFor(snap.isDark)
-                    val textPrimary = Color(themeEnv?.tokens?.textPrimaryArgb ?: activeTokens.textPrimaryArgb)
-                    val textSecondary = Color(themeEnv?.tokens?.textSecondaryArgb ?: activeTokens.textSecondaryArgb)
-                    val dividerTrack = Color(themeEnv?.tokens?.dividerArgb ?: activeTokens.dividerArgb)
-                    val coverIdx = if (miniPlayer.song?.id == displaySong.id) {
-                        miniPlayer.resolvedCoverIndex
-                    } else {
-                        displaySong.coverIndex
-                    }
-                    val coverBitmap = remember(coverIdx) {
-                        coverIdx?.let { CoverLoader.loadBitmap(context, it, 128) }
-                    }
-                    val haloCfg = remember { HaloConfig() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(capsuleHeightDp.dp)
+                        .offset { IntOffset(0, miniTyPx.roundToInt()) }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = true)
+                                if (!miniPhysics.targetVisible) return@awaitEachGesture
+                                val d = density.density
+                                miniPressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
+                                runningTicker = true
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        miniPressPhysics.pointerUp()
+                                        val hit = change != null &&
+                                            change.position.x in -12f..(size.width + 12f) &&
+                                            change.position.y in -12f..(size.height + 12f)
+                                        if (hit && change.changedToUp()) {
+                                            currentOnOpenNowPlaying()
+                                        }
+                                        break
+                                    } else {
+                                        miniPressPhysics.pointerMove(
+                                            change.position.x.toDouble() / d,
+                                            change.position.y.toDouble() / d,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = totalSx
+                                scaleY = totalSy
+                                translationX = pressDx
+                                translationY = pressDy
+                                alpha = miniAlpha
+                            }
+                            .shadow(
+                                elevation = 12.dp,
+                                shape = CircleShape,
+                                clip = false,
+                                ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.16f),
+                                spotColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.22f),
+                            ),
+                    )
+
+                    AndroidView(
+                        factory = { ctx ->
+                            BatterySafeLiquidGlassView(ctx).also { miniGlassRef = it }
+                        },
+                        update = { glassView ->
+                            miniGlassRef = glassView
+                            Qwea0GlassConfigs.applyRegularCapsule(
+                                view = glassView,
+                                shortSidePx = capsuleHeightPx,
+                                isDark = isDark,
+                                reduceTransparency = reduceTransparency,
+                                isForeground = isForeground,
+                                isDynamic = isDynamic,
+                                backdropSource = backdrop?.backdropView,
+                            )
+                            glassView.scaleX = totalSx
+                            glassView.scaleY = totalSy
+                            glassView.translationX = pressDx
+                            glassView.translationY = pressDy
+                            glassView.alpha = miniAlpha
+                            glassView.invalidate()
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(DesignTokens.CAPSULE_HEIGHT_DP.dp)
+                            .fillMaxSize()
                             .graphicsLayer {
-                                translationY = miniPhysics.translationYDp * density.density
-                                scaleX = miniPhysics.scale
-                                scaleY = miniPhysics.scale
-                                alpha = miniPhysics.alpha
+                                scaleX = totalSx
+                                scaleY = totalSy
+                                translationX = pressDx
+                                translationY = pressDy
+                                alpha = miniAlpha
                             }
-                            .clickable(
-                                enabled = miniPhysics.targetVisible,
-                                onClick = onOpenNowPlaying,
-                            )
                             .padding(start = 5.dp, end = 6.dp),
                     ) {
                         Box(
@@ -568,20 +499,13 @@ fun FloatingGlassDock(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
-                                // Coverless mini-player shows the Halo palette inside the 52dp circle (`§5`)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.sweepGradient(
-                                                listOf(
-                                                    Color(haloCfg.color0Argb),
-                                                    Color(haloCfg.color1Argb),
-                                                    Color(haloCfg.color2Argb),
-                                                    Color(haloCfg.color0Argb),
-                                                ),
-                                            ),
-                                        ),
+                                AnimatedHaloSurface(
+                                    phase = miniPlayer.haloPhase,
+                                    brightness = miniPlayer.haloBrightness,
+                                    bassLift = miniPlayer.haloBassLift,
+                                    reduceMotion = reduceMotion,
+                                    maxBufferPx = 128,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                         }
@@ -593,7 +517,7 @@ fun FloatingGlassDock(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             BasicText(
-                                text = displaySong.title,
+                                text = titleText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(
@@ -604,7 +528,7 @@ fun FloatingGlassDock(
                                 ),
                             )
                             BasicText(
-                                text = displaySong.artist,
+                                text = artistText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(
@@ -650,7 +574,7 @@ fun FloatingGlassDock(
                             Image(
                                 imageVector = if (miniPlayer.isPlaying) AppIcons.Pause else AppIcons.Play,
                                 contentDescription = null,
-                                colorFilter = ColorFilter.tint(textPrimary),
+                                colorFilter = ColorFilter.tint(strictInk),
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -669,7 +593,7 @@ fun FloatingGlassDock(
                             Image(
                                 imageVector = AppIcons.Next,
                                 contentDescription = null,
-                                colorFilter = ColorFilter.tint(textPrimary),
+                                colorFilter = ColorFilter.tint(strictInk),
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -677,54 +601,238 @@ fun FloatingGlassDock(
                 }
             }
 
-            // Tab bar touch & semantics overlay (stationary at bottom 62dp of dock)
-            Row(
+            // 2. Stationary Floating 6-Tab QWEA0 REGULAR Capsule + CLEAR Drag Droplet
+            val platterSx = tabPhysics.platterScaleX.toFloat()
+            val platterSy = tabPhysics.platterScaleY.toFloat()
+            val platterDx = (tabPhysics.platterDriftX * pxPerDp).toFloat()
+            val platterDy = (tabPhysics.platterDriftY * pxPerDp).toFloat()
+
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(DesignTokens.CAPSULE_HEIGHT_DP.dp)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val d = density.density
-                            tabPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d, clockSec)
-                            runningTicker = true
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                if (change == null || !change.pressed) {
-                                    val chosenIdx = tabPhysics.pointerUp(clockSec)
-                                    val chosenTab = tabs[chosenIdx]
-                                    currentOnTabSelected(chosenTab)
-                                    break
-                                } else {
-                                    tabPhysics.pointerMove(
-                                        change.position.x.toDouble() / d,
-                                        change.position.y.toDouble() / d,
-                                        clockSec,
-                                    )
-                                }
+                    .height(capsuleHeightDp.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = platterSx
+                            scaleY = platterSy
+                            translationX = platterDx
+                            translationY = platterDy
+                        }
+                        .shadow(
+                            elevation = 12.dp,
+                            shape = CircleShape,
+                            clip = false,
+                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.16f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.22f),
+                        ),
+                )
+
+                AndroidView(
+                    factory = { ctx ->
+                        val rootGlass = BatterySafeLiquidGlassView(ctx)
+                        val contentCompose = ComposeView(ctx).apply {
+                            isClickable = false
+                            isFocusable = false
+                            setBackgroundColor(AndroidColor.TRANSPARENT)
+                            setContent {
+                                TabBarCrispContent(tabContentState.value)
                             }
                         }
+                        val droplet = BatterySafeLiquidGlassView(ctx).apply {
+                            visibility = View.GONE
+                        }
+                        rootGlass.addView(
+                            contentCompose,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                        rootGlass.addView(
+                            droplet,
+                            FrameLayout.LayoutParams(1, 1),
+                        )
+                        TabBarHostViews(rootGlass, contentCompose, droplet).also {
+                            tabHostViews = it
+                        }
+                        rootGlass
                     },
-            ) {
-                tabs.forEachIndexed { idx, tab ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .semantics {
-                                role = Role.Tab
-                                selected = tabPhysics.selectedIndex == idx
-                                contentDescription = tab.label
-                                onClick(label = tab.label) {
-                                    tabPhysics.select(idx)
-                                    runningTicker = true
-                                    currentOnTabSelected(tab)
-                                    true
+                    update = { rootGlass ->
+                        val hosts = tabHostViews ?: return@AndroidView
+                        Qwea0GlassConfigs.applyRegularCapsule(
+                            view = rootGlass,
+                            shortSidePx = capsuleHeightPx,
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = isForeground,
+                            isDynamic = isDynamic,
+                            backdropSource = backdrop?.backdropView,
+                        )
+                        rootGlass.scaleX = platterSx
+                        rootGlass.scaleY = platterSy
+                        rootGlass.translationX = platterDx
+                        rootGlass.translationY = platterDy
+                        rootGlass.invalidate()
+
+                        val droplet = hosts.dropletGlass
+                        if (lift > 0.001f && dockWidthPx > 0) {
+                            val wPx = (lensRectDp.width.toFloat() * pxPerDp).roundToInt().coerceAtLeast(2)
+                            val hPx = (lensRectDp.height.toFloat() * pxPerDp).roundToInt().coerceAtLeast(2)
+                            val lp = droplet.layoutParams as FrameLayout.LayoutParams
+                            if (lp.width != wPx || lp.height != hPx) {
+                                lp.width = wPx
+                                lp.height = hPx
+                                droplet.layoutParams = lp
+                            }
+                            Qwea0GlassConfigs.applyTabDroplet(
+                                view = droplet,
+                                shortSidePx = hPx.toFloat(),
+                                isDark = isDark,
+                                reduceTransparency = reduceTransparency,
+                                isForeground = isForeground,
+                                backdropSource = hosts.contentView,
+                            )
+                            droplet.visibility = View.VISIBLE
+                            droplet.translationX = lensRectDp.left * pxPerDp
+                            droplet.translationY = lensRectDp.top * pxPerDp
+                            droplet.alpha = (lift * 4f).coerceIn(0f, 1f)
+                            hosts.contentView.invalidate()
+                            droplet.invalidate()
+                        } else if (droplet.visibility != View.GONE) {
+                            droplet.visibility = View.GONE
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // Touch & semantics overlay matching untouched TabBarPhysics
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val d = density.density
+                                tabPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d, clockSec)
+                                runningTicker = true
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        val chosenIdx = tabPhysics.pointerUp(clockSec)
+                                        val chosenTab = tabs[chosenIdx]
+                                        currentOnTabSelected(chosenTab)
+                                        break
+                                    } else {
+                                        tabPhysics.pointerMove(
+                                            change.position.x.toDouble() / d,
+                                            change.position.y.toDouble() / d,
+                                            clockSec,
+                                        )
+                                    }
                                 }
-                            },
+                            }
+                        },
+                ) {
+                    tabs.forEachIndexed { idx, tab ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = tabPhysics.selectedIndex == idx
+                                    contentDescription = tab.label
+                                    onClick(label = tab.label) {
+                                        tabPhysics.select(idx)
+                                        runningTicker = true
+                                        currentOnTabSelected(tab)
+                                        true
+                                    }
+                                },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun iconForTab(tab: GlassTab): ImageVector = when (tab) {
+    GlassTab.ARTISTS -> AppIcons.Artists
+    GlassTab.ALBUMS -> AppIcons.Albums
+    GlassTab.HOME -> AppIcons.Home
+    GlassTab.SONGS -> AppIcons.Songs
+    GlassTab.PLAYLISTS -> AppIcons.Playlists
+    GlassTab.FAVORITES -> AppIcons.Favorite
+}
+
+@Composable
+private fun TabBarCrispContent(snapshot: TabContentRenderSnapshot) {
+    val tabs = snapshot.tabs
+    val painters = tabs.map { rememberVectorPainter(iconForTab(it)) }
+    val inkColor = strictIconInk(snapshot.isDark)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Resting indicator pill (drawn beneath crisp icons while resting; crossfades out when lens lifts)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (snapshot.restingWeight > 0.002f && snapshot.pillWidthDp > 0f && snapshot.pillHeightDp > 0f) {
+                val pxPerDp = density
+                val pillFill = if (snapshot.isDark) {
+                    Color.White.copy(alpha = 0.16f * snapshot.restingWeight)
+                } else {
+                    Color.Black.copy(alpha = 0.10f * snapshot.restingWeight)
+                }
+                val r = (snapshot.pillHeightDp * pxPerDp) * 0.5f
+                drawRoundRect(
+                    color = pillFill,
+                    topLeft = Offset(snapshot.pillLeftDp * pxPerDp, snapshot.pillTopDp * pxPerDp),
+                    size = Size(snapshot.pillWidthDp * pxPerDp, snapshot.pillHeightDp * pxPerDp),
+                    cornerRadius = CornerRadius(r, r),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = TabBarPhysics.INSET_DP.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEachIndexed { idx, tab ->
+                val isSelected = idx == snapshot.selectedIndex
+                val iconAlpha = if (isSelected) 1f else 0.72f
+                val tinted = inkColor.copy(alpha = iconAlpha)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Image(
+                        painter = painters[idx],
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(tinted),
+                        modifier = Modifier.size(if (snapshot.showLabels) 20.dp else 23.dp),
                     )
+                    if (snapshot.showLabels) {
+                        Spacer(modifier = Modifier.height(1.dp))
+                        BasicText(
+                            text = tab.label,
+                            maxLines = 1,
+                            style = TextStyle(
+                                fontFamily = snapshot.fontFamily,
+                                color = tinted,
+                                fontSize = 9.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                        )
+                    }
                 }
             }
         }

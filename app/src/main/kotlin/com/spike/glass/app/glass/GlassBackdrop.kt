@@ -6,53 +6,130 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Velocity
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.optics.GlassAppearanceSnapshot
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassMatteTokens
+import java.lang.ref.WeakReference
 
+/**
+ * Coordinates sibling backdrop capture (`MainActivity`'s `backdropContentView` -> `glassOverlayView`),
+ * scroll/animation dynamic-capture activation, and foreground lifecycle gating so QWEA0 glass uses
+ * zero CPU/GPU capture timers when idle (`KNOWN-BUGS.md` §§17, 19).
+ */
 @Stable
 class GlassBackdropState(
-    val sceneLayer: GraphicsLayer,
     val shaderHost: HardwareShaderHost,
     val frameVersion: MutableIntState,
     val sceneDrawTick: MutableIntState,
     private val hostView: View,
 ) {
-    var scenePositionInRoot: Offset = Offset.Zero
-        internal set
+    var backdropView: View? by mutableStateOf(null)
+    var isForeground: Boolean by mutableStateOf(true)
+    private var activeMotionCount by mutableIntStateOf(0)
+    private var scrollActive by mutableStateOf(false)
+
+    val isDynamicActive: Boolean
+        get() = isForeground && (activeMotionCount > 0 || scrollActive)
+
+    private val registeredGlassViews = ArrayList<WeakReference<BatterySafeLiquidGlassView>>()
+
+    private val scrollIdleReset = Runnable {
+        if (scrollActive) {
+            scrollActive = false
+            invalidateAllGlassViews()
+        }
+    }
 
     val scrollInvalidator: NestedScrollConnection = object : NestedScrollConnection {
-        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource,
+        ): Offset {
             if (consumed.x != 0f || consumed.y != 0f) {
+                if (!scrollActive) {
+                    scrollActive = true
+                }
+                hostView.removeCallbacks(scrollIdleReset)
+                hostView.postDelayed(scrollIdleReset, 140L)
                 notifySceneChanged()
             }
             return Offset.Zero
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            hostView.removeCallbacks(scrollIdleReset)
+            if (scrollActive) {
+                scrollActive = false
+                invalidateAllGlassViews()
+            }
+            return Velocity.Zero
+        }
+    }
+
+    fun registerGlassView(view: BatterySafeLiquidGlassView) {
+        if (registeredGlassViews.none { it.get() === view }) {
+            registeredGlassViews.add(WeakReference(view))
+        }
+    }
+
+    fun unregisterGlassView(view: BatterySafeLiquidGlassView) {
+        registeredGlassViews.removeAll { it.get() == null || it.get() === view }
+    }
+
+    fun beginAnimationMotion(): () -> Unit {
+        var active = true
+        activeMotionCount++
+        invalidateAllGlassViews()
+        return {
+            if (active) {
+                active = false
+                activeMotionCount = (activeMotionCount - 1).coerceAtLeast(0)
+                invalidateAllGlassViews()
+            }
+        }
+    }
+
+    fun updateForeground(foreground: Boolean) {
+        if (isForeground != foreground) {
+            isForeground = foreground
+            if (!foreground) {
+                hostView.removeCallbacks(scrollIdleReset)
+                scrollActive = false
+            }
+            invalidateAllGlassViews()
+        }
+    }
+
+    fun invalidateAllGlassViews() {
+        val it = registeredGlassViews.iterator()
+        while (it.hasNext()) {
+            val view = it.next().get()
+            if (view == null) {
+                it.remove()
+            } else if (view.isAttachedToWindow && view.visibility == View.VISIBLE) {
+                view.invalidate()
+            }
         }
     }
 
     fun notifySceneChanged() {
         sceneDrawTick.intValue = sceneDrawTick.intValue + 1
+        backdropView?.invalidate()
+        invalidateAllGlassViews()
     }
 
     fun scheduleFrame2IfNeeded() {
@@ -60,6 +137,11 @@ class GlassBackdropState(
             shaderHost.onFrame2ScheduledTick()
             frameVersion.intValue = frameVersion.intValue + 1
         }
+    }
+
+    fun dispose() {
+        hostView.removeCallbacks(scrollIdleReset)
+        registeredGlassViews.clear()
     }
 }
 
@@ -80,13 +162,11 @@ val LocalGlassThemeEnv = compositionLocalOf<GlassThemeEnv?> { null }
 fun rememberGlassBackdropState(
     shaderHost: HardwareShaderHost = remember { HardwareShaderHost() },
 ): GlassBackdropState {
-    val sceneLayer = rememberGraphicsLayer()
     val frameVersion = remember { mutableIntStateOf(0) }
     val sceneDrawTick = remember { mutableIntStateOf(0) }
     val view = LocalView.current
-    return remember(sceneLayer, shaderHost, view) {
+    return remember(shaderHost, view) {
         GlassBackdropState(
-            sceneLayer = sceneLayer,
             shaderHost = shaderHost,
             frameVersion = frameVersion,
             sceneDrawTick = sceneDrawTick,
@@ -95,76 +175,13 @@ fun rememberGlassBackdropState(
     }
 }
 
-/**
- * Single shared scene backdrop capture (`KNOWN-BUGS.md` §10 & `backdrop-SKILL.md`).
- * Records the scrollable/page content once into `state.sceneLayer` and renders it to screen.
- */
-fun Modifier.captureGlassBackdrop(state: GlassBackdropState): Modifier =
-    this
-        .onGloballyPositioned { coords ->
-            state.scenePositionInRoot = coords.positionInRoot()
-        }
-        .drawWithContent {
-            @Suppress("UNUSED_VARIABLE")
-            val tick = state.sceneDrawTick.intValue
-            state.sceneLayer.record {
-                this@drawWithContent.drawContent()
-            }
-            drawLayer(state.sceneLayer)
-        }
-
-/** Shared non-shader Liquidum matte fallback capsule (Frame 1, SW canvas, or API < 31). */
-internal fun DrawScope.drawMatteGlassCapsule(
-    topLeft: Offset,
-    size: Size,
-    snapshot: GlassAppearanceSnapshot,
-    alphaMultiplier: Float = 1f,
-) {
-    if (size.width <= 1f || size.height <= 1f || alphaMultiplier <= 0.001f) return
-    val radius = minOf(size.width, size.height) * 0.5f
-    val corner = CornerRadius(radius, radius)
-
-    // Subtle soft shadow below capsule
-    val shadowAlpha = (snapshot.platterShadowStrength * 0.55f * alphaMultiplier).coerceIn(0f, 0.25f)
-    if (shadowAlpha > 0.001f) {
-        drawRoundRect(
-            color = Color.Black.copy(alpha = shadowAlpha),
-            topLeft = Offset(topLeft.x, topLeft.y + 3.dp.toPx()),
-            size = size,
-            cornerRadius = corner,
-        )
-    }
-
-    val fillBase = Color(if (snapshot.isDark) GlassMatteTokens.MATTE_FILL_DARK_ARGB else GlassMatteTokens.MATTE_FILL_LIGHT_ARGB)
-    val fillAlpha = ((0.76f + 0.16f * snapshot.faceFillAlpha) * alphaMultiplier).coerceIn(0.60f, 0.94f)
-    drawRoundRect(
-        color = fillBase.copy(alpha = fillAlpha),
-        topLeft = topLeft,
-        size = size,
-        cornerRadius = corner,
-    )
-
-    val rimColor = if (snapshot.isDark) {
-        Color.White.copy(alpha = 0.16f * alphaMultiplier)
-    } else {
-        Color.White.copy(alpha = 0.65f * alphaMultiplier)
-    }
-    drawRoundRect(
-        color = rimColor,
-        topLeft = topLeft,
-        size = size,
-        cornerRadius = corner,
-        style = Stroke(width = 1.dp.toPx()),
-    )
-}
-
 internal fun tabIconColor(snapshot: GlassAppearanceSnapshot, selected: Boolean, accentColor: Color): Color {
     return if (selected) {
         accentColor
     } else if (snapshot.isDark) {
-        Color(GlassMatteTokens.TAB_INK_DARK_ARGB).copy(alpha = 0.78f)
+        Color(GlassMatteTokens.TAB_INK_DARK_ARGB).copy(alpha = 0.85f)
     } else {
-        Color(GlassMatteTokens.TAB_INK_LIGHT_ARGB).copy(alpha = 0.78f)
+        Color(GlassMatteTokens.TAB_INK_LIGHT_ARGB).copy(alpha = 0.85f)
     }
 }
 

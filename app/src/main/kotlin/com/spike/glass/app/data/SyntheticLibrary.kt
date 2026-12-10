@@ -15,12 +15,23 @@ data class Song(
      * **no artwork** — the case where the Halo gradient takes the artwork slot.
      */
     val coverIndex: Int?,
+    val contentUri: String? = null,
+    val albumArtUri: String? = null,
+    val mediaStoreAlbumId: Long? = null,
+    val dateAddedSec: Long = 0L,
+    val isLocal: Boolean = false,
+    val durationMs: Long = 0L,
 ) {
-    val hasCover: Boolean get() = coverIndex != null
+    val hasCover: Boolean get() = coverIndex != null || albumArtUri != null
 }
 
 @Immutable
-data class Artist(val id: Int, val name: String, val coverIndex: Int)
+data class Artist(
+    val id: Int,
+    val name: String,
+    val coverIndex: Int?,
+    val albumArtUri: String? = null,
+)
 
 /**
  * The library: **exactly 50 songs** across all sections, deterministic from a
@@ -120,6 +131,7 @@ data class Album(
     val artist: String,
     val coverIndex: Int?,
     val songIds: List<Int>,
+    val albumArtUri: String? = null,
 ) {
-    val hasCover: Boolean get() = coverIndex != null
+    val hasCover: Boolean get() = coverIndex != null || albumArtUri != null
 }

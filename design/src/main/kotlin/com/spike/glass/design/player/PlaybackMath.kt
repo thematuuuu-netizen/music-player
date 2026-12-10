@@ -1,5 +1,7 @@
 package com.spike.glass.design.player
 
+import com.spike.glass.design.physics.MiniPlayerVisibilityPhysics
+import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.HaloConfig
 import kotlin.math.PI
@@ -10,6 +12,40 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+/**
+ * Atomic queue + playback state snapshot guaranteeing mini-player & Now Playing never observe an
+ * empty/null item mid-transition when replacing a library queue with an album queue (`§7`, `§20`).
+ */
+data class AtomicQueueSnapshot<T>(
+    val queue: List<T> = emptyList(),
+    val currentIndex: Int = -1,
+    val playbackState: PlaybackUiState = PlaybackUiState.IDLE,
+) {
+    val currentItem: T? get() = queue.getOrNull(currentIndex)
+    val shouldShowMiniPlayer: Boolean
+        get() = MiniPlayerVisibilityPhysics.shouldShowMiniPlayer(
+            hasLoadedTrack = currentItem != null,
+            playbackState = playbackState,
+        )
+
+    fun playQueue(items: List<T>, startIndex: Int = 0): AtomicQueueSnapshot<T> {
+        if (items.isEmpty()) return this
+        val copy = items.toList()
+        val idx = startIndex.coerceIn(0, copy.lastIndex)
+        return AtomicQueueSnapshot(
+            queue = copy,
+            currentIndex = idx,
+            playbackState = PlaybackUiState.PLAYING,
+        )
+    }
+
+    fun stop(): AtomicQueueSnapshot<T> = AtomicQueueSnapshot(
+        queue = emptyList(),
+        currentIndex = -1,
+        playbackState = PlaybackUiState.STOPPED,
+    )
+}
 
 data class UserPlaylist(
     val id: String,
