@@ -70,7 +70,7 @@ class GlassBackdropState(
             return Offset.Zero
         }
 
-        override fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
             hostView.removeCallbacks(scrollIdleReset)
             if (scrollActive) {
                 scrollActive = false

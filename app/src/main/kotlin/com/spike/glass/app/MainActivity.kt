@@ -176,7 +176,7 @@ private class MusicPlayerAppState(
     /**
      * Synchronously aligns appearance tokens, system bars, `backdropContentView`, and every
      * registered QWEA0 glass view in the exact frame a theme/palette/accessibility setting flips
-     * (`KNOWN-BUGS.md` §19, zero `SideEffect`, zero 1-frame lag).
+     * (`KNOWN-BUGS.md` §19, zero 1-frame lag).
      */
     fun syncThemeAndGlassImmediate() {
         val darkNow = isDark

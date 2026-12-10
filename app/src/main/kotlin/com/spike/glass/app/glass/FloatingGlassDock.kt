@@ -800,7 +800,7 @@ private fun TabBarCrispContent(snapshot: TabContentRenderSnapshot) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = TabBarPhysics.INNER_HORIZONTAL_PADDING_DP.dp),
+                .padding(horizontal = TabBarPhysics.INSET_DP.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEachIndexed { idx, tab ->

@@ -67,6 +67,8 @@ import com.spike.glass.app.data.Artist
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.glass.LocalGlassThemeEnv
+import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AppColorTokens
@@ -1768,8 +1770,5 @@ private fun SmallIconButton(
             colorFilter = ColorFilter.tint(tint),
             modifier = Modifier.size(20.dp),
         )
-    }
-}
-     )
     }
 }
