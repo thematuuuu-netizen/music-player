@@ -56,3 +56,56 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
 
 - [x] Re-read `docs/KNOWN-BUGS.md`; each bug has a code guard/check. Verify: one package, one release APK, arm64-v8a, release contains no debug showcase/measurement panel, source checks and CI results recorded. Evidence: `KnownBugsAndPerformanceGuardTest` audits every entry in `docs/KNOWN-BUGS.md` (§§1–15) against actual Kotlin/Gradle/Manifest sources; `app/build.gradle.kts` (`com.spike.glass`, `arm64-v8a`, `isMinifyEnabled = true`), `AndroidManifest.xml` (single `MAIN/LAUNCHER`), `settings.gradle.kts` (no benchmark module), zero showcase/benchmark classes, zero Material/specularRim/raw-screen-hex hits; CI commit `d6f39ad` passed ([tests 48342080690](https://github.com/thematuuuu-netizen/music-player/actions/runs/48342080690), [build 48342080737](https://github.com/thematuuuu-netizen/music-player/actions/runs/48342080737)) and GitHub API artifact metadata confirms single `glass-spike-release` (`5,573,043` bytes, `sha256:9071977bbac1f797bf3c7eeba9f60301b96d1fc80d626be5209a0e23048b418d`; direct `.apk` zip byte extraction remains blocked by sandbox egress allowlist on `results-receiver`).
 - [x] Final report. Verify: deletion/build summary, liquidum pin/mapping, guards, measured metrics (or explicit no-device gap), skills used, rules compliance, remaining phone acceptance, and ordered user test steps. Evidence: Delivered in final response backed by CI commit `d6f39ad` and final checklist receipt commit.
+
+---
+
+# Music Player — Fix Round (on accepted base `main` @ `a46beab` / PR #1 `f3796f8`)
+
+## Fix Phase 1 — §0 Receipt, source audit & KNOWN-BUGS register
+
+- [x] **Branch/base gate, LIVE-RULES verification, QWEA0 + Liquidum source study, and `KNOWN-BUGS.md` §§16–22 logged before edits.**
+  - Repo: `thematuuuu-netizen/music-player`.
+  - Assigned live work branch: `arena/68af2179-music-player` (verified against `LIVE-RULES.md` §12).
+  - Verified base commit: `a46beabd4a7c183b4d7ba8ea3cc288eeac13f982` (main after PR #1 `f3796f8` + 2026-12-10 `LIVE-RULES.md`). `git merge-base --is-ancestor a46beabd4a7c183b4d7ba8ea3cc288eeac13f982 HEAD` -> exit `0` (`ANCESTOR=YES`). `git status -s` clean before edits.
+  - Canonical `origin/main:docs/LIVE-RULES.md`: fetched and verified `Updated: 2026-12-10 (Tehran)`. All superseded rules (liquidum-only glass, main = old spike, no reference images, synthetic-50-only) replaced per 2026-12-10 update.
+  - Reference photos attached & visually inspected: `/tmp/arena-coding-uploads/IMG_20261210_023205.jpg` (clean) & `/tmp/arena-coding-uploads/IMG_20261210_030156.jpg` (annotated circles/ovals).
+  - Upstream glass library studied code-by-code: `QWEA0/Liquid-Glass-Android` (`https://github.com/QWEA0/Liquid-Glass-Android.git`), `HEAD` = `09006632f03cd07eb5341a27b16175eee0fcd1ab`, release tag `v2.0.11` (`38aec87`), MIT. Read `README.md`, `docs/LIQUID_GLASS_V2.md`, `:app` (`ProfessionalDemoActivity.kt`, `GlassTextPrototypeView.kt`, `HeroShowcaseActivity.kt`), and `:liquidglass` (`LiquidGlassView.kt`, `GlassLensRenderer.kt`, `GlassMaterial.kt`, `BackdropCapture.kt`, `BackdropLuminanceMeter.kt`, `LightSourceController.kt`, `LiquidGlassButton.kt`, `LiquidGlassFab.kt`, `LiquidGlassTabBar.kt`). Context7 `npx ctx7` failed once in sandbox (`fetch failed`, recorded per `LIVE-RULES.md` §11); official cloned upstream sources + AndroidX GitHub tags (`androidx/media` `1.11.1`) used instead.
+  - **QWEA0 demo parameter panel exact mapping** (`blur=60 bevel=0.02 refr=0.41 disp=0.32 spec=0.94 shadow=1.33 sat=207 tint=#fff@41` from `ProfessionalDemoActivity.kt:869-904` + `GlassTextPrototypeView.kt:198-240` -> `LiquidGlassView.kt`):
+    - `blur=60`: `ProfessionalDemoActivity.kt:890` (`blurRadius = 60f` px) + `LiquidGlassView.kt:1322` (`calculatedBlurRadius = (if (overLight) 12f else 4f) + blurAmount * 32f`, `REGULAR.blurScale = 1.0f`) -> `blurAmount = (60f - (if (overLight) 12f else 4f)) / 32f` (`1.75f` dark / `1.50f` light).
+    - `bevel=0.02`: `ProfessionalDemoActivity.kt:883-884` (`bevelFactor = 0.02f`) + `GlassTextPrototypeView.kt:237` (`autoBevel = max(sizePx * bevelFactor, 3f)`) -> `bevelWidth = max(shortSidePx * 0.02f, 3f).coerceIn(2f, 200f)` (`LiquidGlassView.kt:475`).
+    - `refr=0.41`: `ProfessionalDemoActivity.kt:886-887` (`refractFactor = 0.41f`) + `GlassTextPrototypeView.kt:239` (`autoRefract = max(sizePx * refractFactor, 4f)`) -> `refractionHeight = max(shortSidePx * 0.41f, 4f).coerceIn(0f, 300f)` (`LiquidGlassView.kt:489`, `adaptiveLensScale = true`).
+    - `disp=0.32`: `ProfessionalDemoActivity.kt:870` -> `dispersionStrength = 0.32f` (`LiquidGlassView.kt:566`), `enableChromaticAberration = true`, `aberrationIntensity = 2f`, `enableChromaticDispersion = false` (`LiquidGlassView.kt:1508`).
+    - `spec=0.94`: `ProfessionalDemoActivity.kt:892-893` (`specStrength = 0.94f`) + `LiquidGlassView.kt:1514` (`spec = (edgeHighlightOpacity / 100f) * material.specBoost`) -> `enableEdgeHighlight = true`, `edgeHighlightOpacity = 94f`.
+    - `shadow=1.33`: `ProfessionalDemoActivity.kt:895-896` (`GlassTextPrototypeView.innerShadow = 1.33f`); `GlassLensRenderer` exposes no `innerShadow` uniform (`LIQUID_GLASS_V2.md:45`), while `LiquidGlassView.kt:99,1298-1305` provides outer drop shadow `enableShadow = true` (divergence recorded cleanly).
+    - `sat=207`: `ProfessionalDemoActivity.kt:871` -> `saturation = 207f` (`LiquidGlassView.kt:241`).
+    - `tint=#fff@41`: `ProfessionalDemoActivity.kt:900` reads raw alpha byte `41/255`; explicit §3 instruction overrides to `setGlassTint(Color.WHITE, 0.41f)` with `enableAdaptiveTint = true`, `enableSensorHighlight = false`.
+    - Capsules (`tab bar`, `mini-player`, `Now Playing capsule`) use `GlassMaterial.REGULAR`; ONLY the 5 glass buttons (top `search`, top `settings/menu`, NP `exit`, NP `lyrics`, NP `music-settings`) use `GlassMaterial.CLEAR` with very low blur.
+  - Upstream motion source audited: `mohamedalsamrai/liquidum` (`d0754022ddf187e9c76216f5bb9a4308ddc1763b`, identical motion metrics to `e38c6f7`) for `_GlassPress` (`glass_press.dart:28-86,134-184`), `GlassTabBarMinimize` (`minimize.dart:41,52-55,188-194`), `_BarMotion` (`transition.dart:31-80`), `_SwitchMetrics` (`controls/switch.dart:53-93`), and `_SheetMetrics` (`glass_sheet.dart:42-67`).
+  - `docs/KNOWN-BUGS.md` updated with §§16–22 (battery drain, real QWEA0 glass library, Now Playing layout + enter/exit/press animations + white/black icons, toggle backdrop/drag clamp + drawer clipping, same-frame theme switch, album-page atomic mini-player race, MediaStore local music + artwork cache + 128px coverless Halo).
+  - Local Gradle/JDK compilation check: unavailable in sandbox (`./gradlew` and `gradle` binary absent; CI workflow `.github/workflows/build-spike.yml` + `test-design.yml` remain the build/test runners per `LIVE-RULES.md`, unmodified).
+
+## Fix Phase 2 — Local music loading (`MediaStore` + permissions + Media3 playback + coverless Halo)
+
+- [ ] Request `READ_MEDIA_AUDIO` (API 33+) / `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) with pre-dialog explanation; handle denial cleanly without crash/loop; immediate reload on grant.
+- [ ] Primary real library queried via `MediaStore.Audio.Media`, rescan on app start & `ContentObserver` change (cleaned up when paused/stopped); 50-song synthetic fallback strictly separated when permission denied or 0 real tracks exist.
+- [ ] Bounded `LruCache` downsampled embedded artwork (`128px` / `256px` / `768px`), Media3 `ExoPlayer` + `MediaSession` + custom `AudioProcessor` preserving 5-band EQ, 20–140 Hz bass analysis, pitch, and speed across real & fallback tracks.
+
+## Fix Phase 3 — Real QWEA0 `:liquidglass` swap + missing Liquidum animations
+
+- [ ] Integrate `com.github.QWEA0:liquidglass:v2.0.11` (fallback verbatim `:liquidglass` with MIT attribution only if CI cannot fetch JitPack), configure `setBackdropSource(...)` to sibling content root, exact §3 capsule/button materials and settings; delete old reimplemented glass shaders.
+- [ ] Port missing Liquidum enter/exit/press/release springs to top buttons, search box, mini-player, Now Playing capsule, and Now Playing buttons (`tab bar` selection motion left untouched).
+
+## Fix Phase 4 — Now Playing redesign (reference images) + theme-reactive white/black icons + Halo/palette gradient
+
+- [ ] Rebuild Now Playing matching reference clean & annotated images (`CLEAR` exit top-left, Artist + Title top-center, 88%-width sharp rounded square cover or animated Halo, 88%-width `REGULAR` glass capsule with optional synced lyric line + top-right heart + seekbar + 5 non-disc transport icons, bottom-left `CLEAR` lyrics, bottom-right `CLEAR` music settings including title/artist/cover edit).
+- [ ] Icons strictly WHITE in dark mode and BLACK in light mode everywhere; cover palette gradient static without blur; animated Halo (`<= 128px`) in coverless mini-player circle, NP card, and lyrics backdrop.
+
+## Fix Phase 5 — EQ toggle backdrop/drag clamp + theme same-frame invalidation + album mini-player race + drawer clipping fixes
+
+- [ ] Isolate `LiquidumSwitch` lens from library list behind drawer (`":30"` bleed fix) and clamp thumb strictly within track bounds (`22dp` travel, Liquidum `(452, 44.8)` snap, zero overshoot).
+- [ ] Synchronous same-frame glass/tint/icon invalidation on theme change; fix drawer chip/stepper horizontal clipping; fix atomic album mini-player state & add play-from-album regression test.
+
+## Fix Phase 6 — Battery audit, zero-at-rest proofs, full guard verification & final report
+
+- [ ] Verify and document all always-on items (`file:line`), pause/stop behavior, unit zero-at-rest assertions, `scripts/check-pitfalls.sh` (`all`), CI green runs, and ordered POCO X6 Pro phone test list.
+
