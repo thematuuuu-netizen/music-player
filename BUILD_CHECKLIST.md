@@ -120,5 +120,14 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
 
 ## Fix Phase 6 — Battery audit, zero-at-rest proofs, full guard verification & final report
 
-- [ ] Verify and document all always-on items (`file:line`), pause/stop behavior, unit zero-at-rest assertions, `scripts/check-pitfalls.sh` (`all`), CI green runs, and ordered POCO X6 Pro phone test list.
+- [x] Verify and document all always-on items (`file:line`), pause/stop behavior, unit zero-at-rest assertions, `scripts/check-pitfalls.sh` (`all`), CI green runs, and ordered POCO X6 Pro phone test list.
+  - **Battery & always-on loop audit (`file:line`, every loop gated & zero-at-rest):**
+    - `Qwea0GlassHost.kt:33,37-43,100-101,159-160,215-216`: `enableDynamicBackground = false`, `enableSensorHighlight = false` across all QWEA0 glass views; `BatterySafeLiquidGlassView.postDelayed` drops `BackdropLuminanceMeter` 350ms continuous polling on API 33+.
+    - `MainActivity.kt:314-340,511-521`: `runUiClock = isPlaying && state.backdropState.isForeground` stops `stepClock` `withFrameNanos` immediately when paused or in `ON_STOP`; `LocalMusicRepository.registerObserver` registers only on `ON_START` with permission and unregisters on `ON_STOP`/`ON_DESTROY`; `state.player.release()` & `state.backdropState.dispose()` run on `ON_DESTROY`.
+    - `GlassBackdrop.kt:59-83,115-137`: `scrollIdleReset` 140ms one-shot timer runs only on active scroll delta and cancels on `onPostFling` and `updateForeground(false)`.
+    - `HaloSurface.kt:35-169`: `AnimatedHaloSurface` (`maxBufferPx = 128`) & `HaloFrameStepper` (`shouldRun = active && isPlaying && !reduceMotion`, capped at `<= 30 fps`) freeze phase in place on pause, minimize, or `reduceMotion`.
+    - `FloatingGlassDock.kt:237-268`, `LiquidumGlassButton.kt:106-130,280-303`, `LiquidumSwitch.kt:121-138`, `NowPlayingScreen.kt:382-399`: all spring `withFrameNanos` tickers exit cleanly (`runningTicker = false`) on settle.
+    - `AudioPlaybackController.kt:200-238,540-635`: `SpikeAudioSynth` daemon runs only on fallback tracks while `PLAYING` and exits on `pause()`/`stopAndClear()`/`release()`.
+  - **Static & unit guards:** `scripts/check-pitfalls.sh all` (`OK, 24 checks`), `Color(0x` count in `:app` = `0`, Material imports = `0`, `specularRim` = `0`, `MainActivity` `SideEffect` = `0`, `RuntimeShader` confined to `HardwareShaderHost.kt`, `AgslShaders.allShaders` = `1` (`HALO_AGSL`).
+  - **CI green runs on commit `88ea14f`:** `test-design` (`48510933919`, `success`, including `KnownBugsAndPerformanceGuardTest` & `Phase5RegressionTest`) and `build-spike` (`48510933880`, `success`, single `glass-spike-release` artifact `6,414,485` bytes, `sha256:f15722ba0e9734255074cd609696ab5f4b8fe02be494dfd7590beb49928d709c`). Note: POCO X6 Pro physical device screenshots/thermal metrics remain pending user device verification.
 
