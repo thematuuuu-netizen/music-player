@@ -138,7 +138,7 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
 - [x] Receipt before product changes: repository `thematuuuu-netizen/music-player`; branch `arena/2e2c7682-music-player`; initial HEAD `8ed831ba76849ad72982d201cebc4a4c5718c1c9`; `8ed831b` is an ancestor; initial status clean; `origin/main:docs/LIVE-RULES.md` fetched and read, `Updated: 2026-12-10 (Tehran)`.
 - [x] Protected-file path map checked: all 10 paths required by the prompt exist on this branch. No code changed in this phase. Prompt supplied no image/file beyond its text, so no screenshot is assumed or requested.
 - [x] Added the new A–I defect register with observed behavior, explicitly marked unproven causes, and predeclared guards/tests in `docs/KNOWN-BUGS.md` §23 before fixing code. Next phase must fetch/read `origin/main:docs/LIVE-RULES.md` again.
-- [ ] Phase 1 commit/push + CI dispatch evidence: pending.
+- [x] Phase 1 commit/push + CI dispatch: commit `ebc0e73bb604600cbe7565cde09ff66ea270bc3c` pushed to the assigned branch; `scripts/check-pitfalls.sh 1` passed (`19 checks`); local build unavailable (`./gradlew`, `gradle`, and `java` are absent). Dispatched `build-spike` [run 48690248660](https://github.com/thematuuuu-netizen/music-player/actions/runs/48690248660) and `test-design` [run 48690248630](https://github.com/thematuuuu-netizen/music-player/actions/runs/48690248630); both were in progress when checked. No CI result is claimed.
 
 ### Phase 2 — coverless Now Playing entry, layout, Halo, pause dim
 
