@@ -132,3 +132,59 @@ The old P-009 requirement for five tabs is superseded by the current user's six-
 
 **Prevention/guard:** Request `READ_MEDIA_AUDIO` (API 33+) / `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) after an explicit in-app explanation; handle denial cleanly (empty real-library prompt + Grant button + zero permission loop, clearly separated 50-song synthetic fallback only when denied or 0 real tracks); query MediaStore for title, artist, album, duration, album art URI, file URI, and date added (without hardcoding folder paths), rescan on start and active `ContentObserver` change; cache downsampled embedded artwork in bounded `LruCache` (`128px`/`256px`/`768px`); play real URIs through `Media3 ExoPlayer` + `MediaSession` + custom `AudioProcessor` wiring `FiveBandEqProcessor` + `BassEnergyTracker` (and `PlaybackParameters(speed, pitch)`); render coverless mini-player circular slots (`<= 128px`), Now Playing square cards, and lyrics backdrops with animated Halo pausing cleanly when hidden/paused.
 
+## 23. Fix Round 2 — POCO phone-verdict defects (2026-12-10/11)
+
+Scope is the new A–I report in the user's 2026-12-11 fix-round prompt. Causes below distinguish observed behavior from source-level hypotheses; no hypothesis or unmeasured frame claim is treated as proven. The explicitly removed older items in the prompt are not part of this round.
+
+### A. Coverless Now Playing entry tears
+
+**Observed:** Repeated black/white tearing occurs during Now Playing entry only for a coverless track while it is playing; the paused/darkened coverless state is reported tear-free. A real cover is reported tear-free. **Cause status:** not yet diagnosed. Restarting the Halo gradient or recapturing the shared backdrop every entry frame is the user's candidate cause, not a proven finding.
+
+**Prevention/guard:** Compare the cover and coverless entry paths and trace Halo phase/resource creation plus backdrop invalidations. Construct/reuse the coverless gradient for the transition and capture the shared backdrop only when underlying content actually changes. Do not introduce per-element captures or per-frame restarts. Add a repeatable entry regression covering 10 playing-coverless entries and 10 paused-coverless entries, with frame/capture evidence; physical tear-free appearance remains a phone check.
+
+### B. Now Playing vertical rhythm
+
+**Observed:** Artist/title sit too high, the cover sits too low, and the large glass capsule sits lower than intended, leaving dead space. The user has not set an exact dp delta. **Cause status:** current layout positions/gaps must be inspected; no exact offset is established here.
+
+**Prevention/guard:** Adjust only the Now Playing layout: move the title block down slightly, cover up slightly, capsule up more; preserve sizes/material/colors/icons and leave non-overlapping space for the bottom Lyrics/Settings controls. Add compact/reference viewport layout assertions for ordering, bounds, and non-overlap. Do not invent an exact shift before inspecting the existing constraints.
+
+### C. Halo inside the cover square
+
+**Observed:** The animated Halo must be outside the cover square; the square interior must remain empty when coverless. **Cause status:** draw/clipping geometry is not yet verified.
+
+**Prevention/guard:** Constrain Halo rendering to the region around (not within) the cover square. A transparent QWEA0 pane exactly over the coverless square is optional only if a shared screen backdrop is reused and phone measurement shows no meaningful frame-time cost; never put it over real artwork. If cost cannot be demonstrated as negligible, leave the square empty and report that choice. Add source/layout checks for the cover and coverless branches.
+
+### D. Abrupt pause blackout
+
+**Observed:** Pause abruptly removes/darkens the page, gradient, and cover. **Cause status:** the pause-gated gradient/render branch is a hypothesis until the current state flow is traced.
+
+**Prevention/guard:** Keep all page content and the gradient mounted, animate one named dim amount from `0.0` while playing to the user-approved safe default `0.75` while paused over about `400ms` with ease-in-out/liquidum character, and apply that single black-overlay alpha to the whole Now Playing composition (cover, text, and icons included). Never remove the gradient or artwork on pause. The `0.75` endpoint is provisional and explicitly open for the user's phone verdict.
+
+### E. Media permission grant crash / negative palette hue
+
+**Observed:** The user reports a crash immediately after granting media permission with `IllegalArgumentException: HSL (-343.0, 0.42, 0.36) must be in range (0..360, 0..1, 0..1)`. **Cause:** an invalid negative hue reaches an HSL constructor while real-library/palette data loads; the exact producer call path still needs source verification.
+
+**Prevention/guard:** Request audio-media access only after an in-app rationale and handle grant in-place without restart; on permanent denial, provide the app-details Settings route without looping. Normalize all computed hue values once into `[0, 360)` and clamp saturation/lightness (and any HSV inputs) before every real-cover HSL/HSV construction. Test `-343`, `-720`, `360`, and `720`, plus a real-cover palette load after permission grant and the immediate library refresh.
+
+### F. Tab-bar selection lens is opaque black
+
+**Observed:** The selection is a solid black pill without the former clear refraction; black glyphs disappear beneath it in light mode. **Cause status:** inspect the current selection draw/material path; the exact line responsible is not yet attributed.
+
+**Prevention/guard:** Restore only the selection-lens material to the clear liquidum-style lens over the unchanged matte base, with crisp icons on top and refraction localized to the rim. Keep the QWEA0 capsule values unchanged. Do not alter `droplet`, `lensRectDp`, tab-selection animation, or physics in the protected dock/physics/optics files. Add source/geometry checks for a clear lens and protected-motion diffs; visual refraction needs device validation over detailed content.
+
+### G. Mini-player drag jitter
+
+**Observed:** Vertical capsule dragging is reported as too fast, erratic, and jittery. **Cause status:** gesture/spring state flow has not yet been traced; avoid assigning a cause without it.
+
+**Prevention/guard:** Use one bounded drag displacement, damp pointer velocity, and spring to the exact rest slot with no travel beyond the slot; position follows finger monotonically during the drag. Up opens Now Playing, down dismisses it, and a short drag returns. Add a deterministic regression asserting monotonic samples and settle within `<300ms`, with no hidden-screen or idle ticker.
+
+### H. Songs-list edge overscroll tears
+
+**Observed:** Pulling beyond either edge of the Songs list tears/duplicates rows; this is not the Now Playing screen. **Cause status:** current Songs scroll/nested-scroll interaction must be traced before choosing a fix.
+
+**Prevention/guard:** Use one elastic edge-resistance path and spring back to the exact list boundary on release; preserve stable item identity and do not draw/translate duplicate rows or add a second scroll container. Test top and bottom pulls for stable item count/order/keys and boundary settle with no torn or duplicated content.
+
+### I. Cover-glass inset edge shadow
+
+**Observed:** A subtle inset edge shadow is requested around the cover glass only. **Cause:** no such edge treatment is present in the requested cover-glass path. **Prevention/guard:** If retained, implement it as a static edge-gradient overlay only, with no blur pass, shader ticker, or per-frame allocation; never add another shadow to any QWEA0 surface (already shadowed). Remove it if phone frame-time measurement shows a cost.
+

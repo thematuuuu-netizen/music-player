@@ -131,3 +131,28 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
   - **Static & unit guards:** `scripts/check-pitfalls.sh all` (`OK, 24 checks`), `Color(0x` count in `:app` = `0`, Material imports = `0`, `specularRim` = `0`, `MainActivity` `SideEffect` = `0`, `RuntimeShader` confined to `HardwareShaderHost.kt`, `AgslShaders.allShaders` = `1` (`HALO_AGSL`).
   - **CI green runs on commit `88ea14f`:** `test-design` (`48510933919`, `success`, including `KnownBugsAndPerformanceGuardTest` & `Phase5RegressionTest`) and `build-spike` (`48510933880`, `success`, single `glass-spike-release` artifact `6,414,485` bytes, `sha256:f15722ba0e9734255074cd609696ab5f4b8fe02be494dfd7590beb49928d709c`). Note: POCO X6 Pro physical device screenshots/thermal metrics remain pending user device verification.
 
+## Fix Round 2 — phone-verdict defects (2026-12-10/11)
+
+### Phase 1 — receipt and complete bug register
+
+- [x] Receipt before product changes: repository `thematuuuu-netizen/music-player`; branch `arena/2e2c7682-music-player`; initial HEAD `8ed831ba76849ad72982d201cebc4a4c5718c1c9`; `8ed831b` is an ancestor; initial status clean; `origin/main:docs/LIVE-RULES.md` fetched and read, `Updated: 2026-12-10 (Tehran)`.
+- [x] Protected-file path map checked: all 10 paths required by the prompt exist on this branch. No code changed in this phase. Prompt supplied no image/file beyond its text, so no screenshot is assumed or requested.
+- [x] Added the new A–I defect register with observed behavior, explicitly marked unproven causes, and predeclared guards/tests in `docs/KNOWN-BUGS.md` §23 before fixing code. Next phase must fetch/read `origin/main:docs/LIVE-RULES.md` again.
+- [ ] Phase 1 commit/push + CI dispatch evidence: pending.
+
+### Phase 2 — coverless Now Playing entry, layout, Halo, pause dim
+
+- [ ] Pending implementation and tests. Must preserve one shared backdrop capture; frame logs/tests do not substitute for POCO X6 Pro verification.
+
+### Phase 3 — media permission + hue safety
+
+- [ ] Pending implementation and tests, including real-cover palette path after grant.
+
+### Phase 4 — selection-lens material + mini-player drag
+
+- [ ] Pending; protected selection animation/physics must remain unchanged.
+
+### Phase 5 — Songs overscroll + cover-glass inset edge
+
+- [ ] Pending; no additional QWEA0 surface shadow or per-frame rendering work.
+
