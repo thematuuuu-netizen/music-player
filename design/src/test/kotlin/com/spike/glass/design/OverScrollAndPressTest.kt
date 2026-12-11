@@ -1,0 +1,132 @@
+package com.spike.glass.design
+
+import com.spike.glass.design.physics.GlassPressPhysics
+import com.spike.glass.design.physics.rubberBand
+import java.io.File
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * REDO §7 regression tests:
+ * (a) [rubberBand] is the prompt's iOS function exactly (0→0, monotonic, always less than raw
+ *     pull, asymptote below dimension, sign preserved);
+ * (b) the mini-player press is liquidum's swell behaviour (never compression) with liquidum's
+ *     scale and spring values (`glass_press.dart`).
+ */
+class OverScrollAndPressTest {
+
+    private fun repoRoot(): File = generateSequence(File(".").absoluteFile) { it.parentFile }
+        .firstOrNull { File(it, "settings.gradle.kts").exists() }
+        ?: error("repo root not found")
+
+    // ---- §7a rubberBand (pure) ----
+
+    @Test
+    fun rubberBandZeroIsZero() {
+        assertEquals(0f, rubberBand(0f, 1000f))
+        assertEquals(0f, rubberBand(120f, 0f))
+        assertEquals(0f, rubberBand(120f, -5f))
+    }
+
+    @Test
+    fun rubberBandMonotonic() {
+        val d = 800f
+        var prev = 0f
+        for (x in listOf(1f, 10f, 50f, 120f, 300f, 900f, 5000f)) {
+            val y = rubberBand(x, d)
+            assertTrue(y >= prev, "must not decrease as raw pull rises ($x -> $y < $prev)")
+            prev = y
+        }
+    }
+
+    @Test
+    fun rubberBandAlwaysLessThanRawPull() {
+        val d = 800f
+        for (x in listOf(0.5f, 1f, 10f, 120f, 500f, 2000f, 100000f)) {
+            assertTrue(abs(rubberBand(x, d)) < x, "damped must stay below raw pull ($x)")
+            assertTrue(abs(rubberBand(-x, d)) < x, "sign-mirrored too ($x)")
+        }
+    }
+
+    @Test
+    fun rubberBandAsymptoteBelowDimension() {
+        val d = 640f
+        assertTrue(rubberBand(1e9f, d) < d, "asymptote must stay below the viewport")
+        assertTrue(rubberBand(-1e9f, d) > -d)
+    }
+
+    @Test
+    fun rubberBandSignPreservedAndExactFormula() {
+        assertEquals(-rubberBand(250f, 700f), rubberBand(-250f, 700f))
+        // Exact value of the prompt's function (c = 0.55): (1 - 1/(x*c/d + 1)) * d.
+        val x = 250f; val d = 700f
+        val expected = (1f - 1f / (x * 0.55f / d + 1f)) * d
+        assertEquals(expected, rubberBand(x, d))
+    }
+
+    // ---- §7b press = liquidum's swell, never compression ----
+
+    @Test
+    fun pressSwellIsNeverCompression() {
+        val press = GlassPressPhysics(340.0, 62.0)
+        press.pointerDown(170.0, 31.0)
+        repeat(40) { press.tick(0.016) }
+        assertTrue(press.scaleX >= 1.0f, "liquidum press SWELLS (scale >= 1), never compresses")
+        assertTrue(press.scaleY >= 0.9999f, "no compression on either axis")
+        press.pointerUp()
+        repeat(200) { press.tick(0.016) }
+        assertTrue(!press.isActive, "fully at rest after the gesture")
+        assertTrue(kotlin.math.abs(press.scaleX - 1f) < 1e-3f, "springs back to identity")
+    }
+
+    @Test
+    fun pressDragIsClampedAndSpringsBack() {
+        val press = GlassPressPhysics(340.0, 62.0)
+        press.pointerDown(170.0, 31.0)
+        press.pointerMove(400.0, 31.0) // far drag
+        repeat(60) { press.tick(0.016) }
+        assertTrue(kotlin.math.abs(press.driftXDp) <= 3.0f, "drift clamped at 3pt (glass_press.dart:93)")
+        press.pointerUp()
+        repeat(200) { press.tick(0.016) }
+        assertTrue(!press.isActive, "drag springs back and stops completely")
+    }
+
+    @Test
+    fun pressValuesAreLiquidums() {
+        val src = File(
+            repoRoot(),
+            "design/src/main/kotlin/com/spike/glass/design/physics/GlassControlsPhysics.kt",
+        ).readText()
+        // Scale and spring values, each matching `lib/src/glass_press.dart`.
+        assertTrue(src.contains("541.54, 29.09"), "lift spring (glass_press.dart:67)")
+        assertTrue(src.contains("246.74"), src.let { "small fall spring (glass_press.dart:38)" })
+        assertTrue(src.contains("304.62"), "large fall spring (glass_press.dart:39)")
+        assertTrue(src.contains("11.78") && src.contains("20.94"), "fall damping (glass_press.dart:38-40)")
+        assertTrue(src.contains("16.0 - 12.0 * largeness"), "lift law (glass_press.dart:57-58)")
+        assertTrue(src.contains("(longSide + liftDp) / longSide"), "swell scale (glass_press.dart:187-188)")
+        assertTrue(src.contains("STRETCH_LIMIT * tanhSq"), "tanh stretch law (glass_press.dart:203)")
+        assertTrue(src.contains("0.025") && src.contains("3.0"), "drift 0.025pt/pt cap 3 (glass_press.dart:91-93)")
+    }
+
+    @Test
+    fun songsOverscrollWiredOfficialRouteOnlyOnSongs() {
+        val screens = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/ui/LibraryScreens.kt",
+        ).readText()
+        val overScroll = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/ui/SongListOverScroll.kt",
+        ).readText()
+        // The Songs list and only the Songs list uses the connection.
+        assertEquals(1, Regex("SongListOverScrollState\\(").findAll(screens).count())
+        assertTrue(screens.contains(".nestedScroll(songsOverScroll)"))
+        assertTrue(screens.contains("translationY = songsOverScroll.displayOffsetPx"), "one-piece translate")
+        assertTrue(overScroll.contains("rubberBand(rawPullPx, viewportHeightPx)"), "display = rubberBand(rawPull, dimension)")
+        assertTrue(overScroll.contains("override fun onPostScroll"), "official nested-scroll route")
+        assertTrue(overScroll.contains("override fun onPreScroll"), "unwind-first on reverse movement")
+        assertTrue(overScroll.contains("spring(dampingRatio = 1f"), "release settles on a spring, stops completely")
+    }
+}

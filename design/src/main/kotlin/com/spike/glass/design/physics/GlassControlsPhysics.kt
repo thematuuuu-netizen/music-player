@@ -4,9 +4,11 @@ import com.spike.glass.design.motion.GlassSpring
 import com.spike.glass.design.motion.LensFlex
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * Interactive glass press & drag stretch/drift physics ported from `mohamedalsamrai/liquidum`
@@ -97,7 +99,8 @@ class GlassPressPhysics(
                 alongX = dx / dist
                 alongY = dy / dist
             }
-            val stretchAmt = min(STRETCH_LIMIT, dist * dist / STRETCH_SQUARE)
+            // liquidum's tanh stretch law (`glass_press.dart:203,209-212`), not a clamp.
+            val stretchAmt = STRETCH_LIMIT * tanhSq(dist * dist / STRETCH_SQUARE)
             stretchSpring.configure(0.4, 0.375)
             stretchSpring.target = stretchAmt
             val driftDist = min(DRIFT_LIMIT_DP, dist * DRIFT_PER_POINT)
@@ -123,28 +126,32 @@ class GlassPressPhysics(
         spreadSpring.configure(0.53, 0.96)
         spreadSpring.target = if (pressed) (if (inside) 0.0 else 1.0) else 3.0
 
-        swellSpring.step(dt)
-        pressSpring.step(dt)
-        spreadSpring.step(dt)
-        stretchSpring.step(dt)
-        driftXSpring.step(dt)
-        driftYSpring.step(dt)
+        // Sub-sliced spring steps, as liquidum ticks (`glass_press.dart:221-227`: <= 4ms slices).
+        val slices = max(1.0, ceil(dt / 0.004)).toInt()
+        val h = dt / slices
+        for (i in 0 until slices) {
+            swellSpring.step(h)
+            pressSpring.step(h)
+            spreadSpring.step(h)
+            stretchSpring.step(h)
+            driftXSpring.step(h)
+            driftYSpring.step(h)
+        }
 
         return isActive
     }
 
     val scaleX: Float
         get() {
-            val stretch = stretchSpring.value
-            val s = 1.0 + stretch * (alongX * alongX - alongY * alongY)
-            return (swellSpring.value * s).toFloat()
+            // liquidum `transform()` (`glass_press.dart:244-255`): sx = swell * (1+stretch)^a.
+            val a = alongX * alongX - alongY * alongY
+            return (swellSpring.value * (1.0 + stretchSpring.value).pow(a)).toFloat()
         }
 
     val scaleY: Float
         get() {
-            val stretch = stretchSpring.value
-            val s = 1.0 + stretch * (alongY * alongY - alongX * alongX)
-            return (swellSpring.value * s).toFloat()
+            val a = alongX * alongX - alongY * alongY
+            return (swellSpring.value * (1.0 + stretchSpring.value).pow(-a)).toFloat()
         }
 
     val driftXDp: Float get() = driftXSpring.value.toFloat()
@@ -174,6 +181,12 @@ class GlassPressPhysics(
         private const val STRETCH_SQUARE = 20000.0
         private const val DRIFT_PER_POINT = 0.025
         private const val DRIFT_LIMIT_DP = 3.0
+
+        /** liquidum `_tanh` (`glass_press.dart:209-212`): (1 - e^-2x) / (1 + e^-2x). */
+        private fun tanhSq(x: Double): Double {
+            val e = exp(-2.0 * x)
+            return (1.0 - e) / (1.0 + e)
+        }
     }
 }
 

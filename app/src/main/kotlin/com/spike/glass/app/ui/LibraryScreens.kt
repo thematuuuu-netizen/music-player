@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -660,8 +664,16 @@ private fun SongsTabView(
     val surface = Color(tokens.surfaceArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
 
+    // §7a: Songs overscroll ONLY — raw pull past the edge, `rubberBand` display, spring settle.
+    val overScrollScope = rememberCoroutineScope()
+    val songsOverScroll = remember { SongListOverScrollState(overScrollScope) }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { songsOverScroll.onViewportHeight(it.height) }
+            .nestedScroll(songsOverScroll)
+            .graphicsLayer { translationY = songsOverScroll.displayOffsetPx },
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
         item(key = "songs_header") {
