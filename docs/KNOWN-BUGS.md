@@ -132,3 +132,43 @@ The old P-009 requirement for five tabs is superseded by the current user's six-
 
 **Prevention/guard:** Request `READ_MEDIA_AUDIO` (API 33+) / `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) after an explicit in-app explanation; handle denial cleanly (empty real-library prompt + Grant button + zero permission loop, clearly separated 50-song synthetic fallback only when denied or 0 real tracks); query MediaStore for title, artist, album, duration, album art URI, file URI, and date added (without hardcoding folder paths), rescan on start and active `ContentObserver` change; cache downsampled embedded artwork in bounded `LruCache` (`128px`/`256px`/`768px`); play real URIs through `Media3 ExoPlayer` + `MediaSession` + custom `AudioProcessor` wiring `FiveBandEqProcessor` + `BassEnergyTracker` (and `PlaybackParameters(speed, pitch)`); render coverless mini-player circular slots (`<= 128px`), Now Playing square cards, and lyrics backdrops with animated Halo pausing cleanly when hidden/paused.
 
+
+## 23. Redo Round — defects observed on rejected branch `arena/2e2c7682-music-player` (phone-tested 2026-12-11), re-registered for this clean round
+
+Scope: the six defects of the 2026-12-11 redo prompt. Except the local-music permission/loading fix (salvaged separately per the prompt), the rejected branch is discarded; these entries record the OBSERVED behaviour and the REQUIRED behaviour. Causes marked "pending diagnosis" are proven or disproven in the named phase before any fix — no guessed fix ships under a root-cause claim.
+
+### A. Coverless Now Playing flickers/tears black-and-colour while PLAYING (redo §3)
+
+**Observed (phone):** a coverless track in Now Playing flickers/tears black-and-colour, like interference, repeatedly while PLAYING. With a cover it is fine. Paused coverless does not tear. It may be the whole page, not only the gradient.
+
+**Required:** find and prove the root cause (line-by-line covered-vs-coverless comparison, each suspect ruled in/out with file:line evidence) before any fix; then fix ONLY the proven mechanism: one stable page, shader/backdrop/View created once and reused, no per-frame restart or re-capture, no black frame between states. Regression tests for the changed state logic. Diagnosis is written to this register before the fix; only the phone can prove the flicker is gone.
+
+### B. Pause darkened the whole screen (redo §4)
+
+**Observed (phone, rejected behaviour):** pause darkened the WHOLE screen at once — cover, text, icons and glass included (a full-screen dim overlay).
+
+**Required:** only the gradient underneath changes. Its palette colours ease smoothly into dark monochrome (desaturate + darken the palette colours themselves) with an ease — never instant, never a black overlay above cover/text/icons/capsule, never removing the gradient. Resume eases the same colours back. One animated factor, fully at rest when finished; paused = no ticker, no shader work at rest.
+
+### C. Fake generated lyrics fill the Now Playing capsule (redo §5)
+
+**Observed:** `LyricsCatalog.linesFor` generates twelve invented stanza lines for every track (`LyricsCatalog.kt:14-41`), and the capsule top area renders them as a multi-line block.
+
+**Required:** delete the fake/generated text. A lyric appears in the capsule top area ONLY when a real lyric for the track exists (the app's music lyrics folder / `LyricsCatalog.kt` existing mechanism, or a user-uploaded one); it appears automatically. Compact: the current line, small, single-line, never tall multi-line text filling the capsule. No lyric = no text, no placeholder.
+
+### D. Tab-bar selection lens samples the wrong layer (redo §6)
+
+**Observed (phone):** the selection does not load the glass and icon beneath it; it shows the list text behind the tab bar, with no refraction.
+
+**Required:** prove the actual layer/capture tree with file:line evidence first. Then rebuild the SELECTION ONLY from liquidum's original source (pinned commit; every value cites liquidum file:line). Layer truth: layer 1 = page; layer 2 = QWEA0 glass capsule; layer 3 = crisp tab icons; layer 4 = selection lens sampling layers 2+3, NEVER raw layer-1 list text. Refraction at the rim; icon readable in light and dark theme. HARD GUARD: if the rendered QWEA0 View genuinely cannot be sampled without a fake copy, second blur system, screenshot/atlas, solid colour, or capsule-material replacement — stop and report proof + real options; a truthful stop beats another rejected selection.
+
+### E. Songs list overscroll lacks the iOS rubber-band (redo §7a)
+
+**Observed (rejected implementation):** overscroll was a linear clamp, not the iOS rubber-band feel.
+
+**Required:** the exact iOS rubber-band function (prompt-supplied formula, `c = 0.55`), pure and unit-tested; raw pull accumulates only past the edge via the official Compose nested-scroll route; displayed offset = `rubberBand(rawPull, viewportDimension)`; reverse movement unwinds raw pull first; release animates raw pull to 0 with a spring and stops completely. The list moves as ONE piece (no tearing, duplication, reordering or jump, top and bottom). Tests: 0→0, monotonic, always less than raw pull, asymptote below dimension, sign preserved.
+
+### F. Mini-player capsule press compression (redo §7b)
+
+**Observed (rejected behaviour):** the round compressed the mini-player capsule far too much on press.
+
+**Required:** take the press behaviour from liquidum's original source code exactly (file:line for scale and spring), applied to the capsule as one piece. If liquidum has no capsule press behaviour to copy, REMOVE press compression entirely and report that — never invent a scale. Drag keeps liquidum spring physics, clamped, springs back, fully at rest after the gesture.

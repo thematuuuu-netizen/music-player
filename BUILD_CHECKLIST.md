@@ -131,3 +131,28 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
   - **Static & unit guards:** `scripts/check-pitfalls.sh all` (`OK, 24 checks`), `Color(0x` count in `:app` = `0`, Material imports = `0`, `specularRim` = `0`, `MainActivity` `SideEffect` = `0`, `RuntimeShader` confined to `HardwareShaderHost.kt`, `AgslShaders.allShaders` = `1` (`HALO_AGSL`).
   - **CI green runs on commit `88ea14f`:** `test-design` (`48510933919`, `success`, including `KnownBugsAndPerformanceGuardTest` & `Phase5RegressionTest`) and `build-spike` (`48510933880`, `success`, single `glass-spike-release` artifact `6,414,485` bytes, `sha256:f15722ba0e9734255074cd609696ab5f4b8fe02be494dfd7590beb49928d709c`). Note: POCO X6 Pro physical device screenshots/thermal metrics remain pending user device verification.
 
+
+---
+
+# Music Player — REDO ROUND (rejected branch `arena/2e2c7682-music-player` discarded; clean start from `main`)
+
+## Redo Phase 1 — §0 hard receipt gate + KNOWN-BUGS register
+
+- [x] **Receipt gate proven mechanically before any edit.**
+  - Repo: `thematuuuu-netizen/music-player` (`origin` = `https://github.com/thematuuuu-netizen/music-player.git`).
+  - Assigned session branch: `arena/9a3c2702-music-player` (`git branch --show-current`).
+  - Initial HEAD = `8ed831ba76849ad72982d201cebc4a4c5718c1c9` = the live-verified `main` base, exactly (`git rev-parse HEAD`).
+  - `git status` = `nothing to commit, working tree clean` at gate time; `git diff 8ed831ba76849ad72982d201cebc4a4c5718c1c9..HEAD` = empty (0 lines of diff).
+  - Rejected-commits ancestry check (`git merge-base --is-ancestor <sha> HEAD`), all five fetched first (`git fetch origin arena/2e2c7682-music-player`):
+    - `ebc0e73bb604600cbe7565cde09ff66ea270bc3c` -> NOT an ancestor (object present, `merge-base --is-ancestor` exit 1).
+    - `eb63e96d634d01742c165082eba991ed8f21c7a7` -> NOT an ancestor (same).
+    - `f117de4b798f976b0b2066c0671fff9879a5c45a` -> NOT an ancestor (same).
+    - `e64972f791acb3df76c8d35248898ab7be718802` -> NOT an ancestor (same).
+    - `bcbd0f9ca7ad5360b76a13eca92669fc76797fb4` (= rejected branch tip) -> NOT an ancestor (same).
+  - `docs/LIVE-RULES.md` read from `origin/main` via `git show origin/main:docs/LIVE-RULES.md`; `Updated: 2026-12-10 (Tehran)`; byte-identical to the branch copy (`diff` = identical). Precedence applied: this prompt > LIVE-RULES > AGENTS.md > RULES.md > skills. LIVE-RULES not edited.
+  - `AGENTS.md`, `docs/RULES.md`, `docs/KNOWN-BUGS.md` read in full. `docs/KNOWN-PITFALLS.md`, `docs/specs/performance.md`, `docs/specs/design-tokens.json` read per AGENTS.md §2.
+  - §2 file map verified on live main — all 18 named paths exist (NowPlayingScreen.kt, HaloSurface.kt, HardwareShaderHost.kt, Qwea0GlassHost.kt, GlassBackdrop.kt, FloatingGlassDock.kt, TabBarPhysics.kt, LiquidumOptics.kt, LiquidumSourceMap.kt, LibraryScreens.kt, LyricsCatalog.kt, LocalMusicRepository.kt, AudioPlaybackController.kt, EqAndBassAudioProcessor.kt, PlaybackMath.kt, scripts/check-pitfalls.sh, gradle/libs.versions.toml, docs/LIVE-RULES.md). Nothing guessed.
+  - Sources studied read-only for later phases: QWEA0 `Liquid-Glass-Android` tag `v2.0.11` (`BackdropCapture.kt`, `GlassLensRenderer.kt`, `BackdropLuminanceMeter.kt`, `LiquidGlassView.kt`) and Skia `SkRuntimeImageFilter.cpp` (RenderEffect uniform snapshot semantics) via allowed GitHub hosts. Liquidum pin carried in repo: `mohamedalsamrai/liquidum` `e38c6f7f9acef684ed0454fabb6aeacfb5c45d66` (`LiquidumSourceMap.kt`); re-verified against upstream in the selection/animation phases.
+  - Context7: one lookup attempt this session (`npx ctx7 <query>`) failed (`error: too many arguments` / no doc result in this environment), recorded per `AGENTS.md` §7 / `LIVE-RULES.md` §11; official upstream sources used as fallback. No API signature taken from memory.
+  - Local toolchain: no Java/Gradle in this environment (`java: command not found`, no wrapper in `gradle/`) — compile/tests are delegated to CI; no local compile is claimed (`LIVE-RULES.md` compile-check rule).
+- [x] **Redo-round defects registered in `docs/KNOWN-BUGS.md` §23 before product edits** (coverless-NP playing flicker, pause whole-screen darkening, fake lyrics, wrong-layer selection lens, linear overscroll clamp, mini-player over-compression), each with phone evidence and its required behaviour; flicker root-cause diagnosis lands in its own phase entry before any flicker fix.
