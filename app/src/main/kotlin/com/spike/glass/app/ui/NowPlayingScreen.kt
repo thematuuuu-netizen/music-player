@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -48,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,6 +99,9 @@ import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.AudioPlaybackController
+import com.spike.glass.design.motion.GlassSpring
+import com.spike.glass.design.player.NowPlayingVisualMath
+import com.spike.glass.design.player.NowPlayingVisualTokens
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.PlaybackUiState
@@ -121,7 +126,8 @@ enum class NowPlayingSheet {
  * gradient cleanly (`KNOWN-BUGS.md` §18).
  *
  * - Cover present (`!showLyrics`): static blur-free vertical gradient from cover palette + sharp rounded square cover.
- * - Coverless or Lyrics open: animated `HALO_AGSL` (`<= 128px` render buffer, pauses when not playing/foreground).
+ * - Coverless or Lyrics open: one animated `HALO_AGSL` backdrop; a coverless square stays plain and empty.
+ * Halo shader/layers are remembered; Halo ticks never invalidate or recapture the shared glass backdrop.
  */
 @Composable
 fun NowPlayingBackdropLayer(
@@ -149,17 +155,20 @@ fun NowPlayingBackdropLayer(
     val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverBitmap != null)
     val showHaloBackdrop = showLyrics || coverBitmap == null
 
-    val animateHalo = showHaloBackdrop && isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
-    DisposableEffect(backdrop, animateHalo) {
-        val endMotion = if (animateHalo) backdrop?.beginAnimationMotion() else null
-        onDispose { endMotion?.invoke() }
-    }
+    val animateHalo = NowPlayingVisualMath.shouldAnimateHalo(
+        hasHaloBackdrop = showHaloBackdrop,
+        isPlaying = isPlaying,
+        reduceMotion = reduceMotion,
+        isForeground = isForeground,
+        transitionProgress = transitionProgress,
+    )
 
+    // The remembered Halo shader/layers animate independently. Invalidating every registered
+    // glass view from this 30 Hz loop re-captured the shared backdrop during coverless entry.
     HaloFrameStepper(
-        active = showHaloBackdrop && isForeground && transitionProgress > 0.001f,
+        active = animateHalo,
         player = player,
         reduceMotion = reduceMotion,
-        onTicked = { backdrop?.invalidateAllGlassViews() },
     )
 
     val bgBase = Color(tokens.backgroundArgb)
@@ -255,6 +264,7 @@ fun NowPlayingBackdropLayer(
                 val cardSideDp = min(maxWidth.value * 0.88f, maxHeight.value)
                 Box(
                     modifier = Modifier
+                        .offset(y = (-NowPlayingVisualTokens.COVER_CARD_LIFT_DP).dp)
                         .size(cardSideDp.dp)
                         .aspectRatio(1f)
                         .shadow(
@@ -279,13 +289,12 @@ fun NowPlayingBackdropLayer(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        AnimatedHaloSurface(
-                            phase = player.haloPhase,
-                            brightness = player.bassBrightnessMultiplier,
-                            bassLift = player.bassEnergyNormalized,
-                            reduceMotion = reduceMotion,
-                            maxBufferPx = 128,
-                            modifier = Modifier.fillMaxSize(),
+                        // Keep the animated Halo around the card, never inside its square.
+                        // No extra QWEA0 pane is added without phone frame-time evidence.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(bgBase),
                         )
                     }
                 }
@@ -404,7 +413,10 @@ fun NowPlayingGlassOverlay(
             }
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(vertical = 8.dp),
+            .padding(
+                top = NowPlayingVisualTokens.TITLE_BLOCK_TOP_PADDING_DP.dp,
+                bottom = DesignTokens.SPACE_SM_DP.dp,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // 1. Top Region: White Circle (`Exit` CLEAR) + Purple/Blue Ovals (Artist & Title centered)
@@ -751,6 +763,8 @@ fun NowPlayingGlassOverlay(
             }
         }
 
+        Spacer(modifier = Modifier.height(NowPlayingVisualTokens.CAPSULE_TO_BOTTOM_BUTTONS_GAP_DP.dp))
+
         // 3. Bottom Corner CLEAR Glass Buttons: Green circle (Lyrics) & Pink circle (Music Settings)
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -784,6 +798,69 @@ fun NowPlayingGlassOverlay(
             )
         }
     }
+}
+
+/**
+ * One full-screen dim overlay above both backdrop and glass layers. The overdamped GlassSpring
+ * runs only while its target changes and freezes at rest; no content is removed on pause.
+ */
+@Composable
+fun NowPlayingPauseDimOverlay(
+    isPlaying: Boolean,
+    reduceMotion: Boolean,
+    transitionProgress: Float,
+) {
+    val pauseDimSpring = remember {
+        GlassSpring(
+            response = NowPlayingVisualTokens.PAUSE_DIM_RESPONSE_SECONDS,
+            dampingRatio = NowPlayingVisualTokens.PAUSE_DIM_DAMPING_RATIO,
+            initialValue = 0.0,
+        )
+    }
+    var dimFactor by remember { mutableFloatStateOf(0f) }
+    val targetDimFactor = if (isPlaying) {
+        0.0
+    } else {
+        NowPlayingVisualTokens.PAUSED_PAGE_DIM_ALPHA.toDouble()
+    }
+
+    LaunchedEffect(targetDimFactor, reduceMotion) {
+        pauseDimSpring.target = targetDimFactor
+        if (reduceMotion) {
+            pauseDimSpring.snap(targetDimFactor)
+            dimFactor = targetDimFactor.toFloat()
+            return@LaunchedEffect
+        }
+
+        var lastFrameNs = 0L
+        while (!pauseDimSpring.isSettled) {
+            withFrameNanos { frameNs ->
+                if (lastFrameNs == 0L) {
+                    lastFrameNs = frameNs
+                } else {
+                    val dtSec = ((frameNs - lastFrameNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                    lastFrameNs = frameNs
+                    pauseDimSpring.step(dtSec)
+                    dimFactor = pauseDimSpring.value.toFloat().coerceIn(
+                        0f,
+                        NowPlayingVisualTokens.PAUSED_PAGE_DIM_ALPHA,
+                    )
+                }
+            }
+        }
+        pauseDimSpring.snap(targetDimFactor)
+        dimFactor = targetDimFactor.toFloat()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Color.Black.copy(
+                    alpha = NowPlayingVisualMath.pauseDimOverlayAlpha(dimFactor, transitionProgress),
+                ),
+            ),
+    )
 }
 
 @Composable

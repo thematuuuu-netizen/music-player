@@ -72,12 +72,14 @@ import com.spike.glass.app.ui.LocalMotionStyle
 import com.spike.glass.app.ui.NowPlayingAudioSheet
 import com.spike.glass.app.ui.NowPlayingBackdropLayer
 import com.spike.glass.app.ui.NowPlayingGlassOverlay
+import com.spike.glass.app.ui.NowPlayingPauseDimOverlay
 import com.spike.glass.app.ui.NowPlayingSheet
 import com.spike.glass.app.ui.NowPlayingSheetHost
 import com.spike.glass.app.ui.SearchOverlayPanel
 import com.spike.glass.app.ui.SongMoreActionsSheet
 import com.spike.glass.app.ui.TopRightPersistentChrome
 import com.spike.glass.design.optics.GlassAppearance
+import com.spike.glass.design.player.NowPlayingVisualMath
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.physics.PlaybackUiState
@@ -707,7 +709,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
         val miniCoverBitmap = CoverLoader.rememberCoverBitmap(miniCoverSource, 160)
         val miniCoverlessActive = loadedSong != null &&
             miniCoverBitmap == null &&
-            npProgress < 0.05f &&
+            NowPlayingVisualMath.isMiniPlayerHaloActive(npProgress) &&
             state.backdropState.isForeground
 
         HaloFrameStepper(
@@ -800,6 +802,11 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         state.prefsStore.setFavorites(next)
                         state.settings = state.settings.copy(favoriteSongIds = next)
                     },
+                )
+                NowPlayingPauseDimOverlay(
+                    isPlaying = state.player.playbackState == PlaybackUiState.PLAYING,
+                    reduceMotion = state.reduceMotion,
+                    transitionProgress = npProgress,
                 )
             }
         }

@@ -5,6 +5,7 @@ import com.spike.glass.design.tokens.ArtworkScrimTokens
 import com.spike.glass.design.tokens.ContrastMath
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.HaloConfig
+import com.spike.glass.design.player.NowPlayingVisualTokens
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -64,7 +65,9 @@ class NowPlayingAndHaloTest {
 
     @Test
     fun nowPlayingFitsWithoutScrollOnReferenceAndCompactViewports() {
-        val fixedChromeDp = 56f + 62f + 72f + 80f + 48f // 318dp
+        val fixedChromeDp = 56f + 62f + 72f + 80f + 48f +
+            NowPlayingVisualTokens.CAPSULE_TO_BOTTOM_BUTTONS_GAP_DP +
+            (NowPlayingVisualTokens.TITLE_BLOCK_TOP_PADDING_DP - DesignTokens.SPACE_SM_DP) // 350dp at current tokens
         val refSafeHeightDp = DesignTokens.REF_VIEWPORT_HEIGHT_DP - 38f - 24f - 16f // 826dp
         val refStageDp = refSafeHeightDp - fixedChromeDp
         assertTrue(refStageDp >= 320f, "Reference 407x904 viewport should leave generous stage: $refStageDp")
