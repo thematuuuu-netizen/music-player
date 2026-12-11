@@ -197,6 +197,11 @@ object Qwea0GlassConfigs {
     /**
      * Clear refracting `droplet` over crisp tab icons while dragging/lifting inside Tab Bar.
      */
+    /**
+     * The settings-switch lifted thumb lens (`LiquidumSwitch`) — the SMALL lens
+     * (`LensOptics.small(38.33)`, `LiquidumSourceMap` "Small lens" row). This is NOT the
+     * selection lens; its values stay exactly as they are (DO-NOT-TOUCH: toggle).
+     */
     fun applyTabDroplet(
         view: BatterySafeLiquidGlassView,
         shortSidePx: Float,
@@ -236,6 +241,93 @@ object Qwea0GlassConfigs {
         view.enableShadow = false
         view.saturation = 115f
         view.setGlassTint(AndroidColor.WHITE, if (isDark) 0.08f else 0.14f)
+        view.cornerRadius = 999f
+
+        view.enableAdaptiveTint = false
+        view.enableSensorHighlight = false
+        view.enableDynamicBackground = false
+        view.enablePressEffect = false
+        view.accessibilityMode = if (reduceTransparency) {
+            GlassAccessibilityMode.FORCE_OPAQUE
+        } else {
+            GlassAccessibilityMode.AUTO
+        }
+        view.backdropSource = backdropSource
+    }
+
+    /**
+     * The SELECTION lens (`§6`) — rebuilt from liquidum's original source at pinned commit
+     * `e38c6f7f9acef684ed0454fabb6aeacfb5c45d66`, as ONE system, every value cited:
+     *
+     * Layer truth (§6.3, also in `FloatingGlassDock`): L1 = page (list text); L2 = the QWEA0
+     * glass capsule; L3 = crisp tab icons in their slots; L4 = this selection lens ABOVE the
+     * capsule, sampling L2 + L3 (the capsule glass and the icon under it), NEVER L1.
+     *
+     * liquidum values ("Clear lens", `shaders/lens_material.glsl`, `lib/src/lens/lens.dart:122-127`):
+     * - inner refraction 17.5pt over a 7pt band (`lens_material.glsl:22-23,134-135`) →
+     *   `refractionHeight` = 17.5pt, `bevelWidth` = 7pt (converted pt→px at this one draw
+     *   boundary; `LiquidumSourceMap` header).
+     * - the lens blurs nothing (`LensOptics.bar` blur = 0, `lens.dart:122-127`) → blur off.
+     * - dispersion = aberration amount 3.68 (`lens_material.glsl:30-38`) → `aberrationIntensity`.
+     * - saturation 1 (`lens.dart:122-127`) → `saturation = 100`.
+     * - rim lit at 1 ("1 being the bar's", `lens.dart:81-82`), curvature 0.8
+     *   (`lens_material.glsl:48`) → edge highlight on at full strength.
+     * - face black 0 (`lens.dart:122-127`) → no tint lift (`setGlassTint` alpha 0).
+     * - radius: capsule = half the short side (`glass_material.glsl:20-25,73-90`) → 999f kept.
+     * - lift→material fade 4x (`lens_material.glsl:44`) is applied by the caller's
+     *   `droplet.alpha = (lift * 4f)` (`FloatingGlassDock`).
+     *
+     * Recorded divergences (QWEA0 cannot express these liquidum numbers — never invented here):
+     * - liquidum's circular-sag refraction profile (`glass_material.glsl:95-98`) has no QWEA0
+     *   equivalent; `refractionFalloff = 2f` is QWEA0's own default profile exponent
+     *   (`LiquidGlassView.kt:558`) — the shape differs, the 17.5pt/7pt quantities do not.
+     * - the lens-wide warp 9pt/36pt (`lens_material.glsl:18-21`) and the dispersion fade depth
+     *   14pt (`lens_material.glsl:36`), SDR tone 0.97 (`lens_material.glsl:27`) and the lens
+     *   drop shadow (7/5.49/0.05pt, strength 0.1086, reach 9.21 — `lens_material.glsl:53-55`)
+     *   are not QWEA0 parameters; no substitute values are invented for them.
+     */
+    fun applySelectionLens(
+        view: BatterySafeLiquidGlassView,
+        shortSidePx: Float,
+        isDark: Boolean,
+        reduceTransparency: Boolean,
+        isForeground: Boolean,
+        backdropSource: View?,
+    ) {
+        val density = view.resources.displayMetrics.density
+        // 1pt = density px at the single draw boundary (LiquidumSourceMap header).
+        val safeShort = shortSidePx.coerceAtLeast(24f)
+        view.useShaderPipeline = true
+        view.useHardwareBlurWhenPossible = true
+        view.blurMethod = BlurMethod.SMART
+        view.highQualityBlur = true
+        view.globalDownsampleFactor = 1.0f
+        view.aberrationDownsample = 1.0f
+        view.dispersionDownsample = 1.0f
+        view.aberrationUseBilinearInterpolation = true
+
+        view.material = GlassMaterial.CLEAR
+        view.overLight = !isDark
+        view.enableBackdropBlur = false
+        view.blurAmount = 0f
+        // Explicit liquidum quantities must render as given (no QWEA0 auto-capping).
+        view.adaptiveLensScale = false
+        view.bevelWidth = (7f * density).coerceAtMost(safeShort / 2f)
+        view.refractionHeight = 17.5f * density
+        view.refractionFalloff = 2f
+        view.refractionNoFold = false
+        view.refractionOutward = false
+
+        view.enableChromaticAberration = true
+        view.aberrationIntensity = 3.68f
+        view.enableChromaticDispersion = false
+        view.dispersionStrength = 0f
+
+        view.enableEdgeHighlight = true
+        view.edgeHighlightOpacity = 100f
+        view.enableShadow = false
+        view.saturation = 100f
+        view.setGlassTint(AndroidColor.WHITE, 0f)
         view.cornerRadius = 999f
 
         view.enableAdaptiveTint = false

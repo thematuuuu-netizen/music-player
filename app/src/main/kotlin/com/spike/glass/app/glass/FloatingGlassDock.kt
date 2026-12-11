@@ -710,13 +710,19 @@ fun FloatingGlassDock(
                                 lp.height = hPx
                                 droplet.layoutParams = lp
                             }
-                            Qwea0GlassConfigs.applyTabDroplet(
+                            Qwea0GlassConfigs.applySelectionLens(
                                 view = droplet,
                                 shortSidePx = hPx.toFloat(),
                                 isDark = isDark,
                                 reduceTransparency = reduceTransparency,
                                 isForeground = isForeground,
-                                backdropSource = hosts.contentView,
+                                // §6.3 layer truth: L1 = page (list text); L2 = the QWEA0 glass
+                                // capsule (this rootGlass); L3 = crisp tab icons in their slots
+                                // (contentView); L4 = this selection lens ABOVE the capsule,
+                                // sampling L2 + L3 (the capsule glass and the icon under it) via
+                                // its own parent's rendered draw — NEVER L1. QWEA0's BackdropCapture
+                                // hides only the droplet while capturing its direct parent.
+                                backdropSource = hosts.rootGlass,
                             )
                             droplet.visibility = View.VISIBLE
                             droplet.translationX = lensRectDp.left * pxPerDp
