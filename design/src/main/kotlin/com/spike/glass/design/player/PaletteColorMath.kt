@@ -23,7 +23,7 @@ object PaletteColorMath {
         val asFloat = wrapped.toFloat()
         return when {
             asFloat >= 360f -> 0f
-            asFloat < 0f -> 0f
+            asFloat <= 0f -> 0f // Canonicalize IEEE negative zero to Compose's positive zero.
             else -> asFloat
         }
     }

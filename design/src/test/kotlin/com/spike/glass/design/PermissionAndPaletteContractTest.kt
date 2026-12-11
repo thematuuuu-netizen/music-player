@@ -19,6 +19,7 @@ class PermissionAndPaletteContractTest {
     fun mediaStoreAndCoverlessHueInputsAlwaysWrapIntoTheComposeRange() {
         assertEquals(17f, PaletteColorMath.wrapHueDegrees(-343.0))
         assertEquals(0f, PaletteColorMath.wrapHueDegrees(-720.0))
+        assertEquals(Float.POSITIVE_INFINITY, 1f / PaletteColorMath.wrapHueDegrees(-720.0))
         assertEquals(0f, PaletteColorMath.wrapHueDegrees(360.0))
         assertEquals(0f, PaletteColorMath.wrapHueDegrees(720.0))
 
