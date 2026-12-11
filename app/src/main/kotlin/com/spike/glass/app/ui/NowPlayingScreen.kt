@@ -1,5 +1,6 @@
 package com.spike.glass.app.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -64,6 +65,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -97,6 +99,7 @@ import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.AudioPlaybackController
+import com.spike.glass.design.player.PauseColorMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.PlaybackUiState
@@ -106,6 +109,16 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
 import kotlin.math.min
+
+/**
+ * Pause-gradient ease duration (`§4`). The prompt mandates an ease but states no duration —
+ * 450 ms is a CHOSEN constant, flagged as such; `FastOutSlowInEasing` is the standard ease.
+ */
+private const val NP_PAUSE_EASE_MS = 450
+
+/** `§4`: eases one gradient palette colour toward dark monochrome as the pause factor rises. */
+private fun Color.pauseAdjusted(factor: Float): Color =
+    if (factor <= 0f) this else Color(PauseColorMath.monoDarkenArgb(toArgb(), factor))
 
 enum class NowPlayingSheet {
     NONE,
@@ -149,6 +162,15 @@ fun NowPlayingBackdropLayer(
     val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverBitmap != null)
     val showHaloBackdrop = showLyrics || coverBitmap == null
 
+    // §4: ONE animated factor at rest when finished — pause eases ONLY the gradient palette
+    // colours to dark monochrome and resume eases them back. No overlay exists above the
+    // cover/text/icons/capsule; the gradient itself is never removed.
+    val pauseFactor by animateFloatAsState(
+        targetValue = if (isPlaying) 0f else 1f,
+        animationSpec = tween(durationMillis = NP_PAUSE_EASE_MS, easing = FastOutSlowInEasing),
+        label = "npPauseFade",
+    )
+
     val animateHalo = showHaloBackdrop && isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
     DisposableEffect(backdrop, animateHalo) {
         val endMotion = if (animateHalo) backdrop?.beginAnimationMotion() else null
@@ -178,21 +200,21 @@ fun NowPlayingBackdropLayer(
             .background(bgBase),
     ) {
         if (!showHaloBackdrop && coverBitmap != null && coverPalette != null) {
-            val topColor = if (isDark) {
+            val topColor = (if (isDark) {
                 lerp(Color(coverPalette.second), bgBase, 0.22f)
             } else {
                 lerp(Color(coverPalette.second), bgBase, 0.42f)
-            }
-            val midColor = if (isDark) {
+            }).pauseAdjusted(pauseFactor)
+            val midColor = (if (isDark) {
                 lerp(Color(coverPalette.first), bgBase, 0.36f)
             } else {
                 lerp(Color(coverPalette.first), bgBase, 0.58f)
-            }
-            val bottomColor = if (isDark) {
+            }).pauseAdjusted(pauseFactor)
+            val bottomColor = (if (isDark) {
                 lerp(Color(coverPalette.third), bgBase, 0.74f)
             } else {
                 lerp(Color(coverPalette.third), bgBase, 0.78f)
-            }
+            }).pauseAdjusted(pauseFactor)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -204,6 +226,7 @@ fun NowPlayingBackdropLayer(
                 brightness = player.bassBrightnessMultiplier,
                 bassLift = player.bassEnergyNormalized,
                 reduceMotion = reduceMotion,
+                pauseFactor = pauseFactor,
                 maxBufferPx = 128,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -284,6 +307,7 @@ fun NowPlayingBackdropLayer(
                             brightness = player.bassBrightnessMultiplier,
                             bassLift = player.bassEnergyNormalized,
                             reduceMotion = reduceMotion,
+                            pauseFactor = pauseFactor,
                             maxBufferPx = 128,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -332,7 +356,7 @@ fun NowPlayingGlassOverlay(
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
     var scrubbingProgress by remember { mutableStateOf<Float?>(null) }
 
-    val lyricsLines = remember(song.id) { LyricsCatalog.linesFor(song) }
+    val lyricsLines = LyricsCatalog.rememberLinesFor(song)
     val activeLyricIndex by remember(lyricsLines) {
         derivedStateOf { LyricsCatalog.activeLineIndex(lyricsLines, player.positionMs) }
     }
@@ -581,17 +605,18 @@ fun NowPlayingGlassOverlay(
                         .defaultMinSize(minHeight = 44.dp),
                 ) {
                     if (activeLyricLine != null) {
+                        // §5 compact real lyric: current line only, small, never multi-line fill.
                         BasicText(
                             text = activeLyricLine,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
                                 fontFamily = font,
                                 color = primaryInk,
-                                fontSize = 14.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
-                                lineHeight = 19.sp,
+                                lineHeight = 15.sp,
                             ),
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -932,7 +957,7 @@ private fun SyncedLyricsStage(
     modifier: Modifier = Modifier,
 ) {
     val font = LocalAppFontFamily.current
-    val lines = remember(song.id) { LyricsCatalog.linesFor(song) }
+    val lines = LyricsCatalog.rememberLinesFor(song)
     val activeIdx by remember(lines) {
         derivedStateOf { LyricsCatalog.activeLineIndex(lines, positionMsProvider()) }
     }

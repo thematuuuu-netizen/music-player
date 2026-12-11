@@ -46,6 +46,7 @@ import com.spike.glass.app.data.AppSettingsState
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.LocalLibrarySnapshot
 import com.spike.glass.app.data.LocalMusicRepository
+import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.PrefsStore
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
@@ -205,6 +206,13 @@ class MainActivity : ComponentActivity() {
         // §24 flicker instrumentation: counters run only in debuggable builds, never in release.
         HaloRenderDebug.debuggable =
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        // §5 real lyrics: the app's music lyrics folders (user places .lrc files there).
+        LyricsCatalog.attachRoots(
+            listOfNotNull(
+                java.io.File(filesDir, "lyrics"),
+                getExternalFilesDir("lyrics"),
+            ),
+        )
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
