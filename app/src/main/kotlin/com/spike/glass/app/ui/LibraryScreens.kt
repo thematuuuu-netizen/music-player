@@ -39,19 +39,29 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -60,6 +70,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spike.glass.app.data.Album
@@ -67,9 +78,11 @@ import com.spike.glass.app.data.Artist
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
+import com.spike.glass.design.physics.SongListOverscrollPhysics
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
@@ -643,6 +656,68 @@ private fun SongsTabView(
     onToggleFavorite: (Int) -> Unit,
     onOpenSongMore: (Song) -> Unit,
 ) {
+    val density = LocalDensity.current
+    val backdrop = LocalGlassBackdrop.current
+    val reduceMotion = LocalGlassThemeEnv.current?.reduceMotion ?: false
+    val overscrollPhysics = remember { SongListOverscrollPhysics() }
+    var overscrollOffsetDp by remember { mutableFloatStateOf(0f) }
+    var overscrollTickerRunning by remember { mutableStateOf(false) }
+    val overscrollConnection = remember(overscrollPhysics, density, reduceMotion) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val consumedDp = overscrollPhysics.consumeTowardRest(
+                    (available.y / density.density).toDouble(),
+                )
+                if (consumedDp == 0.0) return Offset.Zero
+                overscrollOffsetDp = overscrollPhysics.offsetDp.toFloat()
+                overscrollTickerRunning = false
+                return Offset(x = 0f, y = (consumedDp * density.density).toFloat())
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (available.y == 0f) return Offset.Zero
+                overscrollOffsetDp = overscrollPhysics.dragBy(
+                    (available.y / density.density).toDouble(),
+                ).toFloat()
+                overscrollTickerRunning = false
+                // Consume only the vertical remainder so no ancestor applies a second edge effect.
+                return Offset(x = 0f, y = available.y)
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                overscrollTickerRunning = overscrollPhysics.release(reduceMotion)
+                overscrollOffsetDp = overscrollPhysics.offsetDp.toFloat()
+                return Velocity.Zero
+            }
+        }
+    }
+
+    DisposableEffect(backdrop, overscrollTickerRunning) {
+        val endMotion = if (overscrollTickerRunning) backdrop?.beginAnimationMotion() else null
+        onDispose { endMotion?.invoke() }
+    }
+
+    LaunchedEffect(overscrollTickerRunning, backdrop) {
+        if (!overscrollTickerRunning) return@LaunchedEffect
+        var lastNs = 0L
+        while (overscrollTickerRunning) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 1.0 / 60.0 else {
+                    ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                }
+                lastNs = ns
+                val active = overscrollPhysics.tick(dt)
+                overscrollOffsetDp = overscrollPhysics.offsetDp.toFloat()
+                if (active) backdrop?.notifySceneChanged()
+                if (!active) overscrollTickerRunning = false
+            }
+        }
+    }
+
     var sortOrder by remember { mutableStateOf(SongSortOrder.DEFAULT) }
     val sorted = remember(songs, sortOrder, coverOverrides, titleOverrides, artistOverrides) {
         when (sortOrder) {
@@ -661,8 +736,12 @@ private fun SongsTabView(
     val textPrimary = Color(tokens.textPrimaryArgb)
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(overscrollConnection)
+            .graphicsLayer { translationY = overscrollOffsetDp * density.density },
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
+        overscrollEffect = null,
     ) {
         item(key = "songs_header") {
             TabPageHeader(

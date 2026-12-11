@@ -176,6 +176,23 @@ fun NowPlayingBackdropLayer(
     val textInk = strictInk
     val subtextInk = strictInk.copy(alpha = 0.72f)
     val accent = Color(tokens.accentArgb)
+    val coverEdgeBrush = remember(isDark, coverBitmap != null) {
+        if (coverBitmap == null) {
+            null
+        } else {
+            val highlight = if (isDark) 0.42f else 0.30f
+            val shade = if (isDark) 0.18f else 0.14f
+            Brush.sweepGradient(
+                listOf(
+                    Color.White.copy(alpha = highlight),
+                    Color.White.copy(alpha = 0.05f),
+                    Color.Black.copy(alpha = shade),
+                    Color.White.copy(alpha = 0.12f),
+                    Color.White.copy(alpha = highlight),
+                ),
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -275,10 +292,17 @@ fun NowPlayingBackdropLayer(
                             spotColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.22f),
                         )
                         .clip(RoundedCornerShape(22.dp))
-                        .border(
-                            width = 0.75.dp,
-                            color = strictInk.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(22.dp),
+                        // Cache/draw the gradient only for real cover glass; coverless keeps its old matte edge.
+                        .then(
+                            if (coverEdgeBrush != null) {
+                                Modifier.border(1.dp, coverEdgeBrush, RoundedCornerShape(22.dp))
+                            } else {
+                                Modifier.border(
+                                    0.75.dp,
+                                    strictInk.copy(alpha = 0.14f),
+                                    RoundedCornerShape(22.dp),
+                                )
+                            },
                         ),
                 ) {
                     if (coverBitmap != null) {
