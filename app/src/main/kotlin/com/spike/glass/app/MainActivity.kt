@@ -118,6 +118,7 @@ private class MusicPlayerAppState(
     var searchOpen by mutableStateOf(false)
     var drawerSettingsOpen by mutableStateOf(false)
     var nowPlayingOpen by mutableStateOf(false)
+    var dismissedMiniPlayerSongId by mutableStateOf<Int?>(null)
     var nowPlayingShowLyrics by mutableStateOf(false)
     var nowPlayingSheet by mutableStateOf(NowPlayingSheet.NONE)
 
@@ -711,6 +712,11 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
         val loadedSong = state.player.currentSong
         val npProgress = state.npAnimatable.value
         val tokens = state.tokens
+        LaunchedEffect(loadedSong?.id) {
+            if (loadedSong == null || loadedSong.id != state.dismissedMiniPlayerSongId) {
+                state.dismissedMiniPlayerSongId = null
+            }
+        }
 
         val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
             loadedSong?.let { CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides) }
@@ -773,6 +779,8 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                             haloPhase = state.player.haloPhase,
                             haloBrightness = state.player.bassBrightnessMultiplier,
                             haloBassLift = state.player.bassEnergyNormalized,
+                            isDismissed = loadedSong?.id != null &&
+                                state.dismissedMiniPlayerSongId == loadedSong.id,
                         ),
                         progressProvider = {
                             val d = state.player.durationMs
@@ -782,6 +790,11 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         onNextTrack = { state.player.skipNext() },
                         onOpenNowPlaying = {
                             if (loadedSong != null) state.nowPlayingOpen = true
+                        },
+                        onDismissMiniPlayer = { dismissedSongId ->
+                            if (dismissedSongId != null && loadedSong?.id == dismissedSongId) {
+                                state.dismissedMiniPlayerSongId = dismissedSongId
+                            }
                         },
                         onBottomInsetDpChanged = { state.bottomInsetDp = it },
                         modifier = Modifier.align(Alignment.BottomCenter),

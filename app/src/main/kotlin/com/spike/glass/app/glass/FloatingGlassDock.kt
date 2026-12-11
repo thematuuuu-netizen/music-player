@@ -79,13 +79,18 @@ import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.ui.LocalAppFontFamily
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.physics.GlassPressPhysics
+import com.spike.glass.design.physics.MiniPlayerDragAction
+import com.spike.glass.design.physics.MiniPlayerDragPhysics
 import com.spike.glass.design.physics.MiniPlayerVisibilityPhysics
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.physics.TabBarPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private const val MINI_PLAYER_DRAG_TOUCH_SLOP_DP = 8f
 
 data class MiniPlayerDisplayState(
     val song: Song?,
@@ -103,6 +108,7 @@ data class MiniPlayerDisplayState(
     val haloPhase: Float = 0f,
     val haloBrightness: Float = 1.3f,
     val haloBassLift: Float = 0f,
+    val isDismissed: Boolean = false,
 ) {
     val isPlaying: Boolean get() = playbackState == PlaybackUiState.PLAYING
     val hasLoadedTrack: Boolean get() = song != null
@@ -130,8 +136,8 @@ private class TabBarHostViews(
 
 /**
  * Floating 6-tab capsule + dynamic Mini-Player capsule powered by real QWEA0 `REGULAR` glass
- * (`GlassMaterial.REGULAR`, exact §3 optics) and `CLEAR` tab-bar selection `droplet`, driven by
- * untouched [TabBarPhysics], [MiniPlayerVisibilityPhysics], and Liquidum [GlassPressPhysics].
+ * (`GlassMaterial.REGULAR`, exact §3 optics) and `CLEAR` tab-bar selection `droplet`; the
+ * selection motion stays in untouched [TabBarPhysics], while the mini-player drag has its own bounded spring.
  */
 @Composable
 fun FloatingGlassDock(
@@ -143,6 +149,7 @@ fun FloatingGlassDock(
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onDismissMiniPlayer: (Int?) -> Unit,
     onBottomInsetDpChanged: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -153,6 +160,8 @@ fun FloatingGlassDock(
 
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
     val currentOnOpenNowPlaying by rememberUpdatedState(onOpenNowPlaying)
+    val currentOnDismissMiniPlayer by rememberUpdatedState(onDismissMiniPlayer)
+    val currentMiniPlayerSongId by rememberUpdatedState(miniPlayer.song?.id)
     val tabs = remember { GlassTab.entries }
 
     val reduceMotion = themeEnv?.reduceMotion ?: false
@@ -172,21 +181,24 @@ fun FloatingGlassDock(
             initialVisible = MiniPlayerVisibilityPhysics.shouldShowMiniPlayer(
                 miniPlayer.hasLoadedTrack,
                 miniPlayer.playbackState,
-            ),
+            ) && !miniPlayer.isDismissed,
         )
     }
+    val miniDragPhysics = remember { MiniPlayerDragPhysics() }
     val miniPressPhysics = remember { GlassPressPhysics(360.0, DesignTokens.CAPSULE_HEIGHT_DP.toDouble()) }
     tabPhysics.reduceMotion = reduceMotion
     miniPhysics.reduceMotion = reduceMotion
+    miniDragPhysics.reduceMotion = reduceMotion
     miniPressPhysics.reduceMotion = reduceMotion
 
     var runningTicker by remember { mutableStateOf(false) }
     var animTick by remember { mutableIntStateOf(0) }
     var clockSec by remember { mutableStateOf(0.0) }
     var dockWidthPx by remember { mutableIntStateOf(0) }
+    var dismissMiniPlayerAfterReturnSongId by remember { mutableStateOf<Int?>(null) }
 
     var lastRetainedSong by remember { mutableStateOf(miniPlayer.song) }
-    if (miniPlayer.song != null) {
+    if (miniPlayer.song != null && !miniPlayer.isDismissed) {
         lastRetainedSong = miniPlayer.song
     }
 
@@ -201,12 +213,9 @@ fun FloatingGlassDock(
     val wantMiniVisible = MiniPlayerVisibilityPhysics.shouldShowMiniPlayer(
         miniPlayer.hasLoadedTrack,
         miniPlayer.playbackState,
-    )
+    ) && !miniPlayer.isDismissed
     if (miniPhysics.targetVisible != wantMiniVisible) {
-        miniPhysics.setPlaybackState(
-            hasLoadedTrack = miniPlayer.hasLoadedTrack,
-            playbackState = miniPlayer.playbackState,
-        )
+        miniPhysics.setVisible(wantMiniVisible)
         runningTicker = true
     } else if (!miniPhysics.isSettled) {
         runningTicker = true
@@ -248,9 +257,15 @@ fun FloatingGlassDock(
                 }
                 val tActive = tabPhysics.tick(clockSec)
                 val mActive = miniPhysics.tick(dt)
+                val dActive = miniDragPhysics.tick(dt)
                 val pActive = miniPressPhysics.tick(dt)
+                val dismissSongId = dismissMiniPlayerAfterReturnSongId
+                if (!dActive && dismissSongId != null) {
+                    dismissMiniPlayerAfterReturnSongId = null
+                    currentOnDismissMiniPlayer(dismissSongId)
+                }
                 animTick++
-                if (!tActive && !mActive && !pActive) {
+                if (!tActive && !mActive && !dActive && !pActive) {
                     runningTicker = false
                     if (!miniPhysics.isMounted && !miniPhysics.targetVisible) {
                         lastRetainedSong = null
@@ -361,7 +376,7 @@ fun FloatingGlassDock(
             // 1. Mini-Player Capsule (`REGULAR` QWEA0 glass, mounted only while track loaded or exiting)
             val displaySong = lastRetainedSong
             if (isMiniMounted && displaySong != null) {
-                val miniTyPx = miniPhysics.translationYDp * pxPerDp
+                val miniTyPx = (miniPhysics.translationYDp + miniDragPhysics.offsetDp.toFloat()) * pxPerDp
                 val miniScale = miniPhysics.scale
                 val miniAlpha = miniPhysics.alpha
                 val pressSx = miniPressPhysics.scaleX
@@ -406,23 +421,69 @@ fun FloatingGlassDock(
                                 val d = density.density
                                 miniPressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
                                 runningTicker = true
+                                var dragStarted = false
+                                var horizontalDominant = false
+                                var pendingDyDp = 0f
+                                var totalDxDp = 0f
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
-                                    if (change == null || !change.pressed) {
+                                    if (change == null) {
                                         miniPressPhysics.pointerUp()
-                                        val hit = change != null &&
-                                            change.position.x in -12f..(size.width + 12f) &&
-                                            change.position.y in -12f..(size.height + 12f)
-                                        if (hit && change.changedToUp()) {
-                                            currentOnOpenNowPlaying()
+                                        miniDragPhysics.cancel()
+                                        runningTicker = true
+                                        break
+                                    }
+                                    if (!change.pressed) {
+                                        val endedNormally = change.changedToUp()
+                                        miniPressPhysics.pointerUp()
+                                        runningTicker = true
+                                        if (dragStarted && endedNormally) {
+                                            when (miniDragPhysics.release()) {
+                                                MiniPlayerDragAction.OPEN_NOW_PLAYING -> currentOnOpenNowPlaying()
+                                                MiniPlayerDragAction.DISMISS_MINI_PLAYER -> {
+                                                    dismissMiniPlayerAfterReturnSongId = currentMiniPlayerSongId
+                                                }
+                                                MiniPlayerDragAction.NONE -> Unit
+                                            }
+                                        } else {
+                                            miniDragPhysics.cancel()
+                                            val hit = change.position.x in -12f..(size.width + 12f) &&
+                                                change.position.y in -12f..(size.height + 12f)
+                                            if (!dragStarted && !horizontalDominant && hit && endedNormally) {
+                                                currentOnOpenNowPlaying()
+                                            }
                                         }
                                         break
+                                    }
+
+                                    val dxDp = (change.position.x - change.previousPosition.x) / d
+                                    val dyDp = (change.position.y - change.previousPosition.y) / d
+                                    totalDxDp += dxDp
+                                    miniPressPhysics.pointerMove(
+                                        change.position.x.toDouble() / d,
+                                        change.position.y.toDouble() / d,
+                                    )
+                                    if (!dragStarted) {
+                                        pendingDyDp += dyDp
+                                        val passedSlop = abs(pendingDyDp) >= MINI_PLAYER_DRAG_TOUCH_SLOP_DP
+                                        val verticalDominates = abs(pendingDyDp) >= abs(totalDxDp)
+                                        if (!horizontalDominant && passedSlop && verticalDominates) {
+                                            dragStarted = true
+                                            miniDragPhysics.begin()
+                                            miniDragPhysics.dragBy(pendingDyDp.toDouble())
+                                            runningTicker = true
+                                            change.consume()
+                                        } else if (
+                                            abs(totalDxDp) >= MINI_PLAYER_DRAG_TOUCH_SLOP_DP &&
+                                            abs(totalDxDp) > abs(pendingDyDp)
+                                        ) {
+                                            horizontalDominant = true
+                                        }
                                     } else {
-                                        miniPressPhysics.pointerMove(
-                                            change.position.x.toDouble() / d,
-                                            change.position.y.toDouble() / d,
-                                        )
+                                        miniDragPhysics.dragBy(dyDp.toDouble())
+                                        runningTicker = true
+                                        change.consume()
                                     }
                                 }
                             }
@@ -694,7 +755,8 @@ fun FloatingGlassDock(
                                 isDark = isDark,
                                 reduceTransparency = reduceTransparency,
                                 isForeground = isForeground,
-                                backdropSource = hosts.contentView,
+                                // The icon-only ComposeView is transparent off-glyph; use the existing shared scene source.
+                                backdropSource = backdrop?.backdropView,
                             )
                             droplet.visibility = View.VISIBLE
                             droplet.translationX = lensRectDp.left * pxPerDp

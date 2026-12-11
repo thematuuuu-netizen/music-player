@@ -168,15 +168,15 @@ Scope is the new A–I report in the user's 2026-12-11 fix-round prompt. Causes 
 
 ### F. Tab-bar selection lens is opaque black
 
-**Observed:** The selection is a solid black pill without the former clear refraction; black glyphs disappear beneath it in light mode. **Cause status:** inspect the current selection draw/material path; the exact line responsible is not yet attributed.
+**Observed:** The selection is a solid black pill without the former clear refraction; black glyphs disappear beneath it in light mode. **Source diagnosis:** the QWEA0 `CLEAR` droplet's `backdropSource` was the icon-only `ComposeView`, whose off-glyph area is transparent; QWEA0 documents that a specified source is captured as that view's drawing content. The lens therefore lacked the real page pixels behind it and could sample transparent/empty content. The device's black output is not independently reproduced here.
 
-**Prevention/guard:** Restore only the selection-lens material to the clear liquidum-style lens over the unchanged matte base, with crisp icons on top and refraction localized to the rim. Keep the QWEA0 capsule values unchanged. Do not alter `droplet`, `lensRectDp`, tab-selection animation, or physics in the protected dock/physics/optics files. Add source/geometry checks for a clear lens and protected-motion diffs; visual refraction needs device validation over detailed content.
+**Prevention/guard:** Keep the current QWEA0 `CLEAR` material and all tint/refraction/blur values unchanged; point the existing droplet at `GlassBackdropState.backdropView`, the already-shared full scene source, rather than the transparent icon-only view. This adds no glass view, blur, or capture; `TabBarPhysics` and `LiquidumOptics` remain untouched. Source regression checks guard the shared source and clear material. Actual light/dark refraction and icon clarity still require POCO X6 Pro inspection over detailed content.
 
 ### G. Mini-player drag jitter
 
-**Observed:** Vertical capsule dragging is reported as too fast, erratic, and jittery. **Cause status:** gesture/spring state flow has not yet been traced; avoid assigning a cause without it.
+**Observed:** Vertical capsule dragging is reported as too fast, erratic, and jittery. **Source diagnosis:** the mini-player pointer handler previously treated all movement as press drift and only opened Now Playing on release; it had no vertical drag state, bounded displacement, direction decision, or return spring.
 
-**Prevention/guard:** Use one bounded drag displacement, damp pointer velocity, and spring to the exact rest slot with no travel beyond the slot; position follows finger monotonically during the drag. Up opens Now Playing, down dismisses it, and a short drag returns. Add a deterministic regression asserting monotonic samples and settle within `<300ms`, with no hidden-screen or idle ticker.
+**Prevention/guard:** `MiniPlayerDragPhysics` owns one damped `0.72`-follow offset bounded to `±48dp`; upward/downward actions trigger at `24dp`, and short drags simply return. A critically/overdamped `GlassSpring` (`response=0.12s`, damping `1.15`, tolerance `0.05dp`) returns monotonically to the exact slot, source-model test settles within `<300ms`; the ticker is shared with the existing dock spring loop and stops at rest. Up opens Now Playing; down dismisses the mini-player for the current song; a new/cleared track restores it. Selection animation/physics are not modified. Finger feel, tap conflicts, and the full route transition still require phone verification.
 
 ### H. Songs-list edge overscroll tears
 

@@ -160,7 +160,11 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
 
 ### Phase 4 — selection-lens material + mini-player drag
 
-- [ ] Pending; protected selection animation/physics must remain unchanged.
+- [x] Selection-lens source correction: the existing QWEA0 `CLEAR` droplet was sampling the icon-only transparent child ComposeView, not the page; it now samples the existing `GlassBackdropState.backdropView` shared scene. This keeps the `CLEAR` material, tint/refraction/blur parameters, one-capture architecture, and `TabBarPhysics`/`LiquidumOptics` unchanged; no extra blur or glass surface was added. `MiniPlayerDragPhysicsTest` checks the source/material contract.
+- [x] Mini-player vertical gesture: added isolated `MiniPlayerDragPhysics` with a `0.72` damped follow, strict ±48dp bounds, ±24dp direction threshold, and overdamped return spring (`0.12s`, `1.15`, `0.05dp`). Pointer motion is bounded; up opens Now Playing, down dismisses only the current track's mini-player, and short/cancelled drags spring back. Return spring settles monotonically in 17/60Hz frames (`0.283s`) and the existing dock ticker stops when all motions settle. New track/clear resets dismissal. Tab selection geometry, animation, and physics remain untouched.
+- [x] Added `design/src/test/kotlin/com/spike/glass/design/MiniPlayerDragPhysicsTest.kt` for monotonicity, bounds, damped follow, route direction, cancellation, `<300ms` return and zero-at-rest ticker; source checks cover the shared clear-lens source and unchanged QWEA droplet settings.
+- [x] `scripts/check-pitfalls.sh 4`: `check-pitfalls: OK (phase 4, 20 checks)`; `git diff --check` passed; protected `Qwea0GlassHost.kt`, `TabBarPhysics.kt`, `LiquidumOptics.kt`, and `MiniPlayerVisibilityPhysics.kt` diff audit was empty. Source checks and 60Hz analytical spring model passed (17 frames / `0.283s`; model is not device timing evidence). Local Gradle/JDK absent.
+- [ ] POCO X6 Pro validation: clear refraction/visible crisp glyphs on detailed light/dark content; mini-player drag thresholds, tap/control interaction, dismissal/reopen on track change, and overall feel. No visual acceptance claimed.
 
 ### Phase 5 — Songs overscroll + cover-glass inset edge
 
