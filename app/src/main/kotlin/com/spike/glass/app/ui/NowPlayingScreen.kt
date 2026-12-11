@@ -118,7 +118,12 @@ private const val NP_PAUSE_EASE_MS = 450
 
 /** `§4`: eases one gradient palette colour toward dark monochrome as the pause factor rises. */
 private fun Color.pauseAdjusted(factor: Float): Color =
-    if (factor <= 0f) this else Color(PauseColorMath.monoDarkenArgb(toArgb(), factor))
+    if (factor <= 0f) {
+        this
+    } else {
+        // toArgb() is Int; the math is Long ARGB — normalize and come back via Color(Int).
+        Color(PauseColorMath.monoDarkenArgb(toArgb().toLong() and 0xFFFFFFFFL, factor).toInt())
+    }
 
 enum class NowPlayingSheet {
     NONE,
