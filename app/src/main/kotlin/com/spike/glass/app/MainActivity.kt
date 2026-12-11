@@ -53,6 +53,7 @@ import com.spike.glass.app.glass.FloatingGlassDock
 import com.spike.glass.app.glass.GlassBackdropState
 import com.spike.glass.app.glass.GlassThemeEnv
 import com.spike.glass.app.glass.HaloFrameStepper
+import com.spike.glass.app.glass.HaloRenderDebug
 import com.spike.glass.app.glass.HardwareShaderHost
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
@@ -201,6 +202,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Capture failures before Activity, Compose, or shader initialization (`KNOWN-BUGS.md` §1).
         CrashCapture.install(this)
+        // §24 flicker instrumentation: counters run only in debuggable builds, never in release.
+        HaloRenderDebug.debuggable =
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 

@@ -453,8 +453,7 @@ fun FloatingGlassDock(
                         },
                         update = { glassView ->
                             miniGlassRef = glassView
-                            Qwea0GlassConfigs.applyRegularCapsule(
-                                view = glassView,
+                            val cfg = Qwea0GlassConfigs.configKey(
                                 shortSidePx = capsuleHeightPx,
                                 isDark = isDark,
                                 reduceTransparency = reduceTransparency,
@@ -462,12 +461,24 @@ fun FloatingGlassDock(
                                 isDynamic = isDynamic,
                                 backdropSource = backdrop?.backdropView,
                             )
+                            if (glassView.appliedConfigKey != cfg) {
+                                glassView.appliedConfigKey = cfg
+                                Qwea0GlassConfigs.applyRegularCapsule(
+                                    view = glassView,
+                                    shortSidePx = capsuleHeightPx,
+                                    isDark = isDark,
+                                    reduceTransparency = reduceTransparency,
+                                    isForeground = isForeground,
+                                    isDynamic = isDynamic,
+                                    backdropSource = backdrop?.backdropView,
+                                )
+                                glassView.invalidate()
+                            }
                             glassView.scaleX = totalSx
                             glassView.scaleY = totalSy
                             glassView.translationX = pressDx
                             glassView.translationY = pressDy
                             glassView.alpha = miniAlpha
-                            glassView.invalidate()
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -663,8 +674,7 @@ fun FloatingGlassDock(
                     },
                     update = { rootGlass ->
                         val hosts = tabHostViews ?: return@AndroidView
-                        Qwea0GlassConfigs.applyRegularCapsule(
-                            view = rootGlass,
+                        val cfg = Qwea0GlassConfigs.configKey(
                             shortSidePx = capsuleHeightPx,
                             isDark = isDark,
                             reduceTransparency = reduceTransparency,
@@ -672,11 +682,23 @@ fun FloatingGlassDock(
                             isDynamic = isDynamic,
                             backdropSource = backdrop?.backdropView,
                         )
+                        if (rootGlass.appliedConfigKey != cfg) {
+                            rootGlass.appliedConfigKey = cfg
+                            Qwea0GlassConfigs.applyRegularCapsule(
+                                view = rootGlass,
+                                shortSidePx = capsuleHeightPx,
+                                isDark = isDark,
+                                reduceTransparency = reduceTransparency,
+                                isForeground = isForeground,
+                                isDynamic = isDynamic,
+                                backdropSource = backdrop?.backdropView,
+                            )
+                            rootGlass.invalidate()
+                        }
                         rootGlass.scaleX = platterSx
                         rootGlass.scaleY = platterSy
                         rootGlass.translationX = platterDx
                         rootGlass.translationY = platterDy
-                        rootGlass.invalidate()
 
                         val droplet = hosts.dropletGlass
                         if (lift > 0.001f && dockWidthPx > 0) {

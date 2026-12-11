@@ -533,8 +533,7 @@ fun NowPlayingGlassOverlay(
                 },
                 update = { glassView ->
                     npCapsuleGlassRef = glassView
-                    Qwea0GlassConfigs.applyRegularCapsule(
-                        view = glassView,
+                    val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = capsuleHeightPx.toFloat().coerceAtLeast(120f),
                         isDark = isDark,
                         reduceTransparency = reduceTransparency,
@@ -542,12 +541,24 @@ fun NowPlayingGlassOverlay(
                         isDynamic = backdrop?.isDynamicActive ?: false,
                         backdropSource = backdrop?.backdropView,
                     )
-                    glassView.cornerRadius = 28f * pxPerDp
+                    if (glassView.appliedConfigKey != cfg) {
+                        glassView.appliedConfigKey = cfg
+                        Qwea0GlassConfigs.applyRegularCapsule(
+                            view = glassView,
+                            shortSidePx = capsuleHeightPx.toFloat().coerceAtLeast(120f),
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = backdrop?.isForeground ?: true,
+                            isDynamic = backdrop?.isDynamicActive ?: false,
+                            backdropSource = backdrop?.backdropView,
+                        )
+                        glassView.cornerRadius = 28f * pxPerDp
+                        glassView.invalidate()
+                    }
                     glassView.scaleX = pressSx
                     glassView.scaleY = pressSy
                     glassView.translationX = pressDx
                     glassView.translationY = pressDy
-                    glassView.invalidate()
                 },
                 modifier = Modifier.matchParentSize(),
             )

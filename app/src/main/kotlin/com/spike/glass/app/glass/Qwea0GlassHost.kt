@@ -23,6 +23,15 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
 
     var suppressIdleLuminancePolling: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
+    /**
+     * `KNOWN-BUGS.md` §24: Compose `update` blocks run on every recomposition; re-applying an
+     * unchanged QWEA0 config and force-invalidating would multiply the glass backdrop-capture
+     * passes (each pass live-draws the shared backdrop). Callers gate apply+invalidate on a
+     * config key change; same-key re-application is a provable no-op because every QWEA0 setter
+     * is same-value idempotent and only invalidates on real change.
+     */
+    var appliedConfigKey: Int = Int.MIN_VALUE
+
     init {
         isClickable = false
         isFocusable = false
@@ -47,6 +56,24 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
 }
 
 object Qwea0GlassConfigs {
+
+    /** Stable key over every parameter that affects a glass config application (§24 gate). */
+    fun configKey(
+        shortSidePx: Float,
+        isDark: Boolean,
+        reduceTransparency: Boolean,
+        isForeground: Boolean,
+        isDynamic: Boolean,
+        backdropSource: View?,
+    ): Int {
+        var key = shortSidePx.toBits()
+        key = key * 31 + if (isDark) 1 else 0
+        key = key * 31 + if (reduceTransparency) 1 else 0
+        key = key * 31 + if (isForeground) 1 else 0
+        key = key * 31 + if (isDynamic) 1 else 0
+        key = key * 31 + System.identityHashCode(backdropSource)
+        return key
+    }
 
     /**
      * Configures a `REGULAR` QWEA0 glass capsule (Tab Bar, Mini-Player, Now Playing capsule) with

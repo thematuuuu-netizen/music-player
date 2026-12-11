@@ -204,8 +204,7 @@ fun LiquidumGlassButton(
                 },
                 update = { glassView ->
                     glassViewRef = glassView
-                    Qwea0GlassConfigs.applyClearButton(
-                        view = glassView,
+                    val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = shortSidePx,
                         isDark = isDark,
                         reduceTransparency = reduceTransparency,
@@ -213,12 +212,24 @@ fun LiquidumGlassButton(
                         isDynamic = backdrop?.isDynamicActive ?: false,
                         backdropSource = backdrop?.backdropView,
                     )
+                    if (glassView.appliedConfigKey != cfg) {
+                        glassView.appliedConfigKey = cfg
+                        Qwea0GlassConfigs.applyClearButton(
+                            view = glassView,
+                            shortSidePx = shortSidePx,
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = backdrop?.isForeground ?: true,
+                            isDynamic = backdrop?.isDynamicActive ?: false,
+                            backdropSource = backdrop?.backdropView,
+                        )
+                        glassView.invalidate()
+                    }
                     glassView.scaleX = sX
                     glassView.scaleY = sY
                     glassView.translationX = driftXPx
                     glassView.translationY = driftYPx
                     glassView.alpha = viewAlpha
-                    glassView.invalidate()
                 },
                 modifier = Modifier.fillMaxSize(),
             )
