@@ -78,6 +78,8 @@ import com.spike.glass.app.ui.SearchOverlayPanel
 import com.spike.glass.app.ui.SongMoreActionsSheet
 import com.spike.glass.app.ui.TopRightPersistentChrome
 import com.spike.glass.design.optics.GlassAppearance
+import com.spike.glass.design.permission.AudioPermissionAction
+import com.spike.glass.design.permission.AudioPermissionFlow
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.physics.PlaybackUiState
@@ -107,7 +109,7 @@ private class MusicPlayerAppState(
     var rescanNonce by mutableIntStateOf(0)
     var localSnapshot by mutableStateOf<LocalLibrarySnapshot?>(null)
     var hasCompletedInitialLocalScan by mutableStateOf(!initialPermission)
-    var showAudioRationale by mutableStateOf(!initialPermission && !initialSettings.hasRequestedAudioPermission)
+    var showAudioRationale by mutableStateOf(!initialPermission && !initialSettings.hasDismissedAudioRationale)
 
     var selectedTab by mutableStateOf(GlassTab.HOME)
     var detailRoute by mutableStateOf<DetailRoute>(DetailRoute.None)
@@ -292,18 +294,26 @@ class MainActivity : ComponentActivity() {
         val requestPermissionFromBanner: () -> Unit = {
             val perm = LocalMusicRepository.requiredAudioPermission()
             val grantedNow = LocalMusicRepository.hasAudioPermission(this)
-            if (grantedNow) {
-                state.hasAudioPermission = true
-                state.hasCompletedInitialLocalScan = false
-                state.rescanNonce++
-            } else {
-                val canShowSystemPrompt = !state.settings.hasRequestedAudioPermission ||
-                    ActivityCompat.shouldShowRequestPermissionRationale(this, perm)
-                if (canShowSystemPrompt) {
+            when (
+                AudioPermissionFlow.action(
+                    permissionGranted = grantedNow,
+                    hasRequestedBefore = state.settings.hasRequestedAudioPermission,
+                    shouldShowSystemRationale = ActivityCompat.shouldShowRequestPermissionRationale(this, perm),
+                )
+            ) {
+                AudioPermissionAction.ALREADY_GRANTED -> {
+                    state.hasAudioPermission = true
+                    state.showAudioRationale = false
+                    state.hasCompletedInitialLocalScan = false
+                    state.rescanNonce++
+                }
+                AudioPermissionAction.REQUEST_SYSTEM_DIALOG -> {
+                    // Persist only an actual system-dialog attempt; dismissing our explanation is separate.
                     prefsStore.setHasRequestedAudioPermission(true)
                     state.settings = state.settings.copy(hasRequestedAudioPermission = true)
                     audioPermissionLauncher.launch(perm)
-                } else {
+                }
+                AudioPermissionAction.OPEN_APP_SETTINGS -> {
                     runCatching {
                         startActivity(
                             Intent(
@@ -823,8 +833,8 @@ private fun ModalOverlayLayer(
         when {
             state.showAudioRationale -> {
                 state.showAudioRationale = false
-                state.prefsStore.setHasRequestedAudioPermission(true)
-                state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+                state.prefsStore.setHasDismissedAudioRationale(true)
+                state.settings = state.settings.copy(hasDismissedAudioRationale = true)
             }
             state.audioSettingsModalOpen -> state.audioSettingsModalOpen = false
             state.nowPlayingSheet != NowPlayingSheet.NONE -> state.nowPlayingSheet = NowPlayingSheet.NONE
@@ -1121,14 +1131,14 @@ private fun ModalOverlayLayer(
                     tokens = tokens,
                     onContinue = {
                         state.showAudioRationale = false
-                        state.prefsStore.setHasRequestedAudioPermission(true)
-                        state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+                        state.prefsStore.setHasDismissedAudioRationale(true)
+                        state.settings = state.settings.copy(hasDismissedAudioRationale = true)
                         onGrantAudioPermission()
                     },
                     onNotNow = {
                         state.showAudioRationale = false
-                        state.prefsStore.setHasRequestedAudioPermission(true)
-                        state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+                        state.prefsStore.setHasDismissedAudioRationale(true)
+                        state.settings = state.settings.copy(hasDismissedAudioRationale = true)
                     },
                 )
             }

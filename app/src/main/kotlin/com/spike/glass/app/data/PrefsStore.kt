@@ -30,6 +30,7 @@ data class AppSettingsState(
     val songTitleOverrides: Map<Int, String> = emptyMap(),
     val songArtistOverrides: Map<Int, String> = emptyMap(),
     val hasRequestedAudioPermission: Boolean = false,
+    val hasDismissedAudioRationale: Boolean = false,
 ) {
     companion object {
         val DEFAULT_FAVORITE_IDS: Set<Int> = setOf(3, 9, 16, 22, 30)
@@ -125,6 +126,11 @@ class PrefsStore(context: Context) {
             songTitleOverrides = titleOverrides,
             songArtistOverrides = artistOverrides,
             hasRequestedAudioPermission = prefs.getBoolean(KEY_AUDIO_PERMISSION_REQUESTED, false),
+            // Preserve existing installs where the old flag also recorded rationale dismissal.
+            hasDismissedAudioRationale = prefs.getBoolean(
+                KEY_AUDIO_RATIONALE_DISMISSED,
+                prefs.getBoolean(KEY_AUDIO_PERMISSION_REQUESTED, false),
+            ),
         )
     }
 
@@ -213,6 +219,10 @@ class PrefsStore(context: Context) {
         prefs.edit().putBoolean(KEY_AUDIO_PERMISSION_REQUESTED, requested).apply()
     }
 
+    fun setHasDismissedAudioRationale(dismissed: Boolean) {
+        prefs.edit().putBoolean(KEY_AUDIO_RATIONALE_DISMISSED, dismissed).apply()
+    }
+
     private fun encodeStringMap(map: Map<Int, String>): String =
         map.entries.joinToString("\n") { (k, v) ->
             val encoded = java.net.URLEncoder.encode(v, "UTF-8")
@@ -285,5 +295,6 @@ class PrefsStore(context: Context) {
         private const val KEY_TITLE_OVERRIDES = "song_title_overrides"
         private const val KEY_ARTIST_OVERRIDES = "song_artist_overrides"
         private const val KEY_AUDIO_PERMISSION_REQUESTED = "audio_permission_requested"
+        private const val KEY_AUDIO_RATIONALE_DISMISSED = "audio_rationale_dismissed"
     }
 }

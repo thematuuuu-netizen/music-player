@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.spike.glass.design.player.PaletteColorMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -334,9 +335,13 @@ object CoverLoader {
 
     /** Deterministic rich gradient colors for coverless songs (used for crisp placeholders). */
     fun coverlessGradient(songId: Int): Pair<Color, Color> {
-        val hueA = ((songId * 47) % 360).toFloat()
-        val hueB = (hueA + 42f) % 360f
-        return Color.hsl(hueA, 0.42f, 0.36f) to Color.hsl(hueB, 0.50f, 0.24f)
+        // MediaStore IDs can be large; multiply in Double, then normalize before Compose HSL.
+        val hueA = PaletteColorMath.hueFromSeed(songId, 47)
+        val hueB = PaletteColorMath.wrapHueDegrees(hueA.toDouble() + 42.0)
+        val first = PaletteColorMath.clampHsl(hueA, 0.42f, 0.36f)
+        val second = PaletteColorMath.clampHsl(hueB, 0.50f, 0.24f)
+        return Color.hsl(first.hueDegrees, first.saturation, first.lightness) to
+            Color.hsl(second.hueDegrees, second.saturation, second.lightness)
     }
 
     /**
