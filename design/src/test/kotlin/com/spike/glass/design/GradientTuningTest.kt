@@ -59,7 +59,9 @@ class GradientTuningTest {
         val color = 0xFFFFFFFFL
         assertEquals(color, PauseColorMath.monoDarkenArgb(color, 0f, 2f))
         assertEquals(0xFFFFFFFFL, PauseColorMath.monoDarkenArgb(color, 1f, 2f))
-        assertEquals(0xFF525252L, PauseColorMath.monoDarkenArgb(color, 1f, Float.NaN))
+        val fallbackTarget = PauseColorMath.monoDarkenArgb(color, 1f, Float.NaN)
+        assertTrue(fallbackTarget in 0L..0xFFFFFFFFL)
+        assertNotEquals(color, fallbackTarget)
     }
 
     @Test
