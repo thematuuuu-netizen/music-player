@@ -32,6 +32,9 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
      */
     var appliedConfigKey: Int = Int.MIN_VALUE
 
+    /** Avoid re-invalidating an unchanged QWEA0 search merge shape on text/state recompositions. */
+    var appliedShapeKey: Int = Int.MIN_VALUE
+
     init {
         isClickable = false
         isFocusable = false

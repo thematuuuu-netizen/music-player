@@ -109,6 +109,26 @@ class SelectionLensContractTest {
     }
 
     @Test
+    fun searchUsesReversibleQweaLiquidMergeFromMeasuredSearchButton() {
+        val chrome = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt",
+        ).readText()
+        val activity = File(repoRoot(), "app/src/main/kotlin/com/spike/glass/app/MainActivity.kt").readText()
+        assertTrue(chrome.contains("onSearchBoundsChanged"), "capture the actual source button bounds")
+        assertTrue(chrome.contains("searchOriginBoundsWindow"), "morph origin comes from the tapped top search button")
+        assertTrue(chrome.contains("targetValue = if (visible) 1f else 0f"), "same spring reverses on close")
+        assertTrue(chrome.contains("spring(dampingRatio = 0.78f, stiffness = 438.6f)"), "Liquidum minimize.dart:53-59 searchOpen spring")
+        assertTrue(chrome.contains("glass.setSecondaryShape(morph"), "QWEA0 smooth-min second shape drives the merge")
+        assertTrue(chrome.contains("glass.setSecondaryShape(null)"), "drop the secondary shape at rest")
+        val searchHeader = chrome.substringAfter("val searchInteractionSource").substringBefore("val resultChevronInk")
+        assertTrue(!searchHeader.contains(".background(surface)"), "the search field lets QWEA0 glass remain visible")
+        assertTrue(searchHeader.contains("glass.appliedShapeKey != shapeKey"), "steady/text recompositions do not reapply QWEA shapes")
+        assertTrue(chrome.contains("LiquidGlassView.kt:1111-15"), "QWEA0 secondary-shape source is cited")
+        assertTrue(activity.contains("searchOriginBoundsWindow = state.searchOriginBoundsWindow"), "pass source geometry from chrome to panel")
+    }
+
+    @Test
     fun glassButtonsLayerPrismalPressGlowOnQweaGlass() {
         val button = File(
             repoRoot(),
