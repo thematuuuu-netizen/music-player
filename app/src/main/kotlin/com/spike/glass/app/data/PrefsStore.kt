@@ -3,6 +3,7 @@ package com.spike.glass.app.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.spike.glass.design.player.PlaybackRateMath
+import com.spike.glass.design.player.GradientTuningSettings
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AccentPalette
 import com.spike.glass.design.tokens.AppFontChoice
@@ -32,6 +33,7 @@ data class AppSettingsState(
     val songArtistOverrides: Map<Int, String> = emptyMap(),
     val hasRequestedAudioPermission: Boolean = false,
     val hasDismissedAudioRationale: Boolean = false,
+    val gradientTuning: GradientTuningSettings = GradientTuningSettings(),
 ) {
     companion object {
         val DEFAULT_FAVORITE_IDS: Set<Int> = setOf(3, 9, 16, 22, 30)
@@ -132,6 +134,8 @@ class PrefsStore(context: Context) {
                 KEY_AUDIO_RATIONALE_DISMISSED,
                 prefs.getBoolean(KEY_AUDIO_PERMISSION_REQUESTED, false),
             ),
+            gradientTuning = GradientTuningSettings.decode(prefs.getString(KEY_GRADIENT_TUNING, null)),
+
         )
     }
 
@@ -193,6 +197,10 @@ class PrefsStore(context: Context) {
 
     fun setLyricsAnimStyle(styleId: String) {
         prefs.edit().putString(KEY_LYRICS_ANIM, styleId).apply()
+    }
+
+    fun setGradientTuning(tuning: GradientTuningSettings) {
+        prefs.edit().putString(KEY_GRADIENT_TUNING, tuning.sanitized().encode()).apply()
     }
 
     fun setFavorites(ids: Set<Int>) {
@@ -276,6 +284,7 @@ class PrefsStore(context: Context) {
         private const val PREFS_NAME = "glass_spike_prefs"
         private const val CURRENT_SCHEMA_VERSION = 2
         private const val KEY_SCHEMA_VERSION = "schema_version"
+        private const val KEY_GRADIENT_TUNING = "gradient_tuning_v1"
         private const val KEY_SHOW_TAB_LABELS = "show_tab_labels"
         private const val KEY_DARK_MODE = "dark_mode_override"
         private const val KEY_REDUCE_TRANSPARENCY = "reduce_transparency"

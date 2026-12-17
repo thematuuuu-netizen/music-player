@@ -80,6 +80,7 @@ import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.ui.LocalAppFontFamily
+import com.spike.glass.design.player.HaloGradientTuning
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.MiniPlayerVisibilityPhysics
@@ -148,6 +149,7 @@ fun FloatingGlassDock(
     onOpenNowPlaying: () -> Unit,
     onMiniPlayerBoundsChanged: (Rect) -> Unit,
     onBottomInsetDpChanged: (Float) -> Unit,
+    miniPlayerHaloTuning: HaloGradientTuning = HaloGradientTuning(),
     modifier: Modifier = Modifier,
 ) {
     val backdrop = LocalGlassBackdrop.current
@@ -521,6 +523,7 @@ fun FloatingGlassDock(
                                     brightness = miniPlayer.haloBrightness,
                                     bassLift = miniPlayer.haloBassLift,
                                     reduceMotion = reduceMotion,
+                                    tuning = miniPlayerHaloTuning,
                                     maxBufferPx = 128,
                                     modifier = Modifier.fillMaxSize(),
                                 )

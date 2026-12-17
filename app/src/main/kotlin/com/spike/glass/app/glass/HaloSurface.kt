@@ -19,6 +19,7 @@ import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.design.glass.ShaderRenderMode
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.player.PauseColorMath
+import com.spike.glass.design.player.HaloGradientTuning
 import com.spike.glass.design.tokens.HaloConfig
 import kotlin.math.ceil
 import kotlin.math.min
@@ -35,42 +36,50 @@ private class HaloBrushCache {
     private var baseKeyW = -1f
     private var baseKeyH = -1f
     private var baseKeyF = -1f
+    private var baseKeyP = -1f
+    private var baseKeyConfig: HaloConfig? = null
     private var baseBrush: Brush? = null
     private var fullKeyW = -1f
     private var fullKeyH = -1f
     private var fullKeyF = -1f
+    private var fullKeyP = -1f
+    private var fullKeyConfig: HaloConfig? = null
     private var fullBrush: Brush? = null
 
-    private fun gradient(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float): Brush =
+    private fun gradient(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float, pausedBrightness: Float): Brush =
         Brush.radialGradient(
             colors = listOf(
-                Color(PauseColorMath.monoDarkenArgb(haloCfg.color0Argb, pauseFactor)),
-                Color(PauseColorMath.monoDarkenArgb(haloCfg.color1Argb, pauseFactor)),
-                Color(PauseColorMath.monoDarkenArgb(haloCfg.color2Argb, pauseFactor)),
+                Color(PauseColorMath.monoDarkenArgb(haloCfg.color0Argb, pauseFactor, pausedBrightness)),
+                Color(PauseColorMath.monoDarkenArgb(haloCfg.color1Argb, pauseFactor, pausedBrightness)),
+                Color(PauseColorMath.monoDarkenArgb(haloCfg.color2Argb, pauseFactor, pausedBrightness)),
             ),
             center = Offset(w * 0.28f, h * 0.36f),
             radius = maxOf(w, h) * 0.95f,
         )
 
-    fun baseBrush(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float): Brush {
+    fun baseBrush(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float, pausedBrightness: Float): Brush {
         val cached = baseBrush
-        if (cached != null && baseKeyW == w && baseKeyH == h && baseKeyF == pauseFactor) return cached
-        val fresh = gradient(w, h, haloCfg, pauseFactor)
+        if (cached != null && baseKeyW == w && baseKeyH == h && baseKeyF == pauseFactor && baseKeyP == pausedBrightness && baseKeyConfig == haloCfg) return cached
+        val fresh = gradient(w, h, haloCfg, pauseFactor, pausedBrightness)
         baseBrush = fresh
         baseKeyW = w
         baseKeyH = h
         baseKeyF = pauseFactor
+        baseKeyP = pausedBrightness
+        baseKeyConfig = haloCfg
         return fresh
     }
 
-    fun fullBrush(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float): Brush {
+    fun fullBrush(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float, pausedBrightness: Float): Brush {
         val cached = fullBrush
-        if (cached != null && fullKeyW == w && fullKeyH == h && fullKeyF == pauseFactor) return cached
-        val fresh = gradient(w, h, haloCfg, pauseFactor)
+        if (cached != null && fullKeyW == w && fullKeyH == h && fullKeyF == pauseFactor && fullKeyP == pausedBrightness && fullKeyConfig == haloCfg) return cached
+        val fresh = gradient(w, h, haloCfg, pauseFactor, pausedBrightness)
         fullBrush = fresh
         fullKeyW = w
         fullKeyH = h
         fullKeyF = pauseFactor
+        fullKeyP = pausedBrightness
+        fullKeyConfig = haloCfg
         return fresh
     }
 }
@@ -131,11 +140,13 @@ fun AnimatedHaloSurface(
     bassLift: Float,
     reduceMotion: Boolean,
     pauseFactor: Float = 0f,
+    tuning: HaloGradientTuning = HaloGradientTuning(),
     modifier: Modifier = Modifier,
     maxBufferPx: Int = 128,
 ) {
     val backdrop = LocalGlassBackdrop.current
-    val haloCfg = remember { HaloConfig() }
+    val haloCfg = remember(tuning) { tuning.toHaloConfig() }
+    val safeTuning = remember(tuning) { tuning.sanitized() }
     val haloBaseLayer = rememberGraphicsLayer()
     val haloEffectLayer = rememberGraphicsLayer()
     val uniforms = remember { HaloUniforms() }
@@ -163,13 +174,13 @@ fun AnimatedHaloSurface(
             haloBaseLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
                 // Matte gradient base — never a black rect (§24): if this layer is ever drawn
                 // without its RenderEffect, it must show the matte look, not a black frame.
-                drawRect(brush = brushCache.baseBrush(haloW.toFloat(), haloH.toFloat(), haloCfg, pauseFactor))
+                drawRect(brush = brushCache.baseBrush(haloW.toFloat(), haloH.toFloat(), haloCfg, pauseFactor, safeTuning.pausedBrightness))
             }
             uniforms.widthPx = haloW.toFloat()
             uniforms.heightPx = haloH.toFloat()
-            uniforms.color0Argb = PauseColorMath.monoDarkenArgb(haloCfg.color0Argb, pauseFactor)
-            uniforms.color1Argb = PauseColorMath.monoDarkenArgb(haloCfg.color1Argb, pauseFactor)
-            uniforms.color2Argb = PauseColorMath.monoDarkenArgb(haloCfg.color2Argb, pauseFactor)
+            uniforms.color0Argb = PauseColorMath.monoDarkenArgb(haloCfg.color0Argb, pauseFactor, safeTuning.pausedBrightness)
+            uniforms.color1Argb = PauseColorMath.monoDarkenArgb(haloCfg.color1Argb, pauseFactor, safeTuning.pausedBrightness)
+            uniforms.color2Argb = PauseColorMath.monoDarkenArgb(haloCfg.color2Argb, pauseFactor, safeTuning.pausedBrightness)
             uniforms.uStrength = haloCfg.uStrength
             uniforms.uDensity = haloCfg.uDensity
             uniforms.phase = phase
@@ -178,10 +189,10 @@ fun AnimatedHaloSurface(
             uniforms.fovDeg = haloCfg.fovDeg
             uniforms.posX = haloCfg.positionX
             uniforms.rotZDeg = haloCfg.rotationZDeg
-            uniforms.brightness = if (reduceMotion) haloCfg.brightness else brightness
-            uniforms.grainAmt = 0.032f
-            uniforms.envAmt = 0.28f
-            uniforms.bassLift = if (reduceMotion) 0f else bassLift
+            uniforms.brightness = if (reduceMotion) haloCfg.brightness else brightness * (safeTuning.brightness / HaloConfig().brightness)
+            uniforms.grainAmt = safeTuning.grainAmount
+            uniforms.envAmt = safeTuning.environmentAmount
+            uniforms.bassLift = if (reduceMotion) 0f else bassLift * safeTuning.bassLiftGain
 
             val (mode, fx) = backdrop.shaderHost.buildHaloEffect(
                 surfaceKey = surfaceKey,
@@ -209,7 +220,7 @@ fun AnimatedHaloSurface(
             // Matte fallback draws its gradient directly and MUST NOT mutate haloEffectLayer:
             // nulling the shared effect here would expose the recorded base content to every
             // already-recorded drawLayer reference from earlier passes (§24).
-            drawRect(brush = brushCache.fullBrush(size.width, size.height, haloCfg, pauseFactor))
+            drawRect(brush = brushCache.fullBrush(size.width, size.height, haloCfg, pauseFactor, safeTuning.pausedBrightness))
         }
         HaloRenderDebug.onDrawPass(shaderUsed)
     }

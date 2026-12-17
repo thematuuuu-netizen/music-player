@@ -28,11 +28,13 @@ object PauseColorMath {
      * Alpha is preserved; finite `factor` is clamped to `[0, 1]`, non-finite input is identity;
      * the mapping is monotonic per channel.
      */
-    fun monoDarkenArgb(argb: Long, factor: Float): Long {
+    fun monoDarkenArgb(argb: Long, factor: Float): Long = monoDarkenArgb(argb, factor, PAUSED_BRIGHTNESS)
+
+    fun monoDarkenArgb(argb: Long, factor: Float, pausedBrightness: Float): Long {
         val f = if (factor.isFinite()) factor.coerceIn(0f, 1f) else 0f
         if (f <= 0f) return argb
+        val target = luma(argb) * (if (pausedBrightness.isFinite()) pausedBrightness.coerceIn(0f, 1f) else PAUSED_BRIGHTNESS)
         val a = (argb shr 24) and 0xFF
-        val target = luma(argb) * PAUSED_BRIGHTNESS
         val r0 = ((argb shr 16) and 0xFF) / 255f
         val g0 = ((argb shr 8) and 0xFF) / 255f
         val b0 = (argb and 0xFF) / 255f
