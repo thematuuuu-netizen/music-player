@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -91,6 +92,7 @@ import com.spike.glass.design.permission.AudioPermissionFlow
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.physics.PlaybackUiState
+import com.spike.glass.design.physics.nowPlayingDragBlurRadiusDp
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
@@ -138,6 +140,8 @@ private class MusicPlayerAppState(
     var bottomInsetDp by mutableStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
 
     val npAnimatable = Animatable(0f)
+    var nowPlayingMorphActive by mutableStateOf(false)
+    var nowPlayingDragActive by mutableStateOf(false)
 
     val appearance = GlassAppearance(
         initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
@@ -553,6 +557,7 @@ private fun BackdropCoordinatorAndContent(
     }
     LaunchedEffect(npTarget, state.reduceMotion, motionStyle) {
         val endMotion = state.backdropState.beginAnimationMotion()
+        state.nowPlayingMorphActive = true
         try {
             if (state.reduceMotion) {
                 state.npAnimatable.snapTo(npTarget)
@@ -565,6 +570,7 @@ private fun BackdropCoordinatorAndContent(
                 )
             }
         } finally {
+            state.nowPlayingMorphActive = false
             endMotion()
         }
     }
@@ -602,6 +608,12 @@ private fun BackdropCoordinatorAndContent(
     }
 
     val npProgress = state.npAnimatable.value
+    val pageBlurRadiusDp = nowPlayingDragBlurRadiusDp(
+        progress = npProgress,
+        isAnimatingOrDragging = state.nowPlayingMorphActive || state.nowPlayingDragActive,
+    )
+    // The single allowed full-page blur node exists only between the morph endpoints / during drag.
+    val transientPageBlur = if (pageBlurRadiusDp > 0.05f) Modifier.blur(pageBlurRadiusDp.dp) else Modifier
 
     // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes
     LaunchedEffect(
@@ -630,6 +642,7 @@ private fun BackdropCoordinatorAndContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) }
+                        .then(transientPageBlur)
                         .nestedScroll(state.backdropState.scrollInvalidator),
                 ) {
                     LibraryScreenHost(
