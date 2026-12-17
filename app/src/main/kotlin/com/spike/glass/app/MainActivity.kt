@@ -1,9 +1,11 @@
 package com.spike.glass.app
 
+import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.spike.glass.app.data.AppSettingsState
@@ -61,6 +64,7 @@ import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.MiniPlayerDisplayState
 import com.spike.glass.app.glass.backdropLumaEstimate
 import com.spike.glass.app.player.AudioPlaybackController
+import com.spike.glass.app.player.PlaybackSessionService
 import com.spike.glass.app.ui.AddToPlaylistModal
 import com.spike.glass.app.ui.AddTracksToPlaylistModal
 import com.spike.glass.app.ui.AppThemeSupport
@@ -199,6 +203,26 @@ class MainActivity : ComponentActivity() {
     private var appState: MusicPlayerAppState? = null
     private var unregisterObserver: (() -> Unit)? = null
     private lateinit var audioPermissionLauncher: ActivityResultLauncher<String>
+    private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
+    private var notificationPermissionRequested = false
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && !notificationPermissionRequested &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionRequested = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == PlaybackSessionService.ACTION_OPEN_NOW_PLAYING) {
+            appState?.nowPlayingOpen = true
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Capture failures before Activity, Compose, or shader initialization (`KNOWN-BUGS.md` §1).
@@ -246,6 +270,10 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
+        notificationPermissionLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { }
+
         val prefsStore = PrefsStore(this)
         val initialSettings = prefsStore.load()
         val initialPermission = LocalMusicRepository.hasAudioPermission(this)
@@ -265,7 +293,7 @@ class MainActivity : ComponentActivity() {
             initialEqEnabled = initialSettings.eqEnabled,
             initialEqBandsDb = initialSettings.eqBandsDb,
             context = this,
-        )
+        ).apply { onPlaybackRequested = ::requestNotificationPermission }
 
         val backdropState = GlassBackdropState(
             shaderHost = HardwareShaderHost(),
@@ -288,6 +316,9 @@ class MainActivity : ComponentActivity() {
             onSystemBarsChanged = { dark -> applySystemBarsTheme(dark) }
         }
         appState = state
+        if (intent?.action == PlaybackSessionService.ACTION_OPEN_NOW_PLAYING) {
+            state.nowPlayingOpen = true
+        }
 
         audioPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission(),

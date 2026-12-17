@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Music Player</string>
+    <string name="playback_notification_channel">Music playback</string>
 </resources>
