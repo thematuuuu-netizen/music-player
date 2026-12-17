@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -98,6 +100,7 @@ import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
+import kotlinx.coroutines.launch
 import com.spike.glass.design.tokens.MotionStyleChoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -143,6 +146,7 @@ private class MusicPlayerAppState(
     val npAnimatable = Animatable(0f)
     var nowPlayingMorphActive by mutableStateOf(false)
     var nowPlayingDragActive by mutableStateOf(false)
+    var nowPlayingDragProgress by mutableStateOf(1f)
 
     val appearance = GlassAppearance(
         initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
@@ -560,6 +564,10 @@ private fun BackdropCoordinatorAndContent(
         val endMotion = state.backdropState.beginAnimationMotion()
         state.nowPlayingMorphActive = true
         try {
+            if (state.nowPlayingDragActive) {
+                state.npAnimatable.snapTo(state.nowPlayingDragProgress.coerceIn(0f, 1f))
+                state.nowPlayingDragActive = false
+            }
             if (state.reduceMotion) {
                 state.npAnimatable.snapTo(npTarget)
             } else {
@@ -609,13 +617,18 @@ private fun BackdropCoordinatorAndContent(
         CrashCapture.recordPhase(lastScreenPhase)
     }
 
-    val npProgress = state.npAnimatable.value
+    val npProgress = if (state.nowPlayingDragActive) state.nowPlayingDragProgress else state.npAnimatable.value
     val pageBlurRadiusDp = nowPlayingDragBlurRadiusDp(
         progress = npProgress,
         isAnimatingOrDragging = state.nowPlayingMorphActive || state.nowPlayingDragActive,
     )
-    // The single allowed full-page blur node exists only between the morph endpoints / during drag.
-    val transientPageBlur = if (pageBlurRadiusDp > 0.05f) Modifier.blur(pageBlurRadiusDp.dp) else Modifier
+    // Reuse a small set of prebuilt blur modifiers; do not construct blur effects per drag frame.
+    val transientPageBlurModifiers = remember {
+        (0..16).map { radius -> if (radius == 0) Modifier else Modifier.blur(radius.dp) }
+    }
+    val pageBlurBucket = if (pageBlurRadiusDp < 0.5f) 0 else pageBlurRadiusDp.roundToInt().coerceIn(1, 16)
+    // Exactly one cached page blur node is attached while the shared transition is active.
+    val transientPageBlur = transientPageBlurModifiers[pageBlurBucket]
 
     // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes
     LaunchedEffect(
@@ -785,9 +798,10 @@ private fun BackdropCoordinatorAndContent(
 
 @Composable
 private fun GlassChromeLayer(state: MusicPlayerAppState) {
+    val dragSettleScope = rememberCoroutineScope()
     ProvideAppLocals(state) {
         val loadedSong = state.player.currentSong
-        val npProgress = state.npAnimatable.value
+        val npProgress = if (state.nowPlayingDragActive) state.nowPlayingDragProgress else state.npAnimatable.value
         val tokens = state.tokens
 
         val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
@@ -871,7 +885,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                 }
             }
 
-            if (npProgress > 0.001f && loadedSong != null) {
+            if ((npProgress > 0.001f || state.nowPlayingDragActive) && loadedSong != null) {
                 NowPlayingGlassOverlay(
                     song = loadedSong,
                     resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
@@ -886,16 +900,25 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                     transitionProgress = npProgress,
                     onCollapse = { state.nowPlayingOpen = false },
                     onDragProgress = { fraction ->
+                        state.nowPlayingDragProgress = (1f - fraction).coerceIn(0f, 1f)
                         state.nowPlayingDragActive = true
-                        state.npAnimatable.snapTo((1f - fraction).coerceIn(0f, 1f))
                     },
                     onDragDismiss = { state.nowPlayingOpen = false },
                     onDragCancel = {
-                        state.npAnimatable.animateTo(
-                            1f,
-                            animationSpec = spring(dampingRatio = 0.96f, stiffness = 327.6f),
-                        )
-                        state.nowPlayingDragActive = false
+                        val dragProgress = state.nowPlayingDragProgress
+                        dragSettleScope.launch {
+                            state.npAnimatable.snapTo(dragProgress)
+                            state.nowPlayingMorphActive = true
+                            state.nowPlayingDragActive = false
+                            try {
+                                state.npAnimatable.animateTo(
+                                    1f,
+                                    animationSpec = spring(dampingRatio = 0.96f, stiffness = 327.6f),
+                                )
+                            } finally {
+                                state.nowPlayingMorphActive = false
+                            }
+                        }
                     },
                     onToggleFavorite = {
                         val next = if (loadedSong.id in state.settings.favoriteSongIds) {

@@ -40,7 +40,8 @@ class NowPlayingDragBlurTest {
         val activity = File(root, "app/src/main/kotlin/com/spike/glass/app/MainActivity.kt").readText()
         val nowPlaying = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt").readText()
         assertEquals(1, Regex("Modifier\\.blur\\(").findAll(activity).count())
-        assertTrue(activity.contains("val transientPageBlur = if (pageBlurRadiusDp > 0.05f) Modifier.blur"))
+        assertTrue(activity.contains("val transientPageBlurModifiers = remember"))
+        assertTrue(activity.contains("Modifier.blur(radius.dp)"))
         assertTrue(activity.contains(".then(transientPageBlur)"))
         assertTrue(!nowPlaying.contains("Modifier.blur("), "do not add per-surface or per-control blur nodes")
     }
@@ -56,7 +57,7 @@ class NowPlayingDragBlurTest {
         assertTrue(nowPlaying.contains("size.height * 0.15f"))
         assertTrue(nowPlaying.contains("0.9f * density.density"))
         assertTrue(nowPlaying.contains("transitionProgress < 0.95f"))
-        assertTrue(activity.contains("state.npAnimatable.snapTo((1f - fraction).coerceIn(0f, 1f))"))
+        assertTrue(activity.contains("state.nowPlayingDragProgress = (1f - fraction).coerceIn(0f, 1f)"))
         assertTrue(activity.contains("state.nowPlayingDragActive = true"))
     }
 }

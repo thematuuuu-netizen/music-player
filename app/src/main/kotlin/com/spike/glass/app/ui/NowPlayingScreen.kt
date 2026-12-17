@@ -346,9 +346,9 @@ fun NowPlayingGlassOverlay(
     tokens: AppColorTokens,
     transitionProgress: Float,
     onCollapse: () -> Unit,
-    onDragProgress: suspend (Float) -> Unit,
+    onDragProgress: (Float) -> Unit,
     onDragDismiss: () -> Unit,
-    onDragCancel: suspend () -> Unit,
+    onDragCancel: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
     val density = LocalDensity.current
