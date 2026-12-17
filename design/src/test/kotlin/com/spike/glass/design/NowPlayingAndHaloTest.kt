@@ -71,7 +71,7 @@ class NowPlayingAndHaloTest {
         val source = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt").readText()
         val overlay = source.substringAfter("fun NowPlayingGlassOverlay(")
             .substringBefore("private fun TransportStateDotSlot(")
-        assertEquals(5, Regex("LiquidumGlassButton\\(").findAll(overlay).count())
+        assertEquals(6, Regex("LiquidumGlassButton\\(").findAll(overlay).count())
         assertTrue(overlay.contains("icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline"))
         assertTrue(overlay.contains("icon = AppIcons.Shuffle"))
         assertTrue(overlay.contains("icon = AppIcons.Repeat"))
