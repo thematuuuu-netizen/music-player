@@ -1,6 +1,6 @@
 # LIVE-RULES.md — canonical rules, always read the latest from `main`
 
-Updated: 2026-12-10 (Tehran). Owner: the user + Muse (orchestrator).
+Updated: 2026-12-18 (Tehran). Owner: the user + Muse (orchestrator).
 Source of this update: external system review (Gemini, brief-only),
 each suggestion accepted or rejected by Muse; only accepted rules are
 below. Rejected suggestions are listed at the end so no session
@@ -131,6 +131,42 @@ VM. CI remains the APK builder; the phone remains acceptance.
     Old arena branches are never kept "just in case" — git history
     preserves the commits. Muse verifies the branch list after every
     cleanup and reports the remaining branches as evidence.
+
+
+## Approved interaction sources — exact addresses (2026-12-18)
+
+These are the ONLY approved external sources for the interactions
+below. Read the named source file yourself before implementing; cite
+file:line for every ported value. Never copy another repo's glass
+material: glass stays QWEA0, icons stay the app's own.
+
+- **Press glow on glass buttons — PrismalAGSL.**
+  Repo: https://github.com/styropyr0/PrismalAGSL (MIT, 76 stars when
+  checked 2026-12-17; inspected commit `8f9d116`, 2026-12-16).
+  Exact file:
+  `Prismal/src/commonMain/kotlin/com/styropyr0/prismal/interactive/PrismalPressRipple.kt`
+  Behaviour to port exactly: light appears in the glass at the finger,
+  follows the finger, flat wash + radial highlight, spring in/out
+  (damping 0.5, stiffness 300; wash alpha 0.08, highlight alpha 0.15,
+  radius 1.5x min dimension; non-AGSL fallback wash alpha 0.25).
+  Apply to ALL glass buttons EXCEPT tab bar, toggle, and the ruler
+  speed slider. Layer on QWEA0 glass; do not import Prismal glass.
+  Live demo: https://styropyr0.github.io/PrismalAGSL/
+- **Ruler speed slider — PrismalAGSL ruler selector** (same repo,
+  ruler selector component in its catalog/components; find the exact
+  file in the repo and cite it). Behaviour: tick ruler slides under a
+  fixed centre needle, ticks magnify near centre, pill value bubble.
+  Range 0.25x-1.75x continuous, two-decimal readout, reset 1.00x.
+- **Selection, springs, press motion, toggle — liquidum.**
+  Repo: https://github.com/mohamedalsamrai/liquidum (MIT).
+  Tab bar/selection/springs in `lib/src/tab_bar/` and `lib/src/lens/`;
+  sheet presentation in `lib/src/glass_sheet.dart`; menu liquid morph
+  in `lib/src/glass_menu.dart` (`_MorphSprings`). Substitute QWEA0
+  glass + app icons for liquidum glass/icons at every dependency.
+- **Overscroll, all tabs — compose-cupertino.**
+  `CupertinoOverscrollEffect` (example app,
+  `example/composeApp/src/commonMain/kotlin/CupertinoOverscrollEffect.kt`).
+  One rubber-band overscroll on every scrollable tab, not Songs only.
 
 ## Rejected suggestions — do not reintroduce
 
