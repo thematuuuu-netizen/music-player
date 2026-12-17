@@ -104,6 +104,7 @@ import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.design.player.PauseColorMath
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.PlaybackUiState
@@ -1641,11 +1642,14 @@ private fun NowPlayingMusicSettingsSheet(
             )
             AudioParameterStepperCard(
                 title = "Pitch",
-                valueText = "${settings.playbackPitch}x",
+                valueText = PlaybackRateMath.formatSemitones(settings.playbackPitch),
                 tokens = tokens,
-                onDecrease = { onSetPitch((settings.playbackPitch - 0.05f).coerceIn(0.5f, 2.0f)) },
+                onDecrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)) },
                 onReset = { onSetPitch(1.0f) },
-                onIncrease = { onSetPitch((settings.playbackPitch + 0.05f).coerceIn(0.5f, 2.0f)) },
+                onIncrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)) },
+                decreaseLabel = "− 1 st",
+                resetLabel = "0 st Reset",
+                increaseLabel = "+ 1 st",
             )
             SettingsSwitchRow(
                 title = "5-Band Equalizer",
@@ -1717,11 +1721,14 @@ fun NowPlayingAudioSheet(
             )
             AudioParameterStepperCard(
                 title = "Pitch",
-                valueText = "${settings.playbackPitch}x",
+                valueText = PlaybackRateMath.formatSemitones(settings.playbackPitch),
                 tokens = tokens,
-                onDecrease = { onSetPitch((settings.playbackPitch - 0.05f).coerceIn(0.5f, 2.0f)) },
+                onDecrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)) },
                 onReset = { onSetPitch(1.0f) },
-                onIncrease = { onSetPitch((settings.playbackPitch + 0.05f).coerceIn(0.5f, 2.0f)) },
+                onIncrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)) },
+                decreaseLabel = "− 1 st",
+                resetLabel = "0 st Reset",
+                increaseLabel = "+ 1 st",
             )
             SettingsSwitchRow(
                 title = "5-Band Equalizer",

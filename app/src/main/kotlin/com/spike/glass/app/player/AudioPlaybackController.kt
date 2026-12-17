@@ -31,6 +31,7 @@ import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
 import com.spike.glass.design.player.BassEnergyTracker
 import com.spike.glass.design.player.FiveBandEqProcessor
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.RepeatMode
@@ -101,10 +102,10 @@ class AudioPlaybackController(
             mediaController?.shuffleModeEnabled = value
         }
 
-    var speed by mutableFloatStateOf(initialSpeed.coerceIn(0.5f, 2.0f))
+    var speed by mutableFloatStateOf(PlaybackRateMath.coerceRatio(initialSpeed))
         private set
 
-    var pitch by mutableFloatStateOf(initialPitch.coerceIn(0.5f, 2.0f))
+    var pitch by mutableFloatStateOf(PlaybackRateMath.coerceRatio(initialPitch))
         private set
 
     var eqEnabled by mutableStateOf(initialEqEnabled)
@@ -336,12 +337,12 @@ class AudioPlaybackController(
     }
 
     fun setAudioSpeed(newSpeed: Float) {
-        speed = newSpeed.coerceIn(0.5f, 2.0f)
+        speed = PlaybackRateMath.coerceRatio(newSpeed)
         mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
     fun setAudioPitch(newPitch: Float) {
-        pitch = newPitch.coerceIn(0.5f, 2.0f)
+        pitch = PlaybackRateMath.coerceRatio(newPitch)
         mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 

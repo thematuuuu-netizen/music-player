@@ -2,6 +2,7 @@ package com.spike.glass.design
 
 import com.spike.glass.design.player.BassEnergyTracker
 import com.spike.glass.design.player.FiveBandEqProcessor
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
@@ -10,6 +11,7 @@ import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.HaloConfig
 import com.spike.glass.design.tokens.MotionStyleChoice
 import com.spike.glass.design.tokens.RepeatMode
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -25,6 +27,41 @@ class PlaybackAndLibraryMathTest {
         assertEquals(204_000L, PlaybackTimeFormat.parseDurationMs("3:24"))
         assertEquals("3:24", PlaybackTimeFormat.formatDurationMs(204_000L))
         assertEquals("0:05", PlaybackTimeFormat.formatDurationMs(5_200L))
+    }
+
+    @Test
+    fun pitchControlsUseBoundedEqualTemperedSemitoneSteps() {
+        for (semitones in -12..12) {
+            val ratio = PlaybackRateMath.ratioForSemitones(semitones)
+            assertTrue(ratio in 0.5f..2f)
+            assertEquals(semitones, PlaybackRateMath.semitonesFromRatio(ratio))
+        }
+        assertEquals(0.5f, PlaybackRateMath.ratioForSemitones(-12))
+        assertEquals(1f, PlaybackRateMath.ratioForSemitones(0))
+        assertEquals(2f, PlaybackRateMath.ratioForSemitones(12))
+        assertEquals(PlaybackRateMath.ratioForSemitones(1), PlaybackRateMath.stepPitchBySemitone(1f, 1), 1e-6f)
+        assertEquals(PlaybackRateMath.ratioForSemitones(-1), PlaybackRateMath.stepPitchBySemitone(1f, -1), 1e-6f)
+        assertEquals(1f, PlaybackRateMath.coerceRatio(Float.NaN))
+        assertEquals(0.5f, PlaybackRateMath.coerceRatio(0.1f))
+        assertEquals(2f, PlaybackRateMath.coerceRatio(3f))
+        assertEquals("+12 st", PlaybackRateMath.formatSemitones(2f))
+        assertEquals("0 st", PlaybackRateMath.formatSemitones(1f))
+    }
+
+    @Test
+    fun playbackControlsKeepSpeedAndPitchIndependentAndUseTheSharedBounds() {
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("repo root not found")
+        val controller = File(root, "app/src/main/kotlin/com/spike/glass/app/player/AudioPlaybackController.kt").readText()
+        val settings = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt").readText()
+        val nowPlaying = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt").readText()
+        assertTrue(controller.contains("PlaybackParameters(speed, pitch)"))
+        assertTrue(controller.contains("speed = PlaybackRateMath.coerceRatio(newSpeed)"))
+        assertTrue(controller.contains("pitch = PlaybackRateMath.coerceRatio(newPitch)"))
+        assertTrue(settings.contains("PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)"))
+        assertTrue(settings.contains("PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)"))
+        assertTrue(nowPlaying.contains("PlaybackRateMath.formatSemitones(settings.playbackPitch)"))
     }
 
     @Test

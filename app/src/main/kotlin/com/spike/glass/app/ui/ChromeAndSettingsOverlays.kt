@@ -75,6 +75,7 @@ import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AccentPalette
 import com.spike.glass.design.tokens.AppColorTokens
@@ -798,11 +799,14 @@ fun DrawerAndSettingsPanel(
                     if (matchesFilter("pitch", "tone", "audio", "playback")) {
                         AudioParameterStepperCard(
                             title = "Pitch Shift",
-                            valueText = "${((settings.playbackPitch * 100).roundToInt() / 100f)}x",
+                            valueText = PlaybackRateMath.formatSemitones(settings.playbackPitch),
                             tokens = tokens,
-                            onDecrease = { onSetPitch((settings.playbackPitch - 0.05f).coerceIn(0.5f, 2.0f)) },
+                            onDecrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)) },
                             onReset = { onSetPitch(1.0f) },
-                            onIncrease = { onSetPitch((settings.playbackPitch + 0.05f).coerceIn(0.5f, 2.0f)) },
+                            onIncrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)) },
+                            decreaseLabel = "− 1 st",
+                            resetLabel = "0 st Reset",
+                            increaseLabel = "+ 1 st",
                         )
                     }
 
@@ -970,6 +974,9 @@ fun AudioParameterStepperCard(
     onDecrease: () -> Unit,
     onReset: () -> Unit,
     onIncrease: () -> Unit,
+    decreaseLabel: String = "− 0.05x",
+    resetLabel: String = "1.00x Reset",
+    increaseLabel: String = "+ 0.05x",
 ) {
     val font = LocalAppFontFamily.current
     val textPrimary = Color(tokens.textPrimaryArgb)
@@ -986,19 +993,19 @@ fun AudioParameterStepperCard(
                 .horizontalScroll(rememberScrollState()),
         ) {
             PrimaryActionPill(
-                label = "− 0.05x",
+                label = decreaseLabel,
                 container = subtle,
                 contentColor = textPrimary,
                 onClick = onDecrease,
             )
             PrimaryActionPill(
-                label = "1.00x Reset",
+                label = resetLabel,
                 container = accent,
                 contentColor = onAccent,
                 onClick = onReset,
             )
             PrimaryActionPill(
-                label = "+ 0.05x",
+                label = increaseLabel,
                 container = subtle,
                 contentColor = textPrimary,
                 onClick = onIncrease,
