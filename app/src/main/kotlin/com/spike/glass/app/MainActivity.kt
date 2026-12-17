@@ -41,6 +41,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -147,6 +148,8 @@ private class MusicPlayerAppState(
     var nowPlayingMorphActive by mutableStateOf(false)
     var nowPlayingDragActive by mutableStateOf(false)
     var nowPlayingDragProgress by mutableStateOf(1f)
+    var nowPlayingOriginBoundsWindow by mutableStateOf<Rect?>(null)
+    var nowPlayingArtworkBoundsWindow by mutableStateOf<Rect?>(null)
 
     val appearance = GlassAppearance(
         initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
@@ -553,6 +556,8 @@ private fun BackdropCoordinatorAndContent(
         if (loadedSong == null) {
             state.nowPlayingOpen = false
             state.nowPlayingSheet = NowPlayingSheet.NONE
+            state.nowPlayingOriginBoundsWindow = null
+            state.nowPlayingArtworkBoundsWindow = null
         }
     }
 
@@ -619,8 +624,8 @@ private fun BackdropCoordinatorAndContent(
 
     val npProgress = if (state.nowPlayingDragActive) state.nowPlayingDragProgress else state.npAnimatable.value
     val pageBlurRadiusDp = nowPlayingDragBlurRadiusDp(
-        progress = npProgress,
-        isAnimatingOrDragging = state.nowPlayingMorphActive || state.nowPlayingDragActive,
+        remainingPageProgress = npProgress,
+        isAnimatingOrDragging = state.nowPlayingDragActive || (state.nowPlayingMorphActive && !state.nowPlayingOpen),
     )
     // Reuse a small set of prebuilt blur modifiers; do not construct blur effects per drag frame.
     val transientPageBlurModifiers = remember {
@@ -790,6 +795,8 @@ private fun BackdropCoordinatorAndContent(
                     reduceMotion = state.reduceMotion,
                     tokens = tokens,
                     transitionProgress = npProgress,
+                    miniPlayerBoundsWindow = state.nowPlayingOriginBoundsWindow,
+                    onArtworkBoundsChanged = { state.nowPlayingArtworkBoundsWindow = it },
                 )
             }
         }
@@ -879,6 +886,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         onOpenNowPlaying = {
                             if (loadedSong != null) state.nowPlayingOpen = true
                         },
+                        onMiniPlayerBoundsChanged = { state.nowPlayingOriginBoundsWindow = it },
                         onBottomInsetDpChanged = { state.bottomInsetDp = it },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
@@ -898,6 +906,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                     reduceMotion = state.reduceMotion,
                     tokens = tokens,
                     transitionProgress = npProgress,
+                    artworkBoundsWindow = state.nowPlayingArtworkBoundsWindow,
                     onCollapse = { state.nowPlayingOpen = false },
                     onDragProgress = { fraction ->
                         state.nowPlayingDragProgress = (1f - fraction).coerceIn(0f, 1f)

@@ -1,16 +1,15 @@
 package com.spike.glass.design.physics
 
 /**
- * Returns one whole-page blur radius for the transient Now Playing drag/morph state.
- * The curve peaks halfway through the shared sheet progress and is exactly zero at both rests.
+ * Whole-page blur strength for a transient Now Playing drag/close morph. Progress is the amount
+ * of Now Playing page remaining: the revealed library begins blurred and clears monotonically as
+ * the page moves away. The effect is zero at rest and outside the active gesture/morph.
  */
 fun nowPlayingDragBlurRadiusDp(
-    progress: Float,
+    remainingPageProgress: Float,
     isAnimatingOrDragging: Boolean,
     maxRadiusDp: Float = 16f,
 ): Float {
     if (!isAnimatingOrDragging || !maxRadiusDp.isFinite() || maxRadiusDp <= 0f) return 0f
-    val p = progress.coerceIn(0f, 1f)
-    val fraction = (4f * p * (1f - p)).coerceIn(0f, 1f)
-    return maxRadiusDp * fraction
+    return maxRadiusDp * remainingPageProgress.coerceIn(0f, 1f)
 }
