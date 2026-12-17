@@ -43,10 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -120,11 +118,6 @@ private data class TabContentRenderSnapshot(
     val tabs: List<GlassTab>,
     val selectedIndex: Int,
     val showLabels: Boolean,
-    val pillLeftDp: Float,
-    val pillTopDp: Float,
-    val pillWidthDp: Float,
-    val pillHeightDp: Float,
-    val restingWeight: Float,
     val isDark: Boolean,
     val accentColor: Color,
     val fontFamily: FontFamily,
@@ -318,11 +311,6 @@ fun FloatingGlassDock(
                 tabs = tabs,
                 selectedIndex = tabPhysics.selectedIndex,
                 showLabels = showTabLabels,
-                pillLeftDp = 0f,
-                pillTopDp = 0f,
-                pillWidthDp = 0f,
-                pillHeightDp = 0f,
-                restingWeight = 1f,
                 isDark = snap.isDark,
                 accentColor = accentColor,
                 fontFamily = appFont,
@@ -352,10 +340,8 @@ fun FloatingGlassDock(
             @Suppress("UNUSED_VARIABLE")
             val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
 
-            val pillRectDp = tabPhysics.pillRectDp
             val lensRectDp = tabPhysics.lensRectDp
             val lift = tabPhysics.liftProgress
-            val restingWeight = (1f - lift).coerceIn(0f, 1f)
             val isDark = snap.isDark
             val isDynamic = backdrop?.isDynamicActive ?: false
             val isForeground = backdrop?.isForeground ?: true
@@ -364,11 +350,6 @@ fun FloatingGlassDock(
                 tabs = tabs,
                 selectedIndex = tabPhysics.selectedIndex,
                 showLabels = showTabLabels,
-                pillLeftDp = pillRectDp.left,
-                pillTopDp = pillRectDp.top,
-                pillWidthDp = pillRectDp.width,
-                pillHeightDp = pillRectDp.height,
-                restingWeight = restingWeight,
                 isDark = isDark,
                 accentColor = accentColor,
                 fontFamily = appFont,
@@ -768,7 +749,6 @@ fun FloatingGlassDock(
                             droplet.translationX = lensRectDp.left * pxPerDp
                             droplet.translationY = lensRectDp.top * pxPerDp
                             droplet.alpha = (lift * 4f).coerceIn(0f, 1f)
-                            hosts.contentView.invalidate()
                             droplet.invalidate()
                         } else if (droplet.visibility != View.GONE) {
                             droplet.visibility = View.GONE
@@ -846,25 +826,6 @@ private fun TabBarCrispContent(snapshot: TabContentRenderSnapshot) {
     val inkColor = strictIconInk(snapshot.isDark)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Resting indicator pill (drawn beneath crisp icons while resting; crossfades out when lens lifts)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            if (snapshot.restingWeight > 0.002f && snapshot.pillWidthDp > 0f && snapshot.pillHeightDp > 0f) {
-                val pxPerDp = density
-                val pillFill = if (snapshot.isDark) {
-                    Color.White.copy(alpha = 0.16f * snapshot.restingWeight)
-                } else {
-                    Color.Black.copy(alpha = 0.10f * snapshot.restingWeight)
-                }
-                val r = (snapshot.pillHeightDp * pxPerDp) * 0.5f
-                drawRoundRect(
-                    color = pillFill,
-                    topLeft = Offset(snapshot.pillLeftDp * pxPerDp, snapshot.pillTopDp * pxPerDp),
-                    size = Size(snapshot.pillWidthDp * pxPerDp, snapshot.pillHeightDp * pxPerDp),
-                    cornerRadius = CornerRadius(r, r),
-                )
-            }
-        }
-
         Row(
             modifier = Modifier
                 .fillMaxSize()

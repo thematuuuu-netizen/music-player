@@ -90,5 +90,21 @@ class SelectionLensContractTest {
         assertTrue(dock.contains("tabPhysics.lensRectDp"), "lens rect from the approved physics")
         assertTrue(dock.contains("tabPhysics.liftProgress"), "lift from the approved physics")
         assertTrue(dock.contains("droplet.alpha = (lift * 4f)"), "kMaterialFade 4x lift (lens_material.glsl:44)")
+        assertTrue(!dock.contains("Resting indicator pill"), "no flat gray pill at rest")
+        assertTrue(!dock.contains("pillFill"), "selected resting state must not be a tinted oval")
+    }
+
+    @Test
+    fun glassButtonsLayerPrismalPressGlowOnQweaGlass() {
+        val button = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/glass/LiquidumGlassButton.kt",
+        ).readText()
+        assertTrue(button.contains("spring(dampingRatio = 0.5f, stiffness = 300f)"), "Prismal press spring")
+        assertTrue(button.contains("Color.White.copy(alpha = 0.08f * progress)"), "Prismal flat wash")
+        assertTrue(button.contains("Color.White.copy(alpha = 0.15f * progress)"), "Prismal radial highlight")
+        assertTrue(button.contains("radius = size.minDimension * 1.5f"), "Prismal highlight radius")
+        assertTrue(button.contains("glowCenter = change.position"), "highlight follows the finger")
+        assertTrue(button.contains("Qwea0GlassConfigs.applyClearButton("), "QWEA0 remains the button material")
     }
 }

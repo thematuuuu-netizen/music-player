@@ -352,3 +352,11 @@ Every listed section resets independently; reset restores current defaults and c
 - [x] Edit callback continues through `PrefsStore.setGradientTuning` and sanitizes the same settings state; no migration/reset of saved values.
 - [ ] Phone acceptance: confirm Tune appears only under hamburger Settings, all seven sections and controls remain intact, existing values are present, and edits survive app restart.
 - [x] CI for implementation commit `1d4902fd1daa1d39e18906e04481308fa1be9006`: [design tests passed](https://github.com/thematuuuu-netizen/music-player/actions/runs/50171123428), [app APK build passed](https://github.com/thematuuuu-netizen/music-player/actions/runs/50171123735). See `docs/FIX4-GRADIENT-TUNING-LOCATION.md`.
+
+### Fix 5 — Phase 5 interaction/motion rebuild (in progress; not accepted)
+
+- [x] Inspected Liquidum README and pinned source `e38c6f7f9acef684ed0454fabb6aeacfb5c45d66`; inspected approved Prismal press/ruler source `8f9d1160305f9becb2755e490b9c1038fe87b6ec`. See the source ranges, mapping and remaining work in `docs/selection-microinteractions-liquidum-port.md`.
+- [x] Added Prismal wash/radial finger-follow glow to QWEA0 clear glass buttons without changing the icons or creating per-button backdrop captures.
+- [x] Removed the flat selected-state grey oval drawn at rest; selection lens source remains QWEA0 clear glass and uses the existing liquidum-derived physics.
+- [ ] Remaining Fix 5 scope: audit/apply shared Liquidum press and enter/exit motion throughout glass buttons/capsules; deliver the tab-selection lens wake/swell/counter-motion/atlas path; implement QWEA0 search-button merge/reverse; implement drag-progress backdrop dim/scale via pre-blurred content; prove animation/rest performance guards. Do not mark Fix 5 complete until all are addressed and CI passes.
+- [ ] Phone acceptance: glass press feel/glow, clear selection-lens refraction/magnification while it is lifted (and absence of the flat oval at rest), search merge, drag blur, and icon/state invariance.

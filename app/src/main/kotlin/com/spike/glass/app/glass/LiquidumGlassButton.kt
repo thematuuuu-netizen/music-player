@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,7 +24,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
@@ -68,6 +76,9 @@ fun LiquidumGlassButton(
     val density = LocalDensity.current
     val currentOnClick by rememberUpdatedState(onClick)
     val currentEnabled by rememberUpdatedState(enabled)
+    val interactionScope = rememberCoroutineScope()
+    val glowProgress = remember { Animatable(0f) }
+    var glowCenter by remember { mutableStateOf(Offset.Zero) }
 
     val widthDp = buttonWidth.value.toDouble()
     val heightDp = buttonHeight.value.toDouble()
@@ -147,12 +158,15 @@ fun LiquidumGlassButton(
                     if (!currentEnabled) return@awaitEachGesture
                     val d = density.density
                     pressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
+                    glowCenter = down.position
+                    interactionScope.launch { glowProgress.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
                     runningTicker = true
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null || !change.pressed) {
                             pressPhysics.pointerUp()
+                            interactionScope.launch { glowProgress.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
                             val hit = change != null &&
                                 change.position.x in -12f..(size.width + 12f) &&
                                 change.position.y in -12f..(size.height + 12f)
@@ -162,6 +176,7 @@ fun LiquidumGlassButton(
                             break
                         } else {
                             pressPhysics.pointerMove(change.position.x.toDouble() / d, change.position.y.toDouble() / d)
+                            glowCenter = change.position
                         }
                     }
                 }
@@ -188,6 +203,24 @@ fun LiquidumGlassButton(
                         scaleY = sY
                         translationX = driftXPx
                         translationY = driftYPx
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val progress = glowProgress.value.coerceIn(0f, 1f)
+                        if (progress > 0f) {
+                            drawRect(Color.White.copy(alpha = 0.08f * progress), blendMode = BlendMode.Plus)
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.White.copy(alpha = 0.15f * progress), Color.Transparent),
+                                    center = Offset(
+                                        glowCenter.x.coerceIn(0f, size.width),
+                                        glowCenter.y.coerceIn(0f, size.height),
+                                    ),
+                                    radius = size.minDimension * 1.5f,
+                                ),
+                                blendMode = BlendMode.Plus,
+                            )
+                        }
                     }
                     .shadow(
                         elevation = 10.dp,
