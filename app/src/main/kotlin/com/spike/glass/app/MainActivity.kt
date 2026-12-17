@@ -22,6 +22,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -120,6 +122,8 @@ private class MusicPlayerAppState(
     var selectedTab by mutableStateOf(GlassTab.HOME)
     var detailRoute by mutableStateOf<DetailRoute>(DetailRoute.None)
     var searchOpen by mutableStateOf(false)
+    var searchOriginDetailRoute by mutableStateOf<DetailRoute?>(null)
+    var detailOpenedFromSearch by mutableStateOf(false)
     var drawerSettingsOpen by mutableStateOf(false)
     var nowPlayingOpen by mutableStateOf(false)
     var nowPlayingShowLyrics by mutableStateOf(false)
@@ -498,6 +502,10 @@ private fun BackdropCoordinatorAndContent(
     onSystemBarsTheme: (Boolean) -> Unit,
     onGrantAudioPermission: () -> Unit,
 ) {
+    // Search state lives above the library/Now Playing composition boundary so exact return
+    // preserves the query and grouped-result scroll position.
+    val searchQueryState = rememberTextFieldState()
+    val searchListState = rememberLazyListState()
     val systemDark = isSystemInDarkTheme()
     LaunchedEffect(systemDark) {
         if (state.systemDark != systemDark) {
@@ -695,6 +703,8 @@ private fun BackdropCoordinatorAndContent(
 
                     SearchOverlayPanel(
                         visible = state.searchOpen,
+                        queryState = searchQueryState,
+                        listState = searchListState,
                         reduceMotion = state.reduceMotion,
                         songs = state.songs,
                         albums = state.albums,
@@ -708,14 +718,26 @@ private fun BackdropCoordinatorAndContent(
                         isPlaying = isPlaying,
                         bottomInsetDp = state.bottomInsetDp,
                         tokens = tokens,
-                        onDismiss = { state.searchOpen = false },
+                        onDismiss = {
+                            state.searchOpen = false
+                            if (!state.detailOpenedFromSearch) state.searchOriginDetailRoute = null
+                        },
                         onPlaySong = { song, list ->
                             val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
                             state.player.playQueue(list, idx)
                         },
-                        onOpenAlbum = { state.detailRoute = DetailRoute.AlbumDetail(it.id) },
-                        onOpenArtist = { state.detailRoute = DetailRoute.ArtistDetail(it.id) },
-                        onOpenPlaylist = { state.detailRoute = DetailRoute.PlaylistDetail(it.id) },
+                        onOpenAlbum = {
+                            state.detailOpenedFromSearch = true
+                            state.detailRoute = DetailRoute.AlbumDetail(it.id)
+                        },
+                        onOpenArtist = {
+                            state.detailOpenedFromSearch = true
+                            state.detailRoute = DetailRoute.ArtistDetail(it.id)
+                        },
+                        onOpenPlaylist = {
+                            state.detailOpenedFromSearch = true
+                            state.detailRoute = DetailRoute.PlaylistDetail(it.id)
+                        },
                         onToggleFavorite = { songId ->
                             val next = if (songId in state.settings.favoriteSongIds) {
                                 state.settings.favoriteSongIds - songId
@@ -780,6 +802,8 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         visible = !state.searchOpen,
                         reduceMotion = state.reduceMotion,
                         onSearchClick = {
+                            state.searchOriginDetailRoute = state.detailRoute
+                            state.detailOpenedFromSearch = false
                             state.searchOpen = true
                             state.drawerSettingsOpen = false
                         },
@@ -794,6 +818,8 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         onTabSelected = { tab ->
                             state.selectedTab = tab
                             state.detailRoute = DetailRoute.None
+                            state.detailOpenedFromSearch = false
+                            state.searchOriginDetailRoute = null
                             state.drawerSettingsOpen = false
                             state.searchOpen = false
                         },
@@ -886,8 +912,17 @@ private fun ModalOverlayLayer(
             state.addTracksPlaylistId != null -> state.addTracksPlaylistId = null
             state.actionSheetSong != null -> state.actionSheetSong = null
             state.drawerSettingsOpen -> state.drawerSettingsOpen = false
-            state.searchOpen -> state.searchOpen = false
+            // Collapse Now Playing first; search remains mounted in state and is restored underneath.
             state.nowPlayingOpen -> state.nowPlayingOpen = false
+            state.searchOpen -> {
+                state.searchOpen = false
+                state.searchOriginDetailRoute = null
+            }
+            state.detailRoute != DetailRoute.None && state.detailOpenedFromSearch -> {
+                state.detailRoute = state.searchOriginDetailRoute ?: DetailRoute.None
+                state.detailOpenedFromSearch = false
+                state.searchOpen = true
+            }
             state.detailRoute != DetailRoute.None -> state.detailRoute = DetailRoute.None
         }
     }

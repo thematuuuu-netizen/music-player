@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +34,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -164,6 +166,8 @@ fun TopRightPersistentChrome(
 @Composable
 fun SearchOverlayPanel(
     visible: Boolean,
+    queryState: TextFieldState,
+    listState: LazyListState,
     reduceMotion: Boolean,
     songs: List<Song>,
     albums: List<Album>,
@@ -218,7 +222,6 @@ fun SearchOverlayPanel(
     val accent = Color(tokens.accentArgb)
     val divider = Color(tokens.dividerArgb)
 
-    val queryState = rememberTextFieldState()
     val query = queryState.text.toString().trim()
 
     val matchedSongs = remember(query, songs, titleOverrides, artistOverrides) {
@@ -347,38 +350,28 @@ fun SearchOverlayPanel(
 
         val resultChevronInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
         ) {
-            if (matchedArtists.isNotEmpty()) {
-                item(key = "sr_artists_lbl") {
-                    SearchGroupLabel("Artists", tokens)
-                }
-                items(matchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable {
-                                onOpenArtist(artist)
-                                onDismiss()
-                            }
-                            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            text = artist.name,
-                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Image(
-                            imageVector = AppIcons.ChevronRight,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(resultChevronInk),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
+            item(key = "sr_songs_lbl") {
+                SearchGroupLabel(if (query.isEmpty()) "Quick Songs" else "Songs (${matchedSongs.size})", tokens)
+            }
+            items(matchedSongs, key = { "sr_s_${it.id}" }) { song ->
+                OpaqueSongRow(
+                    song = song,
+                    coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                    coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                    titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                    artistText = CoverLoader.resolvedArtist(song, artistOverrides),
+                    isCurrent = loadedSongId == song.id,
+                    isPlaying = isPlaying && loadedSongId == song.id,
+                    isFavorite = song.id in favoriteSongIds,
+                    tokens = tokens,
+                    onClick = { onPlaySong(song, songs) },
+                    onToggleFavorite = { onToggleFavorite(song.id) },
+                    onMoreClick = { onOpenSongMore(song) },
+                )
             }
             if (matchedAlbums.isNotEmpty()) {
                 item(key = "sr_albums_lbl") {
@@ -398,6 +391,36 @@ fun SearchOverlayPanel(
                     ) {
                         BasicText(
                             text = "${album.title} — ${album.artist}",
+                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Image(
+                            imageVector = AppIcons.ChevronRight,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(resultChevronInk),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            if (matchedArtists.isNotEmpty()) {
+                item(key = "sr_artists_lbl") {
+                    SearchGroupLabel("Artists", tokens)
+                }
+                items(matchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                            .clickable {
+                                onOpenArtist(artist)
+                                onDismiss()
+                            }
+                            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                    ) {
+                        BasicText(
+                            text = artist.name,
                             style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
                             modifier = Modifier.weight(1f),
                         )
@@ -435,25 +458,10 @@ fun SearchOverlayPanel(
                 }
             }
 
-            item(key = "sr_songs_lbl") {
-                SearchGroupLabel(if (query.isEmpty()) "Quick Songs" else "Songs (${matchedSongs.size})", tokens)
-            }
-            items(matchedSongs, key = { "sr_s_${it.id}" }) { song ->
-                OpaqueSongRow(
-                    song = song,
-                    coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
-                    coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
-                    titleText = CoverLoader.resolvedTitle(song, titleOverrides),
-                    artistText = CoverLoader.resolvedArtist(song, artistOverrides),
-                    isCurrent = loadedSongId == song.id,
-                    isPlaying = isPlaying && loadedSongId == song.id,
-                    isFavorite = song.id in favoriteSongIds,
-                    tokens = tokens,
-                    onClick = { onPlaySong(song, songs) },
-                    onToggleFavorite = { onToggleFavorite(song.id) },
-                    onMoreClick = { onOpenSongMore(song) },
-                )
-            }
+
+
+
+
         }
     }
 }
