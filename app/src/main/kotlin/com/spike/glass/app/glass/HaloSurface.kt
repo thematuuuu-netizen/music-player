@@ -227,8 +227,8 @@ fun AnimatedHaloSurface(
 }
 
 /**
- * Steps [AudioPlaybackController.haloPhase] at ~30 fps ONLY while a visible Halo surface is
- * actively playing (`isPlaying && !reduceMotion`). Freezes completely at rest/paused.
+ * Owns the single shared [AudioPlaybackController.haloPhase] clock while a Halo surface is visible.
+ * On pause it continues briefly as the controller eases angular velocity to zero, then stops.
  */
 @Composable
 fun HaloFrameStepper(
@@ -239,13 +239,16 @@ fun HaloFrameStepper(
 ) {
     val haloCfg = remember { HaloConfig() }
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
-    val shouldRun = active && isPlaying && !reduceMotion
+    val shouldRun = active && !reduceMotion
 
-    LaunchedEffect(shouldRun) {
-        if (!shouldRun) return@LaunchedEffect
+    LaunchedEffect(shouldRun, isPlaying) {
+        if (!shouldRun) {
+            player.stopHaloMotion()
+            return@LaunchedEffect
+        }
         var lastNs = 0L
         var accumSec = 0.0
-        while (shouldRun) {
+        while (true) {
             withFrameNanos { ns ->
                 if (lastNs == 0L) {
                     lastNs = ns
@@ -254,7 +257,7 @@ fun HaloFrameStepper(
                     lastNs = ns
                     accumSec += dt
                     if (accumSec >= 1.0 / 30.0) {
-                        player.stepHaloFrame(
+                        val stillMoving = player.stepHaloFrame(
                             dtSec = accumSec,
                             uSpeed = haloCfg.uSpeed,
                             rangeMin = haloCfg.rangeMin,
@@ -263,6 +266,7 @@ fun HaloFrameStepper(
                         )
                         onTicked?.invoke()
                         accumSec = 0.0
+                        if (!isPlaying && !stillMoving) return@LaunchedEffect
                     }
                 }
             }

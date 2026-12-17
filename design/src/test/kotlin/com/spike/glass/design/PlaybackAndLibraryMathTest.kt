@@ -2,6 +2,7 @@ package com.spike.glass.design
 
 import com.spike.glass.design.player.BassEnergyTracker
 import com.spike.glass.design.player.FiveBandEqProcessor
+import com.spike.glass.design.player.HaloPhaseMotion
 import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.player.PlaylistOperations
@@ -18,6 +19,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PlaybackAndLibraryMathTest {
@@ -78,6 +80,36 @@ class PlaybackAndLibraryMathTest {
         assertTrue(settings.contains("onValueChange = onSetSpeed"))
         assertTrue(nowPlaying.contains("PlaybackSpeedRulerCard("))
         assertTrue(nowPlaying.contains("PlaybackRateMath.formatSemitones(settings.playbackPitch)"))
+    }
+
+    @Test
+    fun haloPhaseClockEasesVelocityToRestWithoutReseedingOnTrackSelection() {
+        var rate = 0f
+        repeat(18) { rate = HaloPhaseMotion.approachRate(rate, 1f, 0.05, reduceMotion = false) }
+        assertTrue(rate > 0.9f)
+
+        var previous = rate
+        repeat(60) {
+            rate = HaloPhaseMotion.approachRate(rate, 0f, 0.05, reduceMotion = false)
+            assertTrue(rate <= previous, "pause must monotonically ease phase velocity")
+            previous = rate
+        }
+        assertEquals(0f, rate)
+        assertEquals(0f, HaloPhaseMotion.phaseDelta(0.05, 0.2f, 0f))
+        assertTrue(HaloPhaseMotion.phaseDelta(0.05, 0.2f, 1f) > 0f)
+        assertEquals(0f, HaloPhaseMotion.approachRate(rate, 1f, 0.05, reduceMotion = true))
+
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("repo root not found")
+        val controller = File(root, "app/src/main/kotlin/com/spike/glass/app/player/AudioPlaybackController.kt").readText()
+        val selection = controller.substringAfter("private fun selectIndexAndPlay(index: Int)")
+            .substringBefore("private fun restoreQueueFromSession(")
+        val stepper = File(root, "app/src/main/kotlin/com/spike/glass/app/glass/HaloSurface.kt").readText()
+        assertFalse(controller.contains("haloSongSeededId"))
+        assertFalse(selection.contains("haloPhase ="), "track changes must not assign a new phase seed")
+        assertTrue(controller.contains("HaloPhaseMotion.approachRate("))
+        assertTrue(stepper.contains("val shouldRun = active && !reduceMotion"))
     }
 
     @Test

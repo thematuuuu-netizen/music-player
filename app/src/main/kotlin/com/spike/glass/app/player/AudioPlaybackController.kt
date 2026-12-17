@@ -31,6 +31,7 @@ import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
 import com.spike.glass.design.player.BassEnergyTracker
 import com.spike.glass.design.player.FiveBandEqProcessor
+import com.spike.glass.design.player.HaloPhaseMotion
 import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.physics.PlaybackUiState
@@ -123,12 +124,13 @@ class AudioPlaybackController(
     var haloPhase by mutableFloatStateOf(0f)
         private set
 
+    private var haloRateFactor: Float = 0f
+
     var lastPlaybackError by mutableStateOf<String?>(null)
         private set
 
     var onPlaybackRequested: (() -> Unit)? = null
 
-    private var haloSongSeededId: Int = -1
 
     var sleepTimerRemainingMs by mutableLongStateOf(0L)
         private set
@@ -406,19 +408,31 @@ class AudioPlaybackController(
     }
 
     /**
-     * Steps Halo phase (`<= 30 fps` caller) and smoothed 20–140 Hz bass brightness lift (`+8%` cap).
-     * Never resets phase when paused/hidden (`KNOWN-BUGS §6`).
+     * Advances the one shared Halo phase (`<= 30 fps` caller) and eases its velocity to rest on
+     * pause. Track selection never seeds or resets this phase; only playback position changes.
      */
-    fun stepHaloFrame(dtSec: Double, uSpeed: Float, rangeMin: Float, rangeMax: Float, reduceMotion: Boolean) {
+    fun stepHaloFrame(dtSec: Double, uSpeed: Float, rangeMin: Float, rangeMax: Float, reduceMotion: Boolean): Boolean {
         val song = currentSong
-        val active = song != null && playbackState == PlaybackUiState.PLAYING && !reduceMotion
-        if (active) {
+        val targetRate = if (song != null && playbackState == PlaybackUiState.PLAYING && !reduceMotion) 1f else 0f
+        haloRateFactor = HaloPhaseMotion.approachRate(
+            current = haloRateFactor,
+            target = targetRate,
+            dtSeconds = dtSec,
+            reduceMotion = reduceMotion,
+        )
+        if (haloRateFactor > HaloPhaseMotion.RATE_EPSILON) {
             val span = (rangeMax - rangeMin).coerceAtLeast(1f)
-            haloPhase = ((haloPhase + (dtSec * uSpeed * 2.5).toFloat()) % span)
+            haloPhase = (haloPhase + HaloPhaseMotion.phaseDelta(dtSec, uSpeed, haloRateFactor)) % span
         }
+        val isPlaying = targetRate > 0f
         val tracker = if (song?.let(::hasServiceItem) == true) mediaBassTracker else syntheticBassTracker
-        bassBrightnessMultiplier = tracker.stepAnalysisFrame(isPlaying = active, reduceMotion = reduceMotion)
+        bassBrightnessMultiplier = tracker.stepAnalysisFrame(isPlaying = isPlaying, reduceMotion = reduceMotion)
         bassEnergyNormalized = tracker.smoothedLevel
+        return haloRateFactor > HaloPhaseMotion.RATE_EPSILON
+    }
+
+    fun stopHaloMotion() {
+        haloRateFactor = 0f
     }
 
     fun release() {
@@ -436,10 +450,6 @@ class AudioPlaybackController(
         currentIndex = index
         val song = queue[index]
         lastPlaybackError = null
-        if (haloSongSeededId != song.id) {
-            haloSongSeededId = song.id
-            haloPhase = (song.id.and(0xFF) * 1.37f) % 20f
-        }
         durationMs = if (song.durationMs > 0L) song.durationMs else PlaybackTimeFormat.parseDurationMs(song.duration)
         positionMs = 0L
         playbackSnapshot = PlaybackSnapshot(song = song, playbackState = PlaybackUiState.PLAYING)
