@@ -111,7 +111,7 @@ class OverScrollAndPressTest {
     }
 
     @Test
-    fun songsOverscrollWiredOfficialRouteOnlyOnSongs() {
+    fun libraryOverscrollAndTabTransitionsCoverAllScrollPages() {
         val screens = File(
             repoRoot(),
             "app/src/main/kotlin/com/spike/glass/app/ui/LibraryScreens.kt",

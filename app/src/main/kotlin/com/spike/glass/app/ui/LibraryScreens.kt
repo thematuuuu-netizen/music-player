@@ -31,8 +31,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideIn
+import androidx.compose.animation.slideOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.lazy.items
@@ -83,6 +83,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spike.glass.app.data.Album
@@ -200,14 +201,14 @@ fun LibraryScreenHost(
             transitionSpec = {
                 val direction = if (targetState.tab.ordinal >= initialState.tab.ordinal) 1 else -1
                 val motion = spring<Float>(dampingRatio = 0.86f, stiffness = 610f)
-                val offsetMotion = spring<Int>(dampingRatio = 0.86f, stiffness = 610f)
-                (slideInHorizontally(
-                    initialOffsetX = { width -> direction * (width / 40) },
+                val offsetMotion = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 610f)
+                (slideIn(
+                    initialOffset = { size -> IntOffset(direction * (size.width / 40), 0) },
                     animationSpec = offsetMotion,
                 ) + fadeIn(animationSpec = motion) +
                     scaleIn(initialScale = 0.985f, animationSpec = motion)) togetherWith
-                    (slideOutHorizontally(
-                        targetOffsetX = { width -> -direction * (width / 40) },
+                    (slideOut(
+                        targetOffset = { size -> IntOffset(-direction * (size.width / 40), 0) },
                         animationSpec = offsetMotion,
                     ) + fadeOut(animationSpec = motion))
             },
@@ -378,6 +379,7 @@ fun LibraryScreenHost(
         }
         }
     }
+}
 }
 
 @Composable
