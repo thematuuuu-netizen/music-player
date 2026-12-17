@@ -161,11 +161,11 @@ Scope: the six defects of the 2026-12-11 redo prompt. Except the local-music per
 
 **Required:** prove the actual layer/capture tree with file:line evidence first. Then rebuild the SELECTION ONLY from liquidum's original source (pinned commit; every value cites liquidum file:line). Layer truth: layer 1 = page; layer 2 = QWEA0 glass capsule; layer 3 = crisp tab icons; layer 4 = selection lens sampling layers 2+3, NEVER raw layer-1 list text. Refraction at the rim; icon readable in light and dark theme. HARD GUARD: if the rendered QWEA0 View genuinely cannot be sampled without a fake copy, second blur system, screenshot/atlas, solid colour, or capsule-material replacement — stop and report proof + real options; a truthful stop beats another rejected selection.
 
-### E. Songs list overscroll lacks the iOS rubber-band (redo §7a)
+### E. Scrollable library pages need Cupertino rubber-band + tab page motion (Fix 6)
 
-**Observed (rejected implementation):** overscroll was a linear clamp, not the iOS rubber-band feel.
+**Observed:** overscroll previously existed only on Songs and was reported as a linear clamp; other tabs lacked the rubber-band. Tab changes had no page transition.
 
-**Required:** the exact iOS rubber-band function (prompt-supplied formula, `c = 0.55`), pure and unit-tested; raw pull accumulates only past the edge via the official Compose nested-scroll route; displayed offset = `rubberBand(rawPull, viewportDimension)`; reverse movement unwinds raw pull first; release animates raw pull to 0 with a spring and stops completely. The list moves as ONE piece (no tearing, duplication, reordering or jump, top and bottom). Tests: 0→0, monotonic, always less than raw pull, asymptote below dimension, sign preserved.
+**Required:** apply the dimension-aware `c = 0.55` rubber-band on all tab/detail scrollables through one host-level nested-scroll route; accumulate unconsumed edge delta, unwind on reverse movement, spring/bounce to rest, and translate one clipped page without platform stretch/glow. Tab changes use liquidum's page fade spring and preserve every tab's scroll state; tab bar and mini-player stay fixed. See `docs/FIX6-OVERSCROLL-PAGE-TRANSITION.md` for pinned source/implementation and phone acceptance limits.
 
 ### F. Mini-player capsule press compression (redo §7b)
 

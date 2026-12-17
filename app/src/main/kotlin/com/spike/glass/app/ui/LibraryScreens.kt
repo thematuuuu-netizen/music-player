@@ -27,8 +27,17 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,14 +48,17 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.toArgb
@@ -62,6 +74,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -113,6 +126,16 @@ sealed interface DetailRoute {
     data class PlaylistDetail(val playlistId: String) : DetailRoute
 }
 
+private data class LibraryScreenTarget(val tab: GlassTab, val route: DetailRoute) {
+    val saveKey: String
+        get() = when (val detail = route) {
+            DetailRoute.None -> "library_${tab.name}"
+            is DetailRoute.AlbumDetail -> "album_${detail.albumId}"
+            is DetailRoute.ArtistDetail -> "artist_${detail.artistId}"
+            is DetailRoute.PlaylistDetail -> "playlist_${detail.playlistId}"
+        }
+}
+
 enum class SongSortOrder(val label: String) {
     DEFAULT("Default"),
     TITLE("Title"),
@@ -153,14 +176,47 @@ fun LibraryScreenHost(
     artistOverrides: Map<Int, String> = emptyMap(),
 ) {
     val bg = Color(tokens.backgroundArgb)
+    val overscrollScope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+    val overscroll = remember(density) { SongListOverScrollState(overscrollScope, density) }
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { overscroll.setViewport(it.width, it.height) }
+            .nestedScroll(overscroll)
+            .clipToBounds()
+            .graphicsLayer {
+                translationX = overscroll.displayOffsetPx.x
+                translationY = overscroll.displayOffsetPx.y
+            }
             .background(bg),
     ) {
-        when (detailRoute) {
+        val stateHolder = rememberSaveableStateHolder()
+        val target = LibraryScreenTarget(selectedTab, detailRoute)
+        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+            AnimatedContent(
+            targetState = target,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val direction = if (targetState.tab.ordinal >= initialState.tab.ordinal) 1 else -1
+                val motion = spring<Float>(dampingRatio = 0.86f, stiffness = 610f)
+                val offsetMotion = spring<Int>(dampingRatio = 0.86f, stiffness = 610f)
+                (slideInHorizontally(
+                    initialOffsetX = { width -> direction * (width / 40) },
+                    animationSpec = offsetMotion,
+                ) + fadeIn(animationSpec = motion) +
+                    scaleIn(initialScale = 0.985f, animationSpec = motion)) togetherWith
+                    (slideOutHorizontally(
+                        targetOffsetX = { width -> -direction * (width / 40) },
+                        animationSpec = offsetMotion,
+                    ) + fadeOut(animationSpec = motion))
+            },
+            label = "Library page transition",
+        ) { page ->
+            stateHolder.SaveableStateProvider(page.saveKey) {
+                when (val route = page.route) {
             is DetailRoute.AlbumDetail -> {
-                val album = albums.firstOrNull { it.id == detailRoute.albumId }
+                val album = albums.firstOrNull { it.id == route.albumId }
                 if (album != null) {
                     AlbumDetailView(
                         album = album,
@@ -182,7 +238,7 @@ fun LibraryScreenHost(
                 }
             }
             is DetailRoute.ArtistDetail -> {
-                val artist = artists.firstOrNull { it.id == detailRoute.artistId }
+                val artist = artists.firstOrNull { it.id == route.artistId }
                 if (artist != null) {
                     ArtistDetailView(
                         artist = artist,
@@ -206,7 +262,7 @@ fun LibraryScreenHost(
                 }
             }
             is DetailRoute.PlaylistDetail -> {
-                val playlist = playlists.firstOrNull { it.id == detailRoute.playlistId }
+                val playlist = playlists.firstOrNull { it.id == route.playlistId }
                 if (playlist != null) {
                     PlaylistDetailView(
                         playlist = playlist,
@@ -233,7 +289,7 @@ fun LibraryScreenHost(
                 }
             }
             DetailRoute.None -> {
-                when (selectedTab) {
+                when (page.tab) {
                     GlassTab.HOME -> HomeTabView(
                         songs = songs,
                         albums = albums,
@@ -316,8 +372,10 @@ fun LibraryScreenHost(
                         onToggleFavorite = onToggleFavorite,
                         onOpenSongMore = onOpenSongMore,
                     )
+                    }
                 }
             }
+        }
         }
     }
 }
@@ -690,16 +748,9 @@ private fun SongsTabView(
     val surface = Color(tokens.surfaceArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
 
-    // §7a: Songs overscroll ONLY — raw pull past the edge, `rubberBand` display, spring settle.
-    val overScrollScope = rememberCoroutineScope()
-    val songsOverScroll = remember { SongListOverScrollState(overScrollScope) }
-
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { songsOverScroll.onViewportHeight(it.height) }
-            .nestedScroll(songsOverScroll)
-            .graphicsLayer { translationY = songsOverScroll.displayOffsetPx },
+        modifier = Modifier.fillMaxSize(),
+
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
         item(key = "songs_header") {

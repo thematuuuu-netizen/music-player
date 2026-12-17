@@ -120,13 +120,20 @@ class OverScrollAndPressTest {
             repoRoot(),
             "app/src/main/kotlin/com/spike/glass/app/ui/SongListOverScroll.kt",
         ).readText()
-        // The Songs list and only the Songs list uses the connection.
+        // A single parent connection handles all descendant library tabs and detail lists.
         assertEquals(1, Regex("SongListOverScrollState\\(").findAll(screens).count())
-        assertTrue(screens.contains(".nestedScroll(songsOverScroll)"))
-        assertTrue(screens.contains("translationY = songsOverScroll.displayOffsetPx"), "one-piece translate")
-        assertTrue(overScroll.contains("rubberBand(rawPullPx, viewportHeightPx)"), "display = rubberBand(rawPull, dimension)")
-        assertTrue(overScroll.contains("override fun onPostScroll"), "official nested-scroll route")
+        assertTrue(screens.contains(".nestedScroll(overscroll)"))
+        assertTrue(screens.contains("LocalOverscrollFactory provides null"), "disable platform stretch/glow")
+        assertTrue(screens.contains("translationY = overscroll.displayOffsetPx.y"), "one-piece vertical translation")
+        assertTrue(screens.contains("translationX = overscroll.displayOffsetPx.x"), "one-piece horizontal translation")
+        assertTrue(overScroll.contains("0.55f / dimensionDp"), "Cupertino 0.55 rubber-band coefficient")
+        assertTrue(overScroll.contains("override fun onPostScroll"), "nested-scroll edge capture")
         assertTrue(overScroll.contains("override fun onPreScroll"), "unwind-first on reverse movement")
-        assertTrue(overScroll.contains("spring(dampingRatio = 1f"), "release settles on a spring, stops completely")
+        assertTrue(overScroll.contains("Spring.DampingRatioLowBouncy"), "fling edge bounce spring")
+        assertTrue(overScroll.contains("stiffness = 200f"), "settle spring")
+        assertTrue(screens.contains("AnimatedContent("), "tab page switch uses a bounded transition")
+        assertTrue(screens.contains("rememberSaveableStateHolder()"), "per-tab scroll state survives switching")
+        assertTrue(screens.contains("dampingRatio = 0.86f, stiffness = 610f"), "UIKit fade spring response 0.255 / damping 0.86")
+        assertTrue(screens.contains("translationY = overscroll.displayOffsetPx.y"), "tab transition leaves dock outside LibraryScreenHost")
     }
 }
