@@ -158,8 +158,9 @@ class PauseAndRealLyricsTest {
         val factorDefs = Regex("animateFloatAsState\\(\\s*targetValue = if \\(isPlaying\\)").findAll(nowPlaying).count()
         assertEquals(1, factorDefs, "exactly one pause factor (npPauseFade)")
         assertTrue(nowPlaying.contains("label = \"npPauseFade\""))
-        assertEquals(3, Regex("\\.pauseAdjusted\\(pauseFactor\\)").findAll(nowPlaying).count())
-        assertTrue(nowPlaying.contains("Brush.verticalGradient(listOf(topColor, midColor, bottomColor))"))
+        assertEquals(3, Regex("\\.pauseAdjusted\\(pauseFactor, paletteTuning\\.pausedBrightness\\)").findAll(nowPlaying).count())
+        assertTrue(nowPlaying.contains("TunedLinearBrush("))
+        assertTrue(nowPlaying.contains("stops = listOf(paletteTuning.topPosition, paletteTuning.middlePosition, paletteTuning.bottomPosition)"))
         // No black overlay may be introduced on pause.
         val overlayLine = nowPlaying.lineSequence().count { it.contains("Color.Black") && it.contains("background") && it.contains("pause") }
         assertEquals(0, overlayLine, "no pause overlay")
