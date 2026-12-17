@@ -6,6 +6,7 @@
 - Exact commit inspected: `e38c6f7f9acef684ed0454fabb6aeacfb5c45d66` (checked out detached in `/tmp/liquidum-src`; matches the pin already recorded in `LiquidumSourceMap.kt`).
 - README/guide read: `README.md:1-30,175-228,244-246` (project/source intent, controls, and tab bar lift/follow description).
 - Liquidum source files and sections read for this port:
+  - `lib/src/bars/transition.dart:31-80` — enter/exit springs and behavior for changing glass platters, back buttons, and toolbars.
   - `lib/src/tab_bar/tab_bar.dart:254-378,380-425,2012-2074,2471-2560` — tab-bar state/ticker/wake/pointer handling, shared capture and lens pass, content atlas, tab painting.
   - `lib/src/tab_bar/physics.dart:181-233,267-338,804-835` — platter swell/stretch, catch-up, lens lift, bounds, flex, press glow.
   - `lib/src/lens/lens_flex.dart:31-118` — velocity smoothing, flex limits, scale/drift spring.
@@ -49,6 +50,25 @@
 Source inspection shows the app already calls `Qwea0GlassConfigs.applySelectionLens` for a real QWEA0 `CLEAR` view, and supplies `hosts.rootGlass` as `backdropSource` (the capsule and its child ComposeView, not the page). The physics already has wake, lift and flex inputs, and the dock invalidates the lens while it is moving. The mismatch visible in source was the selected-state fallback: `TabBarCrispContent` painted a fixed dark/light `drawRoundRect` at rest, while the QWEA0 lens was hidden at `lift == 0`. That guaranteed a flat grey oval at rest irrespective of the refraction settings. This patch removes that flat canvas indicator; the icon's existing selected/unselected tint remains. It also removes a redundant explicit `contentView.invalidate()` from the moving-lens update; selection/theme changes still update the ComposeView state.
 
 The QWEA0 lens source already records supported parameters and gaps in `Qwea0GlassHost.kt`'s `applySelectionLens` KDoc: 17.5pt inner refraction and 7pt bevel, clear/no-tint/no-blur, and 3.68 aberration are carried across. QWEA0's falloff is its own 2.0 profile rather than Liquidum's circular-sag profile; the Liquidum 9pt warp, 14pt dispersion depth, SDR tone and exact drop shadow have no QWEA0 parameters and are not fabricated. The source path is documented in KNOWN-BUGS §25 and the executable lens-source contract test.
+
+## Glass-button/capsule interaction inventory (audit complete)
+
+The audit covered the app's UI call sites and custom pointer handlers, not just the shared button composable. Upstream enter/exit behavior was read from Liquidum `lib/src/bars/transition.dart:31-80`; press mechanics and wake values are mapped above.
+
+| App surface and source | Material / current interaction | Fix 5 treatment and exclusion boundary |
+|---|---|---|
+| Persistent Search and Menu buttons: `ChromeAndSettingsOverlays.kt:116-179` | QWEA0 CLEAR via `LiquidumGlassButton`; top toolbar has its own scale/alpha enter/exit. | Must retain app icons, gain common press deformation/glow. Search later gets the separate merge transition. |
+| Now Playing Exit, Lyrics, Music Settings: `NowPlayingScreen.kt:509-518,871-888` | QWEA0 CLEAR `LiquidumGlassButton`, control-layer visibility springs. | Press deformation/glow; no changes to Fix 1 entry-only morph, settled page or exit. |
+| Now Playing Like, Shuffle, Repeat: `NowPlayingScreen.kt:695-705,798-851` | QWEA0 CLEAR `LiquidumGlassButton`; existing icon/fill/state animation is rendered from current player state. | Button press deformation/glow only. Icon assets, fill/state animation and toggle semantics stay untouched. |
+| Now Playing previous/play/next and Settings close: `NowPlayingScreen.kt:808-834`; `ChromeAndSettingsOverlays.kt:583-590` | Existing crisp app icons through `LiquidumPressIconButton`; no glass material. | Preserve the current icon artwork and apply shared Liquidum press deformation; Prismal glass glow is not added because these are not QWEA0 glass surfaces. |
+| Mini-player capsule/open target: `FloatingGlassDock.kt:138-145,320-449,470-517` | QWEA0 REGULAR capsule; `MiniPlayerVisibilityPhysics` for enter/exit and `GlassPressPhysics` for opening. | Capsule must retain its layout and Now Playing entry behavior; the audit identified no finger-follow Prismal glow overlay here yet. |
+| Mini-player Play/Pause and Next: `FloatingGlassDock.kt:568-631` | Two app-icon click targets inside the capsule, currently plain `clickable`; no per-control press physics or finger-follow glow. | This is an interaction gap to close using the common press system; preserve the progress-ring drawing and actions. |
+| Tab capsule and selected lens: `FloatingGlassDock.kt:636-807`; `Qwea0GlassHost.kt:258-335` | QWEA0 REGULAR capsule, existing `TabBarPhysics`; custom touch overlay. | Tab bar is explicitly excluded from Prismal press glow. Its selection lens must remain present and will be rebuilt in the next part; do not leave the bar without one. |
+| Settings toggle: `LiquidumSwitch.kt:73-302` | Existing Liquidum switch, with its own track/thumb/lens interaction. | Explicitly excluded from this port; keep unchanged. |
+| Playback speed ruler: `ChromeAndSettingsOverlays.kt:993-1148` | Custom continuous ruler and QWEA0 bubble. | Explicitly excluded from button press glow; ruler source audit and value mapping are above. |
+| Search console Done/Clear and settings/row actions | Compose surface controls, not QWEA0 glass action buttons. | Retain their current behaviors; no per-button glass capture or glow is introduced. |
+
+This inventory is complete as a source audit. Its two identified gaps (mini-player capsule glow and individual mini-player action feedback) are implementation items, not accepted behavior; they are included in the ongoing Fix 5 work and will be retested before completion.
 
 ## Fix 5 follow-up implementation evidence
 
