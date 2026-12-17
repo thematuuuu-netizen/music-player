@@ -56,7 +56,7 @@ class NowPlayingDragBlurTest {
         assertTrue(nowPlaying.contains("size.width * 0.06f"))
         assertTrue(nowPlaying.contains("size.height * 0.15f"))
         assertTrue(nowPlaying.contains("0.9f * density.density"))
-        assertTrue(nowPlaying.contains("transitionProgress < 0.95f"))
+        assertTrue(nowPlaying.contains("latestTransitionProgress < 0.95f"))
         assertTrue(activity.contains("state.nowPlayingDragProgress = (1f - fraction).coerceIn(0f, 1f)"))
         assertTrue(activity.contains("state.nowPlayingDragActive = true"))
     }
