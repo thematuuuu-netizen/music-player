@@ -938,7 +938,6 @@ fun NowPlayingSheetHost(
     onSetEqBands: (List<Float>) -> Unit,
     onSetLyricsFontScale: (Float) -> Unit,
     onSetLyricsAnimStyle: (String) -> Unit,
-    onSetGradientTuning: (com.spike.glass.design.player.GradientTuningSettings) -> Unit,
     onSaveSongTags: (songId: Int, title: String, artist: String) -> Unit,
     onResetSongTags: (songId: Int) -> Unit,
     onOpenChangeCover: (Song) -> Unit,
@@ -975,7 +974,6 @@ fun NowPlayingSheetHost(
             onSetPitch = onSetPitch,
             onSetEqEnabled = onSetEqEnabled,
             onSetEqBands = onSetEqBands,
-            onSetGradientTuning = onSetGradientTuning,
             onSaveSongTags = onSaveSongTags,
             onResetSongTags = onResetSongTags,
             onOpenChangeCover = { song ->
@@ -1415,7 +1413,6 @@ private fun NowPlayingMusicSettingsSheet(
     onOpenQueue: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenLyricsOptions: () -> Unit,
-    onSetGradientTuning: (com.spike.glass.design.player.GradientTuningSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val font = LocalAppFontFamily.current
@@ -1487,14 +1484,6 @@ private fun NowPlayingMusicSettingsSheet(
                     container = cardBg,
                     contentColor = textPrimary,
                     onClick = onOpenLyricsOptions,
-                )
-            }
-
-            SettingsGroupCard(title = "Gradient Tuning", tokens = tokens) {
-                GradientTuningPanel(
-                    settings = settings.gradientTuning,
-                    tokens = tokens,
-                    onChange = onSetGradientTuning,
                 )
             }
 

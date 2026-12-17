@@ -345,3 +345,10 @@ Every listed section resets independently; reset restores current defaults and c
 - [x] Added a pure exponential velocity envelope; pause continues ticking only until velocity reaches rest (0.30s time constant), then the ticker exits. Reduce Motion forces zero velocity; track changes and cover visibility changes never assign a new phase.
 - [ ] Phone acceptance: consecutive coverless changes, covered-track interlude, pause ease-to-stop, and resume from the same phase. Animation appearance/phase continuity is not device verified.
 - [x] CI receipt: commits `410a654` and `4c42677` are pushed; final-head [build 50170054274](https://github.com/thematuuuu-netizen/music-player/actions/runs/50170054274) and [design tests 50170054261](https://github.com/thematuuuu-netizen/music-player/actions/runs/50170054261) passed. Initial build run 50169765147 caught a prohibited return inside `withFrameNanos`; the follow-up loop flag compiled and passed. See `docs/FIX3-HALO-CONTINUITY.md`.
+
+### Fix 4 — Phase 7 gradient tuning location correction
+
+- [x] Removed the single `GradientTuningPanel` from Now Playing Music Settings; mounted it in hamburger Settings → Appearance → Gradient Tuning. Existing seven sections, controls, defaults, ranges/increments, reset logic, `gradient_tuning_v1` persistence key and encoding remain unchanged.
+- [x] Edit callback continues through `PrefsStore.setGradientTuning` and sanitizes the same settings state; no migration/reset of saved values.
+- [ ] Phone acceptance: confirm Tune appears only under hamburger Settings, all seven sections and controls remain intact, existing values are present, and edits survive app restart.
+- [ ] CI receipt: Fix 4 commit + build/test links after push. See `docs/FIX4-GRADIENT-TUNING-LOCATION.md`.

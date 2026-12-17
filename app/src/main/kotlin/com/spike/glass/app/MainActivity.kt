@@ -1055,6 +1055,11 @@ private fun ModalOverlayLayer(
                         state.prefsStore.setMotionStyle(m)
                         state.settings = state.settings.copy(motionStyleId = m)
                     },
+                    onSetGradientTuning = { tuning ->
+                        val clean = tuning.sanitized()
+                        state.prefsStore.setGradientTuning(clean)
+                        state.settings = state.settings.copy(gradientTuning = clean)
+                    },
                     onSetSpeed = { sp ->
                         state.prefsStore.setPlaybackSpeed(sp)
                         state.player.setAudioSpeed(sp)
@@ -1132,11 +1137,6 @@ private fun ModalOverlayLayer(
                     onSetLyricsAnimStyle = { st ->
                         state.prefsStore.setLyricsAnimStyle(st)
                         state.settings = state.settings.copy(lyricsAnimStyleId = st)
-                    },
-                    onSetGradientTuning = { tuning ->
-                        val clean = tuning.sanitized()
-                        state.prefsStore.setGradientTuning(clean)
-                        state.settings = state.settings.copy(gradientTuning = clean)
                     },
                     onSaveSongTags = { songId, title, artist ->
                         val nextTitles = state.settings.songTitleOverrides.toMutableMap()

@@ -9,6 +9,7 @@ import java.io.File
 import com.spike.glass.design.player.ScrimGradientTuning
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -70,11 +71,14 @@ class GradientTuningTest {
             .firstOrNull { File(it, "settings.gradle.kts").exists() }
             ?: error("repo root not found")
         val nowPlaying = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt").readText()
+        val settingsPanel = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt").readText()
         val miniPlayer = File(root, "app/src/main/kotlin/com/spike/glass/app/glass/FloatingGlassDock.kt").readText()
         assert(nowPlaying.contains("tuning = settings.gradientTuning.nowPlayingBackdrop"))
         assert(nowPlaying.contains("tuning = settings.gradientTuning.nowPlayingArtwork"))
         assert(miniPlayer.contains("tuning = miniPlayerHaloTuning"))
-        assert(nowPlaying.contains("GradientTuningPanel("))
+        assertFalse(nowPlaying.contains("GradientTuningPanel("), "tuning editor must not be inside Now Playing")
+        assertTrue(settingsPanel.contains("GradientTuningPanel("), "tuning editor belongs in hamburger Settings")
+        assertTrue(settingsPanel.contains("onSetGradientTuning: (GradientTuningSettings) -> Unit"))
     }
 
     @Test

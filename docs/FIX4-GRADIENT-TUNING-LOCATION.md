@@ -1,0 +1,5 @@
+# Fix 4 — gradient tuning moved to main Settings
+
+The `GradientTuningPanel` is removed from the Now Playing Music Settings sheet and appears in the hamburger Drawer & Settings panel under Appearance → Gradient Tuning. The panel remains the same implementation (`GradientTuningControls.kt`): all seven independent sections, current controls, ranges, increments, defaults, and per-section reset behavior are unchanged. MainActivity routes edits through the existing `PrefsStore.setGradientTuning` path and `AppSettingsState.gradientTuning`; the `gradient_tuning_v1` key/encoding is untouched, so existing tuned values remain in place across the move and app restarts. There is no second panel in Now Playing.
+
+`GradientTuningTest.threeAnimatedSurfacesReceiveDifferentPersistedSections` now asserts the panel exists in the drawer settings source and not in Now Playing, while preserving source guards for the three animated surfaces. `git diff --check`, Phase 5 pitfalls, and CI receipts are recorded in this file/checklist as Fix 4 closes. Phone acceptance of the new location and persistence after restart remains the user's check.
