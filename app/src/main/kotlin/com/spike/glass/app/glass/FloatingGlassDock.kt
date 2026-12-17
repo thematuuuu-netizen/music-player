@@ -722,34 +722,54 @@ fun FloatingGlassDock(
                         rootGlass.translationY = platterDy
 
                         val droplet = hosts.dropletGlass
-                        if (lift > 0.001f && dockWidthPx > 0) {
+                        if (dockWidthPx > 0) {
                             val wPx = (lensRectDp.width.toFloat() * pxPerDp).roundToInt().coerceAtLeast(2)
                             val hPx = (lensRectDp.height.toFloat() * pxPerDp).roundToInt().coerceAtLeast(2)
                             val lp = droplet.layoutParams as FrameLayout.LayoutParams
-                            if (lp.width != wPx || lp.height != hPx) {
+                            val sizeChanged = lp.width != wPx || lp.height != hPx
+                            if (sizeChanged) {
                                 lp.width = wPx
                                 lp.height = hPx
                                 droplet.layoutParams = lp
                             }
-                            Qwea0GlassConfigs.applySelectionLens(
-                                view = droplet,
-                                shortSidePx = hPx.toFloat(),
+                            // Configuration is stable across the live lens-size spring. Reapplying
+                            // QWEA0's material config each tick would redo unnecessary view work.
+                            val lensConfigKey = Qwea0GlassConfigs.configKey(
+                                shortSidePx = capsuleHeightPx,
                                 isDark = isDark,
                                 reduceTransparency = reduceTransparency,
                                 isForeground = isForeground,
-                                // §6.3 layer truth: L1 = page (list text); L2 = the QWEA0 glass
-                                // capsule (this rootGlass); L3 = crisp tab icons in their slots
-                                // (contentView); L4 = this selection lens ABOVE the capsule,
-                                // sampling L2 + L3 (the capsule glass and the icon under it) via
-                                // its own parent's rendered draw — NEVER L1. QWEA0's BackdropCapture
-                                // hides only the droplet while capturing its direct parent.
+                                isDynamic = isDynamic,
                                 backdropSource = hosts.rootGlass,
                             )
+                            val configChanged = droplet.appliedConfigKey != lensConfigKey
+                            if (configChanged) {
+                                droplet.appliedConfigKey = lensConfigKey
+                                Qwea0GlassConfigs.applySelectionLens(
+                                    view = droplet,
+                                    shortSidePx = capsuleHeightPx,
+                                    isDark = isDark,
+                                    reduceTransparency = reduceTransparency,
+                                    isForeground = isForeground,
+                                    // §6.3 layer truth: L1 = page (list text); L2 = the QWEA0 glass
+                                    // capsule (this rootGlass); L3 = crisp tab icons in their slots
+                                    // (contentView); L4 = this selection lens ABOVE the capsule,
+                                    // sampling L2 + L3 (the capsule glass and the icon under it) via
+                                    // its own parent's rendered draw — NEVER L1. QWEA0's BackdropCapture
+                                    // hides only the droplet while capturing its direct parent.
+                                    backdropSource = hosts.rootGlass,
+                                )
+                            }
+                            val becameVisible = droplet.visibility != View.VISIBLE
                             droplet.visibility = View.VISIBLE
                             droplet.translationX = lensRectDp.left * pxPerDp
                             droplet.translationY = lensRectDp.top * pxPerDp
-                            droplet.alpha = (lift * 4f).coerceIn(0f, 1f)
-                            droplet.invalidate()
+                            // Liquidum keeps a resting selection visible; use clear QWEA0 refraction
+                            // rather than a painted oval, then move/grow this same lens with lift.
+                            droplet.alpha = maxOf(1f - lift, (lift * 4f).coerceIn(0f, 1f))
+                            if (configChanged || sizeChanged || becameVisible || tabPhysics.isActive) {
+                                droplet.invalidate()
+                            }
                         } else if (droplet.visibility != View.GONE) {
                             droplet.visibility = View.GONE
                         }

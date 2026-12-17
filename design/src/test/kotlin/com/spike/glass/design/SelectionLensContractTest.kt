@@ -33,7 +33,7 @@ class SelectionLensContractTest {
         assertTrue(dock.contains("backdropSource = hosts.rootGlass"), "lens must sample the capsule")
         val lensCall = dock
             .substringAfter("Qwea0GlassConfigs.applySelectionLens(")
-            .substringBefore(")\n                            droplet.visibility")
+            .substringBefore("\n                                )")
         assertTrue(lensCall.contains("hosts.rootGlass"), "selection lens source = rootGlass (L2+L3)")
         assertTrue(!lensCall.contains("hosts.contentView"), "must not sample the old transparent-icon source")
         assertTrue(!lensCall.contains("backdrop?.backdropView"), "must never sample L1 (the page)")
@@ -89,9 +89,23 @@ class SelectionLensContractTest {
         // Follow-the-finger + lift + radius mechanics untouched (§6: "keep exactly as they are").
         assertTrue(dock.contains("tabPhysics.lensRectDp"), "lens rect from the approved physics")
         assertTrue(dock.contains("tabPhysics.liftProgress"), "lift from the approved physics")
-        assertTrue(dock.contains("droplet.alpha = (lift * 4f)"), "kMaterialFade 4x lift (lens_material.glsl:44)")
+        assertTrue(dock.contains("maxOf(1f - lift, (lift * 4f).coerceIn(0f, 1f))"), "resting and lifted Liquidum selection fades stay represented in clear QWEA0 glass")
+        assertTrue(dock.contains("lensRectDp"), "same liquidum geometry drives resting and lifted lens")
+        assertTrue(dock.contains("tabPhysics.isActive"), "lens redraws only while physics moves")
+        assertTrue(dock.contains("droplet.appliedConfigKey != lensConfigKey"), "stable QWEA config is gated across motion frames")
         assertTrue(!dock.contains("Resting indicator pill"), "no flat gray pill at rest")
         assertTrue(!dock.contains("pillFill"), "selected resting state must not be a tinted oval")
+    }
+
+    @Test
+    fun lensUsesTwoPassParentSourceAndPrecomposedIconContent() {
+        val dock = dock()
+        val qwea = qwea0()
+        assertTrue(dock.contains("TabBarHostViews(rootGlass, contentCompose, droplet)"))
+        assertTrue(dock.contains("backdropSource = hosts.rootGlass"), "lens pass samples the rendered bar and icons")
+        assertTrue(dock.contains("TabBarCrispContent(tabContentState.value)"), "icons are composed in one shared host")
+        assertTrue(!dock.contains("contentView.invalidate()"), "do not repaint the icon atlas per lens frame")
+        assertTrue(!qwea.contains("setCustomBackdropCapture("), "custom capture is not installed on the GPU glass path")
     }
 
     @Test
