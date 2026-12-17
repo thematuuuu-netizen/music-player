@@ -238,3 +238,58 @@ Status: layer tree proven below BEFORE the fix (redo round 2026-12-11); fix in t
 ⇒ Sampling L2 into L4 is supported by the pinned QWEA0 v2.0.11 capture path; the hard guard does not trigger. The lens is rebuilt with `backdropSource = glassOverlayView` (L2+L3) and its optical values from liquidum `e38c6f7f…` (every number cited in `applySelectionLens`).
 
 §25 fix (p5b): `applySelectionLens` captures `hosts.rootGlass` (L2+L3 — capsule glass + the icon under it, `FloatingGlassDock.kt` droplet update block), never the page (L1). Optics rebuilt from liquidum `e38c6f7f…` with per-value file:line (see `Qwea0GlassHost.applySelectionLens` doc); divergences recorded in code. The settings-switch thumb lens keeps `applyTabDroplet` unchanged (DO-NOT-TOUCH toggle).
+
+## 26. Phone verdict 2026-12-17 — Phase 0 diagnosis inventory (no app code changed)
+
+All line references below are source observations at the Phase 0 start HEAD `845650d45cbfa200d63c9a9463e31afb78a7a4e6`. This inventory is diagnosis evidence, not a claim that a specific sound or visual artifact was reproduced in this sandbox.
+
+### Media session / notification starting state
+
+- `AudioPlaybackController` owns one `ExoPlayer?` and one `MediaSession?` (`app/src/main/kotlin/com/spike/glass/app/player/AudioPlaybackController.kt:142-143`). It creates the player and `MediaSession.Builder(ctx, player).build()` together at `:455-509`; MediaSession is therefore currently an in-process controller object, not a persistent playback service.
+- Real MediaStore tracks use that ExoPlayer and set Media3 `MediaMetadata` title/artist/album/art URI (`AudioPlaybackController.kt:425-445`). Synthetic fallback tracks instead start the `AudioTrack` PCM worker (`:449-452,:512-557`) and do not use the MediaSession. `release()` releases both objects (`:403-410`).
+- The manifest has only audio-read permissions and the launcher Activity (`app/src/main/AndroidManifest.xml:1-23`): there is no service declaration, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, or `POST_NOTIFICATIONS` permission. No `MediaSessionService`, playback notification service, or notification permission request exists under `app/src` (source search at Phase 0).
+- Diagnosis: the code has a MediaSession object for the real-track path but lacks the Media3 foreground-service/notification route; synthetic fallback is not attached to it. This is sufficient to explain why the app has no managed playback notification/lock-screen control surface. Service lifecycle, Android 13+ permission, notification artwork/progress, and external-control synchronization remain Phase 1 work.
+
+### Search state, grouping, scroll, and return ownership
+
+- Search overlay owns `rememberTextFieldState()` locally at `ui/ChromeAndSettingsOverlays.kt:221-222`; its `LazyColumn` has no hoisted `LazyListState` (`:349-352`). There is no `rememberLazyListState` or search-state holder in the current app source.
+- Search results are presently emitted in the order Artists (`:353-381`), Albums (`:383-411`), Playlists (`:413-435`), then Songs (`:438-455`), opposite the requested Songs → Albums → Artists order. Empty-query quick songs are retained; playlist results are also included. The source filters and result keying are at `:224-247`.
+- `MusicPlayerAppState` owns only `searchOpen`, not query or scroll state (`MainActivity.kt:116-123`). The underlying library/search content is only composed while `npProgress < 0.99f` (`MainActivity.kt:589-699`); Now Playing is a separate layer above it (`:702-713`). Search local state can therefore be removed from composition when Now Playing reaches its open endpoint. Back priority currently handles search before `nowPlayingOpen` (`MainActivity.kt:838-860`).
+- Diagnosis: grouping/order and exact search restoration are not implemented. Search state and list position need an owner above the overlay/Now Playing composition boundary; phone verification is still required for actual scroll restoration.
+
+### Now Playing morph and drag
+
+- `MusicPlayerAppState` owns `Animatable(0f)` (`MainActivity.kt:132`). `BackdropCoordinatorAndContent` targets it from `nowPlayingOpen` and animates show/dismiss with a spring; current values are damping `0.96`, stiffness `327.6` entering and `560` exiting, scaled by the chosen motion style (`MainActivity.kt:511-530`). These are current implementation values, not approval for new values.
+- Backdrop and chrome layers each currently use bottom translation plus alpha keyed to the same progress (`NowPlayingScreen.kt:198-205,427-436`). Exit button sets `nowPlayingOpen = false` (`:454-462`, wired `MainActivity.kt:815`); the system Back handler sets it false only after earlier modal/search conditions (`MainActivity.kt:838-860`).
+- Pointer handling on the Now Playing capsule is Liquidum press physics (`NowPlayingScreen.kt:519-541`); the seek bar also owns its own interaction. No drag-to-dismiss detector is attached to the empty background/gradient area. No drag fraction feeds backdrop blur. The current opening is a shared progress-driven layer transition, not a mini-capsule geometry morph; no pointer-velocity threshold path exists.
+- Diagnosis: the requested page/capsule morph, empty-area-only downward drag, direct blur-vs-drag relationship, 15% threshold, and velocity dismissal are absent. Whether the existing shared-backdrop pipeline can produce the requested revealed-background blur without a second pass must be proved before implementation; no fallback gray overlay is approved.
+
+### Pitch/speed chain and evidence limits
+
+- Real-track chain: ExoPlayer's renderer factory adds the app's `EqAndBassAudioProcessor` to `DefaultAudioSink` and disables audio-output playback-parameter handling (`AudioPlaybackController.kt:455-481,459-470`). That processor accepts decoded PCM16 only, retains the input sample rate/channel count and rebuilds per-channel EQ processors at that rate (`EqAndBassAudioProcessor.kt:51-68`), then applies EQ and hands samples onward (`:70-113`). The controller supplies `PlaybackParameters(speed, pitch)` on start/resume and on every setter call (`AudioPlaybackController.kt:238-239,318-325,430-443`); parameter changes are assigned directly, with no app-level ramp/smoothing state.
+- The settings/UI path currently uses both values as continuous ratios in `0.5..2.0` (`PrefsStore.kt:117-118,173-178`); settings steppers change by `0.05` (`ChromeAndSettingsOverlays.kt:779-797`). Pitch is not currently expressed as semitones and no `2^(n/12)` mapping is present. Track playback parameters are also used in the synthetic fallback: its own PCM generator multiplies oscillator frequencies by `pitch` and advances musical time by `speed` (`AudioPlaybackController.kt:575-612`); that is not a real-media time-stretcher.
+- The EQ implementation allows up to ±12 dB and clamps output samples to `[-0.98,0.98]` after processing (`design/src/main/kotlin/com/spike/glass/design/player/PlaybackMath.kt:129-170`); the Media3 bridge then converts to signed 16-bit PCM with integer saturation (`EqAndBassAudioProcessor.kt:105-111`). This establishes a clipping/saturation point under EQ boost, but does not establish that EQ clipping caused the user's report or occurred during the phone test.
+- Source evidence establishes a direct, unsmoothed app-level parameter assignment and ratio-based pitch UI; it does NOT by itself prove the perceptual root cause of “harsh and dirty,” the exact Media3 Sonic behavior for the pinned version, sample-by-sample clipping during the user's settings, latency, or CPU cost. Those must be established against Media3 1.11.1 official/pinned source and measured signals before any audio fix or optimization claim. No audio quality or performance result is claimed here.
+
+### Gradient-surface inventory and phase ownership
+
+| Surface | Current implementation / owner | Animation clock / phase |
+|---|---|---|
+| Now Playing cover-palette background | Static Compose vertical `Brush` from extracted palette (`NowPlayingScreen.kt:207-227`). | No gradient animation clock. Palette changes with track/artwork. |
+| Now Playing top/bottom scrim | Static vertical Compose `Brush` (`NowPlayingScreen.kt:240-255`). | None. |
+| Now Playing lyrics backdrop | `AnimatedHaloSurface` (`NowPlayingScreen.kt:229-237,306-318`) with `HaloConfig`/AGSL; pause factor affects colors. | Reads `player.haloPhase`; `HaloFrameStepper` runs only when active, playing, foreground, and motion allowed (`HaloSurface.kt:223-259`; NP call `NowPlayingScreen.kt:185-190`). |
+| Mini-player coverless artwork circle | `AnimatedHaloSurface` (`FloatingGlassDock.kt:499-520`). | Same `player.haloPhase`; `MainActivity.kt:730-739` activates the mini stepper only when mounted, coverless and foreground. `AudioPlaybackController.selectIndexAndPlay` reseeds phase on a new song ID (`:412-419`), so this is not continuous across track changes. Pause stops the stepper immediately; it does not ease the speed factor. |
+| Coverless song/album artwork thumbnails | Static song-seeded `Brush.linearGradient` in `SongArtworkBox` (`LibraryScreens.kt:1610-1651`), based on `CoverLoader.coverlessGradient`. | None. |
+| Coverless artist portrait | Static `Brush.linearGradient` for artist rows (`LibraryScreens.kt:867-908`). | None. |
+| Shared Halo shader and matte fallback | `AnimatedHaloSurface` plus `HaloBrushCache` (`HaloSurface.kt:44-76,128-215`); this is shared by the two animated contexts above, not an additional independent gradient surface. | AGSL phase is `player.haloPhase`; `uSpeed` comes from `HaloConfig` (`HaloSurface.kt:173-184`). Cache regenerates radial brushes when dimensions or pause factor change. |
+
+The prompt's lyrics, cover, mini-circle and “every other gradient surface” tuning sections must be mapped separately in Phase 7. The static Compose brushes have no surface shader parameter block to expose; do not invent shader controls for them. Current Halo configuration lives in `HaloConfig`/design tokens and shader uniforms; a complete per-surface parameter list must be captured before building the temporary settings UI.
+
+### Existing glass button boundary
+
+- `LiquidumGlassButton` is the existing QWEA0 CLEAR low-blur circular/capsule glass component (`glass/LiquidumGlassButton.kt:47-64`), and its header explicitly reserves it for Search, Menu/Settings, Now Playing Exit, Lyrics, and Music Settings; other icons use `LiquidumPressIconButton` (`:50-52`). It sets a minimum target from `DesignTokens.MIN_TOUCH_TARGET_DP` (`:125-132`) and runs the shared Liquidum press physics/ticker (`:76-120`).
+- This is the identified implementation to reuse for the three explicitly approved like/shuffle/repeat discs. The shared backdrop is read through `LocalGlassBackdrop` and passed to the QWEA0 clear material (`:65-66,207-225`); no per-button capture should be introduced.
+
+### Phase 0 conclusion
+
+No app code changed during this inventory. The exact perceptual audio root cause and whether revealed-background blur can be composed from the existing shared capture remain unresolved questions, not grounds for guessed fixes. Phase 1 must use official documentation for the pinned Media3 version and extend the existing controller/player rather than adding a second playback engine.

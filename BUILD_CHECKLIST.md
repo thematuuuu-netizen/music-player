@@ -226,3 +226,48 @@ Resume from the first unchecked box. `[x]` means its verify line has evidence. T
 | 8 | All tests pass | PASS (CI) | test-design green (run `48772776846`) = all 6 test classes; build-spike green (run `48772776420`) = app compiles. Green CI = compilation + design tests ONLY, never phone acceptance. |
 
 Interference found during checkup: p4 `pauseAdjusted` passed `toArgb()` (Int) into `monoDarkenArgb(Long)` — Kotlin does not widen (first red build-spike = the p4 push run `48764897576`; p3b was green). Fixed ONLY that (`1856697`), re-ran checkup — all 8 PASS.
+
+# Phone verdict 2026-12-17 — scoped fix round
+
+Only the user's attached 2026-12-17 phone verdict is in scope. The sections below are the independent rollback phases in that prompt; older project-phase entries above are historical and are not newly accepted by this phone verdict.
+
+## Phase 0 — receipt and diagnosis inventory
+
+- [x] **Receipt gate passed before editing.** Verify: branch `arena/4ab04034-music-player`; initial `HEAD` exactly `845650d45cbfa200d63c9a9463e31afb78a7a4e6`; initial `git status --porcelain=v1` empty; `git diff 845650d45cbfa200d63c9a9463e31afb78a7a4e6..HEAD` empty (exit 0). `git fetch origin main` succeeded; read `origin/main:docs/LIVE-RULES.md`, `Updated: 2026-12-10 (Tehran)`. Then read `AGENTS.md`, `docs/RULES.md`, `docs/KNOWN-BUGS.md`, `docs/KNOWN-PITFALLS.md`, performance spec, and design tokens. No source files or workflows were edited before the gate.
+- [x] **Named skill path existence checked.** The phase map paths exist: Ponytail, architecture, modular-architecture, performance, backdrop, optics, AGSL, quality/testing; design paths ambient-artwork, shadergradient, emil-animate, apple-design, mobile-ios-design, antislop-ui. Read Phase 0's Ponytail, architecture and modular-architecture skills. Other skills are read immediately before their own phase; existence is not a claim they have been applied.
+- [x] **Context7 attempted once for this session.** `npx --yes ctx7 search "AndroidX Media3 MediaSessionService foreground playback notification"` returned `fetch failed` (exit 1). Use exact-version source/official AndroidX docs as fallback; do not retry Context7 this session.
+- [x] **Phase 0 source inventory recorded before app changes.** Verify: `docs/KNOWN-BUGS.md` §26 includes file:line evidence for existing MediaSession/service absence; search state, ordering and scroll ownership; Now Playing transitions and gestures; pitch/speed chain and diagnostic limits; all current gradient surfaces/clocks; and existing CLEAR glass-button component. No app code changed in Phase 0.
+- [x] **Phase 0 commits + rollback metadata.** Start SHA `845650d45cbfa200d63c9a9463e31afb78a7a4e6`. Evidence and closeout commits: to be filled with the full SHA list, end SHA, touched files, and reverse-order revert command after the commits are created. Phase scope is documentation only (`docs/KNOWN-BUGS.md`, `BUILD_CHECKLIST.md`).
+- [ ] Phase 0 push and workflow dispatch evidence (record run links or one plain dispatch failure after push).
+
+## Phase 1 — notification and lock screen (§4)
+
+- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, Media3 API source verification, tests and limitations.
+
+## Phase 2 — search grouping and exact return (§5)
+
+- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, grouping unit tests and limitations.
+
+## Phase 3 — Now Playing morph and drag dismiss (§6)
+
+- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, motion provenance, blur-pipeline proof, tests and limitations.
+
+## Phase 4 — pitch/speed quality and controls (§7)
+
+- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, diagnosed mechanisms, Media3 API verification, math tests and limitations.
+
+## Phase 5 — circular CLEAR glass for like/shuffle/repeat (§8)
+
+- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, shared-backdrop proof, tests and limitations.
+
+## Phase 6 — gradient continuity and pause/resume (§9)
+
+- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, zero-at-rest proof, tests and limitations.
+
+## Phase 7 — temporary per-gradient tuning settings (§10)
+
+- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, per-surface parameter inventory, persistence/reset tests, isolated removal steps and limitations.
+
+## Phase 8 — final interference checkup (§11)
+
+- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, all automated checks, interference matrix, phone-test list; no new feature.
