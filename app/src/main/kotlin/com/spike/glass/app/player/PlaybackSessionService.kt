@@ -47,7 +47,9 @@ class PlaybackSessionService : MediaSessionService() {
                 enableAudioOutputPlaybackParams: Boolean,
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(false)
-                .setEnableAudioOutputPlaybackParameters(false)
+                // Keep the app's PCM16 EQ processor but delegate playback rate/pitch to AudioTrack
+                // instead of routing live changes through SonicAudioProcessor's software stretcher.
+                .setEnableAudioOutputPlaybackParameters(true)
                 .setAudioProcessors(arrayOf(processor))
                 .build()
         }

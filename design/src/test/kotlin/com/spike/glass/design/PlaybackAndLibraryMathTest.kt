@@ -31,20 +31,28 @@ class PlaybackAndLibraryMathTest {
 
     @Test
     fun pitchControlsUseBoundedEqualTemperedSemitoneSteps() {
-        for (semitones in -12..12) {
+        for (semitones in -24..24) {
             val ratio = PlaybackRateMath.ratioForSemitones(semitones)
-            assertTrue(ratio in 0.5f..2f)
+            assertTrue(ratio in 0.25f..4f)
             assertEquals(semitones, PlaybackRateMath.semitonesFromRatio(ratio))
         }
+        assertEquals(0.25f, PlaybackRateMath.ratioForSemitones(-24))
         assertEquals(0.5f, PlaybackRateMath.ratioForSemitones(-12))
         assertEquals(1f, PlaybackRateMath.ratioForSemitones(0))
         assertEquals(2f, PlaybackRateMath.ratioForSemitones(12))
+        assertEquals(4f, PlaybackRateMath.ratioForSemitones(24))
         assertEquals(PlaybackRateMath.ratioForSemitones(1), PlaybackRateMath.stepPitchBySemitone(1f, 1), 1e-6f)
         assertEquals(PlaybackRateMath.ratioForSemitones(-1), PlaybackRateMath.stepPitchBySemitone(1f, -1), 1e-6f)
+        assertEquals(-24, PlaybackRateMath.semitonesFromRatio(0.1f))
+        assertEquals(24, PlaybackRateMath.semitonesFromRatio(8f))
+        assertEquals(PlaybackRateMath.ratioForSemitones(-24), PlaybackRateMath.stepPitchBySemitone(PlaybackRateMath.ratioForSemitones(-24), -1))
+        assertEquals(PlaybackRateMath.ratioForSemitones(24), PlaybackRateMath.stepPitchBySemitone(PlaybackRateMath.ratioForSemitones(24), 1))
         assertEquals(1f, PlaybackRateMath.coerceRatio(Float.NaN))
-        assertEquals(0.5f, PlaybackRateMath.coerceRatio(0.1f))
-        assertEquals(2f, PlaybackRateMath.coerceRatio(3f))
-        assertEquals("+12 st", PlaybackRateMath.formatSemitones(2f))
+        assertEquals(0.25f, PlaybackRateMath.coercePitchRatio(0.1f))
+        assertEquals(4f, PlaybackRateMath.coercePitchRatio(6f))
+        assertEquals(0.25f, PlaybackRateMath.coerceSpeedRatio(0.1f))
+        assertEquals(1.75f, PlaybackRateMath.coerceSpeedRatio(3f))
+        assertEquals("+24 st", PlaybackRateMath.formatSemitones(4f))
         assertEquals("0 st", PlaybackRateMath.formatSemitones(1f))
     }
 
@@ -56,11 +64,19 @@ class PlaybackAndLibraryMathTest {
         val controller = File(root, "app/src/main/kotlin/com/spike/glass/app/player/AudioPlaybackController.kt").readText()
         val settings = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt").readText()
         val nowPlaying = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt").readText()
+        val service = File(root, "app/src/main/kotlin/com/spike/glass/app/player/PlaybackSessionService.kt").readText()
         assertTrue(controller.contains("PlaybackParameters(speed, pitch)"))
-        assertTrue(controller.contains("speed = PlaybackRateMath.coerceRatio(newSpeed)"))
-        assertTrue(controller.contains("pitch = PlaybackRateMath.coerceRatio(newPitch)"))
+        assertTrue(service.contains(".setEnableAudioOutputPlaybackParameters(true)"))
+        assertTrue(service.contains(".setAudioProcessors(arrayOf(processor))"))
+        assertTrue(controller.contains("speed = PlaybackRateMath.coerceSpeedRatio(newSpeed)"))
+        assertTrue(controller.contains("pitch = PlaybackRateMath.coercePitchRatio(newPitch)"))
         assertTrue(settings.contains("PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)"))
         assertTrue(settings.contains("PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)"))
+        assertTrue(settings.contains("fun PlaybackSpeedRulerCard("))
+        assertTrue(settings.contains("SPEED_RULER_VALUE_PER_TICK = 0.01f"))
+        assertTrue(settings.contains("String.format(Locale.ROOT, \"%.2fx\", value)"))
+        assertTrue(settings.contains("onValueChange = onSetSpeed"))
+        assertTrue(nowPlaying.contains("PlaybackSpeedRulerCard("))
         assertTrue(nowPlaying.contains("PlaybackRateMath.formatSemitones(settings.playbackPitch)"))
     }
 

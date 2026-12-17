@@ -102,10 +102,10 @@ class AudioPlaybackController(
             mediaController?.shuffleModeEnabled = value
         }
 
-    var speed by mutableFloatStateOf(PlaybackRateMath.coerceRatio(initialSpeed))
+    var speed by mutableFloatStateOf(PlaybackRateMath.coerceSpeedRatio(initialSpeed))
         private set
 
-    var pitch by mutableFloatStateOf(PlaybackRateMath.coerceRatio(initialPitch))
+    var pitch by mutableFloatStateOf(PlaybackRateMath.coercePitchRatio(initialPitch))
         private set
 
     var eqEnabled by mutableStateOf(initialEqEnabled)
@@ -337,12 +337,12 @@ class AudioPlaybackController(
     }
 
     fun setAudioSpeed(newSpeed: Float) {
-        speed = PlaybackRateMath.coerceRatio(newSpeed)
+        speed = PlaybackRateMath.coerceSpeedRatio(newSpeed)
         mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
     fun setAudioPitch(newPitch: Float) {
-        pitch = PlaybackRateMath.coerceRatio(newPitch)
+        pitch = PlaybackRateMath.coercePitchRatio(newPitch)
         mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 

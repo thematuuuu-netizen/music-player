@@ -331,3 +331,10 @@ Every listed section resets independently; reset restores current defaults and c
 ## Phase 8 — final interference checkup (§11)
 
 - [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, all automated checks, interference matrix, phone-test list; no new feature.
+
+### Fix 2 — Phase 4 follow-up (2026-12-18)
+
+- [x] **Implementation:** replaced speed stepper calls with `PlaybackSpeedRulerCard` in the Settings drawer and both Now Playing audio-settings surfaces. It uses the approved Prismal ruler layout (fixed center needle, center-height tick arc, 10dp spacing, minor/major tick bars), 0.01x continuous drag mapping, exact two-decimal readout, QWEA0 CLEAR bubble, app-token colors, and 1.00x reset. Speed range is 0.25x–1.75x. Pitch is equal-tempered −24..+24 semitones with one-semitone stepping, and persistence/controller use separate speed and pitch clamps.
+- [x] **Source-level audio route correction:** enabled Media3 `AudioTrack` playback parameters for the service's PCM output while retaining PCM16 and the custom EQ processor. The previous explicit `false` forced pitch/speed through Media3 `SonicAudioProcessor`; pinned source details and causal-evidence limit are recorded in `docs/FIX2-PITCH-SPEED-NOTES.md` and KNOWN-BUGS §31. No new player/dependency.
+- [ ] **Phone acceptance:** real + synthetic tracks; adjust pitch dynamically at all semitones −24..+24 while playing and start playback at endpoints combined with speed 0.25x/1.00x/1.75x. Confirm no hang/silence and audible output. Verify precise speed drag, reset, and narrow-width layout. The specific POCO X6 Pro ±4 hang cause and fix remain unproven until this check.
+- [ ] **CI receipt:** commit SHA and `build-spike`/`test-design` links to be recorded after Fix 2 push.

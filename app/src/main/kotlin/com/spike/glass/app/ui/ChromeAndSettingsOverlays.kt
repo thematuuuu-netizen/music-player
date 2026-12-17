@@ -3,14 +3,17 @@ package com.spike.glass.app.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,15 +46,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,7 +66,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spike.glass.app.data.Album
@@ -68,11 +77,13 @@ import com.spike.glass.app.data.Artist
 import com.spike.glass.app.data.COVER_COUNT
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
+import com.spike.glass.app.glass.BatterySafeLiquidGlassView
 import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LiquidumSwitch
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
+import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.design.player.PlaybackRateMath
@@ -85,7 +96,9 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import java.util.Locale
 
 enum class SettingsSectionTab(val label: String) {
     ALL("All"),
@@ -786,13 +799,11 @@ fun DrawerAndSettingsPanel(
 
                 if (showAudio) {
                     if (matchesFilter("speed", "tempo", "audio", "playback")) {
-                        AudioParameterStepperCard(
-                            title = "Playback Speed",
-                            valueText = "${((settings.playbackSpeed * 100).roundToInt() / 100f)}x",
+                        PlaybackSpeedRulerCard(
+                            value = settings.playbackSpeed,
                             tokens = tokens,
-                            onDecrease = { onSetSpeed((settings.playbackSpeed - 0.05f).coerceIn(0.5f, 2.0f)) },
+                            onValueChange = onSetSpeed,
                             onReset = { onSetSpeed(1.0f) },
-                            onIncrease = { onSetSpeed((settings.playbackSpeed + 0.05f).coerceIn(0.5f, 2.0f)) },
                         )
                     }
 
@@ -965,6 +976,164 @@ fun SettingsGroupCard(
         content()
     }
 }
+
+@Composable
+fun PlaybackSpeedRulerCard(
+    value: Float,
+    tokens: AppColorTokens,
+    onValueChange: (Float) -> Unit,
+    onReset: () -> Unit,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val currentValue = rememberUpdatedState(value)
+    val currentOnValueChange = rememberUpdatedState(onValueChange)
+    val display = String.format(Locale.ROOT, "%.2fx", value)
+    val primary = Color(tokens.textPrimaryArgb)
+    val secondary = Color(tokens.textSecondaryArgb)
+    val accent = Color(tokens.accentArgb)
+    val backdrop = LocalGlassBackdrop.current
+    val glassTheme = LocalGlassThemeEnv.current
+    var qweaBubble by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+
+    DisposableEffect(backdrop, qweaBubble) {
+        val view = qweaBubble
+        if (backdrop != null && view != null) backdrop.registerGlassView(view)
+        onDispose { if (backdrop != null && view != null) backdrop.unregisterGlassView(view) }
+    }
+
+    SettingsGroupCard(title = "Playback Speed ($display)", tokens = tokens) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(94.dp)
+                .pointerInput(maxWidth, density.density) {
+                    val widthPx = with(density) { maxWidth.toPx() }
+                    val tickSpacingPx = with(density) { 10.dp.toPx() }
+                    var dragStartValue = 1f
+                    var accumulatedDragPx = 0f
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            accumulatedDragPx = 0f
+                            dragStartValue = currentValue.value +
+                                (offset.x - widthPx / 2f) / tickSpacingPx * SPEED_RULER_VALUE_PER_TICK
+                        },
+                        onDragEnd = {},
+                        onDragCancel = {},
+                    ) { change, dragAmount ->
+                        change.consume()
+                        accumulatedDragPx += dragAmount.x
+                        val next = dragStartValue -
+                            accumulatedDragPx / tickSpacingPx * SPEED_RULER_VALUE_PER_TICK
+                        currentOnValueChange.value(PlaybackRateMath.coerceSpeedRatio(next))
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .size(width = 72.dp, height = 32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AndroidView(
+                    factory = { ctx -> BatterySafeLiquidGlassView(ctx).also { qweaBubble = it } },
+                    update = { glassView ->
+                        qweaBubble = glassView
+                        val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
+                        val reduced = glassTheme?.reduceTransparency ?: false
+                        val shortSidePx = with(density) { 32.dp.toPx() }
+                        val cfg = Qwea0GlassConfigs.configKey(
+                            shortSidePx = shortSidePx,
+                            isDark = isDark,
+                            reduceTransparency = reduced,
+                            isForeground = backdrop?.isForeground ?: true,
+                            isDynamic = backdrop?.isDynamicActive ?: false,
+                            backdropSource = backdrop?.backdropView,
+                        )
+                        if (glassView.appliedConfigKey != cfg) {
+                            glassView.appliedConfigKey = cfg
+                            Qwea0GlassConfigs.applyClearButton(
+                                view = glassView,
+                                shortSidePx = shortSidePx,
+                                isDark = isDark,
+                                reduceTransparency = reduced,
+                                isForeground = backdrop?.isForeground ?: true,
+                                isDynamic = backdrop?.isDynamicActive ?: false,
+                                backdropSource = backdrop?.backdropView,
+                            )
+                            glassView.invalidate()
+                        }
+                    },
+                    modifier = Modifier.matchParentSize(),
+                )
+                BasicText(
+                    text = display,
+                    style = TextStyle(
+                        fontFamily = LocalAppFontFamily.current,
+                        color = primary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    ),
+                )
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(64.dp),
+            ) {
+                val tickSpacing = with(density) { 10.dp.toPx() }
+                val valuePerTick = SPEED_RULER_VALUE_PER_TICK
+                val tickCount = ((PlaybackRateMath.MAX_SPEED_RATIO - PlaybackRateMath.MIN_SPEED_RATIO) / valuePerTick)
+                    .roundToInt()
+                val centerValueIndex = (value - PlaybackRateMath.MIN_SPEED_RATIO) / valuePerTick
+                val centerX = size.width / 2f
+                val halfSpan = size.width / 2f
+                val first = ((centerValueIndex - halfSpan / tickSpacing).toInt() - 1).coerceAtLeast(0)
+                val last = ((centerValueIndex + halfSpan / tickSpacing).toInt() + 1).coerceAtMost(tickCount)
+                for (index in first..last) {
+                    val x = centerX + (index - centerValueIndex) * tickSpacing
+                    if (x < 0f || x > size.width) continue
+                    val major = index % SPEED_RULER_MAJOR_EVERY == 0
+                    val maxHeight = with(density) { (if (major) 24.dp else 14.dp).toPx() }
+                    val distance = (abs(x - centerX) / halfSpan.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val height = with(density) { 5.dp.toPx() } + (maxHeight - with(density) { 5.dp.toPx() }) * (1f - distance)
+                    val y = size.height - with(density) { 5.dp.toPx() }
+                    drawLine(
+                        color = secondary.copy(alpha = if (major) 0.72f else 0.42f),
+                        start = Offset(x, y - height),
+                        end = Offset(x, y),
+                        strokeWidth = with(density) { 1.5.dp.toPx() },
+                        cap = StrokeCap.Round,
+                    )
+                }
+                drawLine(
+                    color = accent,
+                    start = Offset(centerX, with(density) { 2.dp.toPx() }),
+                    end = Offset(centerX, size.height),
+                    strokeWidth = with(density) { 2.dp.toPx() },
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            PrimaryActionPill(
+                label = "1.00x Reset",
+                container = accent,
+                contentColor = Color(tokens.onAccentArgb),
+                onClick = onReset,
+            )
+        }
+    }
+}
+
+private const val SPEED_RULER_VALUE_PER_TICK = 0.01f
+private const val SPEED_RULER_MAJOR_EVERY = 5
 
 @Composable
 fun AudioParameterStepperCard(

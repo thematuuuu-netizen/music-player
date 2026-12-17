@@ -117,8 +117,8 @@ class PrefsStore(context: Context) {
             palette = palette,
             fontChoiceId = AppFontChoice.fromId(prefs.getString(KEY_FONT_CHOICE, AppFontChoice.SANS.id)).id,
             motionStyleId = MotionStyleChoice.fromId(prefs.getString(KEY_MOTION_STYLE, MotionStyleChoice.LIQUIDUM.id)).id,
-            playbackSpeed = PlaybackRateMath.coerceRatio(prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f)),
-            playbackPitch = PlaybackRateMath.coerceRatio(prefs.getFloat(KEY_PLAYBACK_PITCH, 1.0f)),
+            playbackSpeed = PlaybackRateMath.coerceSpeedRatio(prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f)),
+            playbackPitch = PlaybackRateMath.coercePitchRatio(prefs.getFloat(KEY_PLAYBACK_PITCH, 1.0f)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
             eqBandsDb = eqBands,
             lyricsFontScale = prefs.getFloat(KEY_LYRICS_FONT_SCALE, 1.05f).coerceIn(0.8f, 1.6f),
@@ -176,11 +176,11 @@ class PrefsStore(context: Context) {
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, PlaybackRateMath.coerceRatio(speed)).apply()
+        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, PlaybackRateMath.coerceSpeedRatio(speed)).apply()
     }
 
     fun setPlaybackPitch(pitch: Float) {
-        prefs.edit().putFloat(KEY_PLAYBACK_PITCH, PlaybackRateMath.coerceRatio(pitch)).apply()
+        prefs.edit().putFloat(KEY_PLAYBACK_PITCH, PlaybackRateMath.coercePitchRatio(pitch)).apply()
     }
 
     fun setEqEnabled(enabled: Boolean) {

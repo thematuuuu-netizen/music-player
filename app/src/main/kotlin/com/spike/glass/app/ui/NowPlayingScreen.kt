@@ -1585,13 +1585,11 @@ private fun NowPlayingMusicSettingsSheet(
                 }
             }
 
-            AudioParameterStepperCard(
-                title = "Speed",
-                valueText = "${settings.playbackSpeed}x",
+            PlaybackSpeedRulerCard(
+                value = settings.playbackSpeed,
                 tokens = tokens,
-                onDecrease = { onSetSpeed((settings.playbackSpeed - 0.05f).coerceIn(0.5f, 2.0f)) },
+                onValueChange = onSetSpeed,
                 onReset = { onSetSpeed(1.0f) },
-                onIncrease = { onSetSpeed((settings.playbackSpeed + 0.05f).coerceIn(0.5f, 2.0f)) },
             )
             AudioParameterStepperCard(
                 title = "Pitch",
@@ -1664,13 +1662,11 @@ fun NowPlayingAudioSheet(
                 text = "Audio EQ, Pitch & Speed",
                 style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
             )
-            AudioParameterStepperCard(
-                title = "Speed",
-                valueText = "${settings.playbackSpeed}x",
+            PlaybackSpeedRulerCard(
+                value = settings.playbackSpeed,
                 tokens = tokens,
-                onDecrease = { onSetSpeed((settings.playbackSpeed - 0.05f).coerceIn(0.5f, 2.0f)) },
+                onValueChange = onSetSpeed,
                 onReset = { onSetSpeed(1.0f) },
-                onIncrease = { onSetSpeed((settings.playbackSpeed + 0.05f).coerceIn(0.5f, 2.0f)) },
             )
             AudioParameterStepperCard(
                 title = "Pitch",
