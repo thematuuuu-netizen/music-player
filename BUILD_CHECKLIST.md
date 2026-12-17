@@ -351,4 +351,4 @@ Every listed section resets independently; reset restores current defaults and c
 - [x] Removed the single `GradientTuningPanel` from Now Playing Music Settings; mounted it in hamburger Settings → Appearance → Gradient Tuning. Existing seven sections, controls, defaults, ranges/increments, reset logic, `gradient_tuning_v1` persistence key and encoding remain unchanged.
 - [x] Edit callback continues through `PrefsStore.setGradientTuning` and sanitizes the same settings state; no migration/reset of saved values.
 - [ ] Phone acceptance: confirm Tune appears only under hamburger Settings, all seven sections and controls remain intact, existing values are present, and edits survive app restart.
-- [ ] CI receipt: Fix 4 commit + build/test links after push. See `docs/FIX4-GRADIENT-TUNING-LOCATION.md`.
+- [x] CI for implementation commit `1d4902fd1daa1d39e18906e04481308fa1be9006`: [design tests passed](https://github.com/thematuuuu-netizen/music-player/actions/runs/50171123428), [app APK build passed](https://github.com/thematuuuu-netizen/music-player/actions/runs/50171123735). See `docs/FIX4-GRADIENT-TUNING-LOCATION.md`.
