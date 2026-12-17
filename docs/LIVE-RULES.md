@@ -152,10 +152,11 @@ material: glass stays QWEA0, icons stay the app's own.
   Apply to ALL glass buttons EXCEPT tab bar, toggle, and the ruler
   speed slider. Layer on QWEA0 glass; do not import Prismal glass.
   Live demo: https://styropyr0.github.io/PrismalAGSL/
-- **Ruler speed slider — PrismalAGSL ruler selector** (same repo,
-  ruler selector component in its catalog/components; find the exact
-  file in the repo and cite it). Behaviour: tick ruler slides under a
-  fixed centre needle, ticks magnify near centre, pill value bubble.
+- **Ruler speed slider — PrismalAGSL ruler selector** (same repo).
+  Exact file:
+  `Prismal/src/commonMain/kotlin/com/styropyr0/prismal/components/PrismalRulerSelector.kt`
+  Behaviour: tick ruler slides under a fixed centre needle, ticks
+  magnify near centre, pill value bubble.
   Range 0.25x-1.75x continuous, two-decimal readout, reset 1.00x.
 - **Selection, springs, press motion, toggle — liquidum.**
   Repo: https://github.com/mohamedalsamrai/liquidum (MIT).
@@ -163,6 +164,21 @@ material: glass stays QWEA0, icons stay the app's own.
   sheet presentation in `lib/src/glass_sheet.dart`; menu liquid morph
   in `lib/src/glass_menu.dart` (`_MorphSprings`). Substitute QWEA0
   glass + app icons for liquidum glass/icons at every dependency.
+- **Now Playing entry morph + search merge.** Motion/springs:
+  liquidum `lib/src/glass_menu.dart` (`_MorphSprings`, Liquid Morph)
+  for the capsule morphing up when a song is tapped, and liquidum
+  `lib/src/tab_bar/minimize.dart` (search circle grows into the field,
+  searchOpen response 0.3 damping 0.78) for search opening. Glass melt
+  neck: QWEA0 Liquid Merge `setSecondaryShape` on the app's own QWEA0
+  glass. Never merge/interfere with the tab-bar capsule. Settled Now
+  Playing/search states stay exactly as specified; morph is transition
+  only. Drag-linked backdrop blur/dim/scale (Control-Center style) is
+  implemented as alpha/scale of a pre-blurred backdrop tied to drag
+  progress, never animated blur radius per frame.
+- **Tab page transition.** liquidum UIKit crossfade: outgoing page
+  fades/blurs to radius 4pt, fade spring response 0.255 damping 0.86
+  (`lib/src/tab_bar/minimize.dart`); tab bar/selection/mini-player
+  untouched, per-tab scroll/state preserved.
 - **Overscroll, all tabs — compose-cupertino.**
   `CupertinoOverscrollEffect` (example app,
   `example/composeApp/src/commonMain/kotlin/CupertinoOverscrollEffect.kt`).
