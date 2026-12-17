@@ -126,6 +126,17 @@ fun TopRightPersistentChrome(
     modifier: Modifier = Modifier,
 ) {
     val backdrop = LocalGlassBackdrop.current
+    // Liquidum minimize.dart:64-70,235-239 targets 79/62 on finger-down; compensate for the
+    // shared GlassPressPhysics base swell so the search control's total axis scale lands exactly there.
+    var searchPressed by remember { mutableStateOf(false) }
+    val searchButtonSide = DesignTokens.TOP_ACTION_BUTTON_DP
+    val pressLargeness = ((searchButtonSide - 44f) / 116f).coerceIn(0f, 1f)
+    val nativePressScale = (searchButtonSide + 16f - 12f * pressLargeness) / searchButtonSide
+    val searchPressCorrection = animateFloatAsState(
+        targetValue = if (searchPressed) (79f / 62f) / nativePressScale else 1f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.8f, stiffness = 438.6f),
+        label = "searchPressScale",
+    )
     val targetScale = if (visible) 1f else 0.5f
     val targetAlpha = if (visible) 1f else 0f
 
@@ -173,7 +184,13 @@ fun TopRightPersistentChrome(
             contentDescription = "Search",
             enabled = visible,
             onClick = onSearchClick,
-            modifier = Modifier.onGloballyPositioned { onSearchBoundsChanged(it.boundsInWindow()) },
+            onPressedChanged = { searchPressed = it },
+            modifier = Modifier
+                .graphicsLayer {
+                    scaleX = searchPressCorrection.value
+                    scaleY = searchPressCorrection.value
+                }
+                .onGloballyPositioned { onSearchBoundsChanged(it.boundsInWindow()) },
         )
         LiquidumGlassButton(
             icon = AppIcons.Menu,

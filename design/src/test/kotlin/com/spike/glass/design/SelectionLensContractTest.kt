@@ -115,7 +115,15 @@ class SelectionLensContractTest {
             "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt",
         ).readText()
         val activity = File(repoRoot(), "app/src/main/kotlin/com/spike/glass/app/MainActivity.kt").readText()
+        val button = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/glass/LiquidumGlassButton.kt",
+        ).readText()
         assertTrue(chrome.contains("onSearchBoundsChanged"), "capture the actual source button bounds")
+        assertTrue(chrome.contains("onPressedChanged = { searchPressed = it }"), "track the search-button press")
+        assertTrue(chrome.contains("(79f / 62f) / nativePressScale"), "Liquidum search press target 79/62, compensated for shared press swell")
+        assertTrue(chrome.contains("spring(dampingRatio = 0.8f, stiffness = 438.6f)"), "Liquidum search-press spring")
+        assertTrue(button.contains("currentOnPressedChanged(true)") && button.contains("currentOnPressedChanged(false)"), "button reports down/up without changing other controls")
         assertTrue(chrome.contains("searchOriginBoundsWindow"), "morph origin comes from the tapped top search button")
         assertTrue(chrome.contains("targetValue = if (visible) 1f else 0f"), "same spring reverses on close")
         assertTrue(chrome.contains("spring(dampingRatio = 0.78f, stiffness = 438.6f)"), "Liquidum minimize.dart:53-59 searchOpen spring")

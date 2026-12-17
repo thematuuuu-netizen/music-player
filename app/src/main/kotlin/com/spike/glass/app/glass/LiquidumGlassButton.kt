@@ -97,12 +97,14 @@ fun LiquidumGlassButton(
     iconSize: Dp = DesignTokens.TOP_ACTION_ICON_DP.dp,
     tintOverride: Color? = null,
     enabled: Boolean = true,
+    onPressedChanged: (Boolean) -> Unit = {},
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
     val density = LocalDensity.current
     val currentOnClick by rememberUpdatedState(onClick)
     val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnPressedChanged by rememberUpdatedState(onPressedChanged)
     val interactionScope = rememberCoroutineScope()
     val glowProgress = remember { Animatable(0f) }
     var glowCenter by remember { mutableStateOf(Offset.Zero) }
@@ -185,6 +187,7 @@ fun LiquidumGlassButton(
                     if (!currentEnabled) return@awaitEachGesture
                     val d = density.density
                     pressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
+                    currentOnPressedChanged(true)
                     glowCenter = down.position
                     interactionScope.launch { glowProgress.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
                     runningTicker = true
@@ -193,6 +196,7 @@ fun LiquidumGlassButton(
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null || !change.pressed) {
                             pressPhysics.pointerUp()
+                            currentOnPressedChanged(false)
                             interactionScope.launch { glowProgress.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
                             val hit = change != null &&
                                 change.position.x in -12f..(size.width + 12f) &&
