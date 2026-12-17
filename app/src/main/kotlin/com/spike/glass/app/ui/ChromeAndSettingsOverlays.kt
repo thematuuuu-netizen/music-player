@@ -1006,8 +1006,8 @@ fun PlaybackSpeedRulerCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(94.dp)
-                .pointerInput(maxWidth, density.density) {
-                    val widthPx = with(density) { maxWidth.toPx() }
+                .pointerInput(density.density) {
+                    val widthPx = size.width.toFloat()
                     val tickSpacingPx = with(density) { 10.dp.toPx() }
                     var dragStartValue = 1f
                     var accumulatedDragPx = 0f
