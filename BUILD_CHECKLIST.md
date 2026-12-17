@@ -361,3 +361,10 @@ Every listed section resets independently; reset restores current defaults and c
 - [x] Removed the flat selected-state grey oval drawn at rest; selection lens source remains QWEA0 clear glass and uses the existing liquidum-derived physics.
 - [ ] Remaining Fix 5 scope: audit/apply shared Liquidum press and enter/exit motion throughout glass buttons/capsules; deliver the tab-selection lens wake/swell/counter-motion/atlas path; implement QWEA0 search-button merge/reverse; implement drag-progress backdrop dim/scale via pre-blurred content; prove animation/rest performance guards. Do not mark Fix 5 complete until all are addressed and CI passes.
 - [ ] Phone acceptance: glass press feel/glow, clear selection-lens refraction/magnification while it is lifted (and absence of the flat oval at rest), search merge, drag blur, and icon/state invariance.
+
+### Fix 6 — Phase 8 prerequisite: all-tab overscroll and page transition
+
+- [x] Added one two-axis Cupertino-style nested-scroll rubber-band host across all library tabs and detail routes; disabled Compose's subtree overscroll factory. Used the inspected `0.55f` dimension-based resistance formula and release springs, with no added dependency.
+- [x] Added direction-aware subtle `AnimatedContent` slide/fade/scale transitions and a saveable page-state holder; chrome/dock siblings remain outside the animated host. Full-page blur is deliberately omitted to avoid introducing an unmeasured offscreen blur; see `docs/FIX6-OVERSCROLL-PAGE-TRANSITION.md`.
+- [x] CI on final Fix 6 correction `05f50b1d52bd2de1dd0662e893bda57d5b57369f`: [design tests passed](https://github.com/thematuuuu-netizen/music-player/actions/runs/50177780946), [APK build passed](https://github.com/thematuuuu-netizen/music-player/actions/runs/50177781057). Earlier failed CI diagnostics and corrections are recorded in the Fix 6 document.
+- [ ] Phone acceptance: overscroll resistance/fling bounce and settle, page transition feel, and per-tab scroll restoration. Phase 8 interference check remains blocked until Fix 5 is completed; no new feature work is part of Phase 8.
