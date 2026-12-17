@@ -130,7 +130,7 @@ class OverScrollAndPressTest {
         assertTrue(overScroll.contains("override fun onPostScroll"), "nested-scroll edge capture")
         assertTrue(overScroll.contains("override fun onPreScroll"), "unwind-first on reverse movement")
         assertTrue(overScroll.contains("Spring.DampingRatioLowBouncy"), "fling edge bounce spring")
-        assertTrue(overScroll.contains("stiffness = 200f"), "settle spring")
+        assertTrue(overScroll.contains("else 200f"), "settle spring")
         assertTrue(screens.contains("AnimatedContent("), "tab page switch uses a bounded transition")
         assertTrue(screens.contains("rememberSaveableStateHolder()"), "per-tab scroll state survives switching")
         assertTrue(screens.contains("dampingRatio = 0.86f, stiffness = 610f"), "UIKit fade spring response 0.255 / damping 0.86")
