@@ -72,7 +72,7 @@ private fun Modifier.liquidumPressLayer(
 ): Modifier = graphicsLayer {
     val factor = scaleInfluence.coerceIn(0f, 1f)
     scaleX = 1f + (frame.scaleX - 1f) * factor
-    scaleY = 1f + (frame.scaleX - 1f) * factor
+    scaleY = 1f + (frame.scaleY - 1f) * factor
     translationX = frame.driftXDp * density
     translationY = frame.driftYDp * density
     this.alpha = alpha

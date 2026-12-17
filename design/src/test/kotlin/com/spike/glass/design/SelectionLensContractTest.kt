@@ -132,6 +132,9 @@ class SelectionLensContractTest {
         assertTrue(button.contains("mutableFloatStateOf"))
         assertTrue(button.contains("transformFrame.update(pressPhysics)"))
         assertTrue(button.contains(".liquidumPressLayer(transformFrame"))
+        assertTrue(button.contains("scaleX = 1f + (frame.scaleX - 1f) * factor"), "horizontal scale uses its own physics axis")
+        assertTrue(button.contains("scaleY = 1f + (frame.scaleY - 1f) * factor"), "vertical scale uses its own physics axis")
+        assertTrue(!button.contains("scaleY = 1f + (frame.scaleX - 1f) * factor"), "do not alias vertical scale to horizontal")
         assertTrue(!button.contains("animTick++"), "frame ticker must not invalidate composition")
         assertTrue(!button.contains("val sceneRead = backdrop?.sceneDrawTick"), "press motion must not force scene-driven recomposition")
     }
