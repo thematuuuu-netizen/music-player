@@ -51,7 +51,8 @@ data class PlaybackSnapshot(
  * - Real device tracks (`song.contentUri != null`): decoded via the service's Media3 `ExoPlayer` with live
  *   `PlaybackParameters(speed, pitch)` and `EqAndBassAudioProcessor` (`FiveBandEqProcessor` +
  *   20–140 Hz `BassEnergyTracker` with `+8%` cap and zero microphone permission).
- * - Synthetic fallback tracks (`song.contentUri == null`): synthesized via bounded PCM `AudioTrack`.
+ * - Synthetic fallback tracks (`song.contentUri == null`): streamed as bounded PCM WAV through the same service-owned
+ *   Media3 session, so system media controls remain available; the legacy AudioTrack generator remains a connection fallback.
  * - Zero background audio workers, zero bass analysis, zero timers when paused, stopped, or idle.
  */
 @OptIn(UnstableApi::class)
@@ -251,7 +252,7 @@ class AudioPlaybackController(
         val song = currentSong ?: return
         if (playbackState != PlaybackUiState.PLAYING) {
             playbackSnapshot = PlaybackSnapshot(song = song, playbackState = PlaybackUiState.PLAYING)
-            if (song.contentUri != null) {
+            if (hasServiceItem(song)) {
                 mediaAudioProcessor.setPlaybackActive(true)
                 mediaController?.let { player ->
                     player.playbackParameters = PlaybackParameters(speed, pitch)
@@ -284,7 +285,7 @@ class AudioPlaybackController(
     fun seekTo(ms: Long) {
         val clamped = ms.coerceIn(0L, durationMs)
         positionMs = clamped
-        if (currentSong?.contentUri != null) {
+        if (currentSong?.let(::hasServiceItem) == true) {
             mediaController?.seekTo(clamped)
         }
     }
@@ -295,12 +296,12 @@ class AudioPlaybackController(
             sleepStopAfterCurrentTrack = false
             pause()
             positionMs = 0L
-            if (currentSong?.contentUri != null) mediaController?.seekTo(0L)
+            if (currentSong?.let(::hasServiceItem) == true) mediaController?.seekTo(0L)
             return
         }
         if (fromAutoAdvance && repeatMode == RepeatMode.ONE) {
             positionMs = 0L
-            if (currentSong?.contentUri != null) {
+            if (currentSong?.let(::hasServiceItem) == true) {
                 mediaController?.seekTo(0L)
                 mediaController?.play()
             }
@@ -387,7 +388,7 @@ class AudioPlaybackController(
         }
 
         val player = mediaController
-        if (song.contentUri != null && player != null) {
+        if (hasServiceItem(song) && player != null) {
             val dur = player.duration
             if (dur != C.TIME_UNSET && dur > 0L) {
                 durationMs = dur
@@ -414,7 +415,7 @@ class AudioPlaybackController(
             val span = (rangeMax - rangeMin).coerceAtLeast(1f)
             haloPhase = ((haloPhase + (dtSec * uSpeed * 2.5).toFloat()) % span)
         }
-        val tracker = if (song?.contentUri != null) mediaBassTracker else syntheticBassTracker
+        val tracker = if (song?.let(::hasServiceItem) == true) mediaBassTracker else syntheticBassTracker
         bassBrightnessMultiplier = tracker.stepAnalysisFrame(isPlaying = active, reduceMotion = reduceMotion)
         bassEnergyNormalized = tracker.smoothedLevel
     }
@@ -443,17 +444,17 @@ class AudioPlaybackController(
         playbackSnapshot = PlaybackSnapshot(song = song, playbackState = PlaybackUiState.PLAYING)
         eqProcessor.resetState()
 
-        if (song.contentUri != null && appContext != null) {
+        if (appContext != null && mediaController != null) {
             stopAudioWorker()
             mediaAudioProcessor.setPlaybackActive(true)
             mediaController?.let(::setServiceQueueAndPlay)
             return
         }
 
-        // Existing synthetic fallback has no Media3 media item; clear stale real-track controls.
+        // Keep the legacy local fallback active only until the service connection is available.
         mediaAudioProcessor.setPlaybackActive(false)
         mediaController?.let { it.stop(); it.clearMediaItems() }
-        startAudioWorkerIfNeeded()
+        if (song.contentUri == null) startAudioWorkerIfNeeded()
     }
 
     private fun restoreQueueFromSession(player: MediaController) {
@@ -471,7 +472,8 @@ class AudioPlaybackController(
                     album = metadata.albumTitle?.toString().orEmpty().ifBlank { "Single" },
                     duration = PlaybackTimeFormat.formatDurationMs(duration),
                     coverIndex = null,
-                    contentUri = item.localConfiguration?.uri?.toString(),
+                    contentUri = item.localConfiguration?.uri?.toString()
+                        ?.takeUnless { Uri.parse(it).scheme == SyntheticMediaDataSourceFactory.SYNTHETIC_SCHEME },
                     albumArtUri = metadata.artworkUri?.toString(),
                     isLocal = true,
                     durationMs = duration,
@@ -544,7 +546,7 @@ class AudioPlaybackController(
                     override fun onPlaybackStateChanged(state: Int) {
                         if (state == Player.STATE_READY) {
                             connected.duration.takeIf { it > 0L && it != C.TIME_UNSET }?.let { durationMs = it }
-                        } else if (state == Player.STATE_ENDED && currentSong?.contentUri != null) {
+                        } else if (state == Player.STATE_ENDED && currentSong?.let(::hasServiceItem) == true) {
                             skipNext(fromAutoAdvance = true)
                         }
                     }
@@ -565,7 +567,8 @@ class AudioPlaybackController(
                 connected.playbackParameters = PlaybackParameters(speed, pitch)
                 connected.repeatMode = repeatMode.toMedia3RepeatMode()
                 connected.shuffleModeEnabled = shuffleEnabled
-                if (!hasExistingSessionQueue && currentSong?.contentUri != null) {
+                if (!hasExistingSessionQueue && currentSong != null) {
+                    stopAudioWorker()
                     setServiceQueueAndPlay(connected)
                 }
             },
@@ -574,11 +577,10 @@ class AudioPlaybackController(
     }
 
     private fun setServiceQueueAndPlay(player: MediaController) {
-        val playableSongs = queue.filter { it.contentUri != null }
-        if (playableSongs.isEmpty()) return
+        if (queue.isEmpty()) return
         val currentId = currentSong?.id
-        val startIndex = playableSongs.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
-        val items = playableSongs.map { song ->
+        val startIndex = queue.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        val items = queue.map { song ->
             val metadata = MediaMetadata.Builder()
                 .setTitle(song.title)
                 .setArtist(song.artist)
@@ -588,7 +590,7 @@ class AudioPlaybackController(
                 .build()
             MediaItem.Builder()
                 .setMediaId(song.id.toString())
-                .setUri(Uri.parse(song.contentUri))
+                .setUri(song.contentUri?.let { Uri.parse(it) } ?: Uri.parse("${SyntheticMediaDataSourceFactory.SYNTHETIC_SCHEME}://track/${song.id}"))
                 .setMediaMetadata(metadata)
                 .build()
         }
@@ -598,6 +600,12 @@ class AudioPlaybackController(
         player.shuffleModeEnabled = shuffleEnabled
         player.prepare()
         player.play()
+    }
+
+    private fun hasServiceItem(song: Song): Boolean {
+        val player = mediaController ?: return false
+        val index = player.currentMediaItemIndex
+        return index in 0 until player.mediaItemCount && player.getMediaItemAt(index).mediaId == song.id.toString()
     }
 
     private fun RepeatMode.toMedia3RepeatMode(): Int = when (this) {
