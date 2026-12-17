@@ -48,6 +48,8 @@ class PauseAndRealLyricsTest {
     @Test
     fun pauseFactorMonotonicAndClamped() {
         val color = 0xFF33AADDL
+        assertEquals(color, PauseColorMath.monoDarkenArgb(color, Float.NaN))
+        assertEquals(color, PauseColorMath.monoDarkenArgb(color, Float.POSITIVE_INFINITY))
         var prev = Int.MAX_VALUE.toLong()
         for (f in listOf(0f, 0.1f, 0.25f, 0.5f, 0.75f, 1f)) {
             val c = PauseColorMath.monoDarkenArgb(color, f)
@@ -59,6 +61,25 @@ class PauseAndRealLyricsTest {
         assertEquals(PauseColorMath.monoDarkenArgb(color, 1f), PauseColorMath.monoDarkenArgb(color, 3f))
         assertTrue(PauseColorMath.luma(0xFFFFFFFFL) <= 1f)
         assertTrue(PauseColorMath.luma(0xFF000000L) >= 0f)
+    }
+
+    @Test
+    fun pauseAndResumePaletteMappingHasNoEndpointDiscontinuity() {
+        val color = 0xFF2E79B8L
+        val pauseForward = (0..100).map { step ->
+            PauseColorMath.monoDarkenArgb(color, step / 100f)
+        }
+        assertEquals(color, pauseForward.first())
+        assertEquals(PauseColorMath.monoDarkenArgb(color, 1f), pauseForward.last())
+        for ((before, after) in pauseForward.zipWithNext()) {
+            val largestChannelStep = listOf(16, 8, 0).maxOf { shift ->
+                kotlin.math.abs(((after shr shift) and 0xFF) - ((before shr shift) and 0xFF))
+            }
+            assertTrue(largestChannelStep <= 4, "palette transition jumped $largestChannelStep channel levels")
+        }
+        assertEquals(pauseForward, (100 downTo 0).map { step ->
+            PauseColorMath.monoDarkenArgb(color, step / 100f)
+        }.reversed())
     }
 
     // ---- §5 real-lyrics parsing (pure) ----
@@ -137,7 +158,8 @@ class PauseAndRealLyricsTest {
         val factorDefs = Regex("animateFloatAsState\\(\\s*targetValue = if \\(isPlaying\\)").findAll(nowPlaying).count()
         assertEquals(1, factorDefs, "exactly one pause factor (npPauseFade)")
         assertTrue(nowPlaying.contains("label = \"npPauseFade\""))
-        assertTrue(nowPlaying.contains(".pauseAdjusted(pauseFactor)"), "palette colours ease via the factor")
+        assertEquals(3, Regex("\\.pauseAdjusted\\(pauseFactor\\)").findAll(nowPlaying).count())
+        assertTrue(nowPlaying.contains("Brush.verticalGradient(listOf(topColor, midColor, bottomColor))"))
         // No black overlay may be introduced on pause.
         val overlayLine = nowPlaying.lineSequence().count { it.contains("Color.Black") && it.contains("background") && it.contains("pause") }
         assertEquals(0, overlayLine, "no pause overlay")

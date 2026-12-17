@@ -25,10 +25,11 @@ object PauseColorMath {
     /**
      * Eases one palette colour toward dark monochrome.
      * `factor` 0 = original colour (playing), 1 = luma grey at [PAUSED_BRIGHTNESS] (paused).
-     * Alpha is preserved; `factor` is clamped to `[0, 1]`; the mapping is monotonic per channel.
+     * Alpha is preserved; finite `factor` is clamped to `[0, 1]`, non-finite input is identity;
+     * the mapping is monotonic per channel.
      */
     fun monoDarkenArgb(argb: Long, factor: Float): Long {
-        val f = factor.coerceIn(0f, 1f)
+        val f = if (factor.isFinite()) factor.coerceIn(0f, 1f) else 0f
         if (f <= 0f) return argb
         val a = (argb shr 24) and 0xFF
         val target = luma(argb) * PAUSED_BRIGHTNESS
