@@ -42,9 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -61,6 +62,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -80,6 +82,7 @@ import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.ui.LocalAppFontFamily
+import com.spike.glass.app.ui.nowPlayingLiquidMorphSource
 import com.spike.glass.design.player.HaloGradientTuning
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.physics.GlassPressPhysics
@@ -89,6 +92,7 @@ import com.spike.glass.design.physics.TabBarPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class MiniPlayerDisplayState(
@@ -147,14 +151,19 @@ fun FloatingGlassDock(
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
-    onMiniPlayerBoundsChanged: (Rect) -> Unit,
     onBottomInsetDpChanged: (Float) -> Unit,
     miniPlayerHaloTuning: HaloGradientTuning = HaloGradientTuning(),
+    nowPlayingEntryProgress: Animatable<Float, *>,
+    nowPlayingEntryNarrow: Animatable<Float, *>,
+    nowPlayingEntryActive: Boolean,
+    nowPlayingTargetCenterOffset: Offset,
+    onMiniPlayerBoundsChanged: (Rect, Offset, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
     val density = LocalDensity.current
+    val screenHeightPx = LocalConfiguration.current.screenHeightDp * density.density
     val appFont = LocalAppFontFamily.current
 
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
@@ -406,6 +415,29 @@ fun FloatingGlassDock(
                         .fillMaxWidth()
                         .height(capsuleHeightDp.dp)
                         .offset { IntOffset(0, miniTyPx.roundToInt()) }
+                        .onGloballyPositioned { coords ->
+                            if (!nowPlayingEntryActive) {
+                                val bounds = coords.boundsInWindow()
+                                val travel = screenHeightPx / 2f - bounds.center.y
+                                val heightGain = (screenHeightPx - bounds.height / 2f).coerceAtLeast(1f)
+                                val normalizedKick = if (abs(travel) > 1f) {
+                                    (10f * heightGain / abs(travel)).coerceIn(0f, 1000f)
+                                } else {
+                                    10f * heightGain
+                                }
+                                currentOnMiniPlayerBoundsChanged(
+                                    bounds,
+                                    Offset(0f, travel),
+                                    normalizedKick,
+                                )
+                            }
+                        }
+                        .nowPlayingLiquidMorphSource(
+                            progress = nowPlayingEntryProgress,
+                            narrow = nowPlayingEntryNarrow,
+                            targetCenter = nowPlayingTargetCenterOffset,
+                            entryMorph = nowPlayingEntryActive,
+                        )
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = true)
@@ -433,8 +465,7 @@ fun FloatingGlassDock(
                                     }
                                 }
                             }
-                        }
-                        .onGloballyPositioned { currentOnMiniPlayerBoundsChanged(it.boundsInWindow()) },
+                        },
                 ) {
                     Box(
                         modifier = Modifier
