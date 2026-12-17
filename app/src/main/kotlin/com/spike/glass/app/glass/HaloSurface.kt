@@ -248,7 +248,8 @@ fun HaloFrameStepper(
         }
         var lastNs = 0L
         var accumSec = 0.0
-        while (true) {
+        var keepStepping = true
+        while (keepStepping) {
             withFrameNanos { ns ->
                 if (lastNs == 0L) {
                     lastNs = ns
@@ -266,7 +267,7 @@ fun HaloFrameStepper(
                         )
                         onTicked?.invoke()
                         accumSec = 0.0
-                        if (!isPlaying && !stillMoving) return@LaunchedEffect
+                        if (!isPlaying && !stillMoving) keepStepping = false
                     }
                 }
             }
