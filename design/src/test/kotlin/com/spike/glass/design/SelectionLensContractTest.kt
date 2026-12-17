@@ -107,4 +107,18 @@ class SelectionLensContractTest {
         assertTrue(button.contains("glowCenter = change.position"), "highlight follows the finger")
         assertTrue(button.contains("Qwea0GlassConfigs.applyClearButton("), "QWEA0 remains the button material")
     }
+
+    @Test
+    fun pressTransformsInvalidateLayersWithoutFrameRecomposition() {
+        val button = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/glass/LiquidumGlassButton.kt",
+        ).readText()
+        assertTrue(button.contains("private class PressTransformFrame"))
+        assertTrue(button.contains("mutableFloatStateOf"))
+        assertTrue(button.contains("transformFrame.update(pressPhysics)"))
+        assertTrue(button.contains(".liquidumPressLayer(transformFrame"))
+        assertTrue(!button.contains("animTick++"), "frame ticker must not invalidate composition")
+        assertTrue(!button.contains("val sceneRead = backdrop?.sceneDrawTick"), "press motion must not force scene-driven recomposition")
+    }
 }

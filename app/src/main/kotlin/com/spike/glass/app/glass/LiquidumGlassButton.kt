@@ -15,7 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -23,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -50,6 +49,34 @@ import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import kotlin.math.min
+
+private class PressTransformFrame {
+    var scaleX by mutableFloatStateOf(1f)
+    var scaleY by mutableFloatStateOf(1f)
+    var driftXDp by mutableFloatStateOf(0f)
+    var driftYDp by mutableFloatStateOf(0f)
+
+    fun update(physics: GlassPressPhysics) {
+        scaleX = physics.scaleX
+        scaleY = physics.scaleY
+        driftXDp = physics.driftXDp.toFloat()
+        driftYDp = physics.driftYDp.toFloat()
+    }
+}
+
+private fun Modifier.liquidumPressLayer(
+    frame: PressTransformFrame,
+    density: Float,
+    alpha: Float = 1f,
+    scaleInfluence: Float = 1f,
+): Modifier = graphicsLayer {
+    val factor = scaleInfluence.coerceIn(0f, 1f)
+    scaleX = 1f + (frame.scaleX - 1f) * factor
+    scaleY = 1f + (frame.scaleX - 1f) * factor
+    translationX = frame.driftXDp * density
+    translationY = frame.driftYDp * density
+    this.alpha = alpha
+}
 
 /**
  * Real QWEA0 `CLEAR` (low-blur) glass circular/capsule action button with Liquidum
@@ -95,7 +122,7 @@ fun LiquidumGlassButton(
     val isDark = snap.isDark
 
     var runningTicker by remember { mutableStateOf(false) }
-    var animTick by remember { mutableIntStateOf(0) }
+    val transformFrame = remember { PressTransformFrame() }
     var glassViewRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
 
     DisposableEffect(backdrop, glassViewRef) {
@@ -123,7 +150,7 @@ fun LiquidumGlassButton(
                 val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
                 lastNs = ns
                 val active = pressPhysics.tick(dt)
-                animTick++
+                transformFrame.update(pressPhysics)
                 if (!active) {
                     runningTicker = false
                 }
@@ -182,46 +209,34 @@ fun LiquidumGlassButton(
                 }
             },
     ) {
-        @Suppress("UNUSED_VARIABLE")
-        val tickRead = animTick
-        @Suppress("UNUSED_VARIABLE")
-        val sceneRead = backdrop?.sceneDrawTick?.intValue ?: 0
-        val driftXPx = pressPhysics.driftXDp * pxPerDp
-        val driftYPx = pressPhysics.driftYDp * pxPerDp
-        val sX = pressPhysics.scaleX
-        val sY = pressPhysics.scaleY
         val viewAlpha = if (enabled) 1f else 0.5f
 
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    drawContent()
+                    val progress = glowProgress.value.coerceIn(0f, 1f)
+                    if (progress > 0f) {
+                        drawRect(Color.White.copy(alpha = 0.08f * progress), blendMode = BlendMode.Plus)
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.15f * progress), Color.Transparent),
+                                center = Offset(
+                                    glowCenter.x.coerceIn(0f, size.width),
+                                    glowCenter.y.coerceIn(0f, size.height),
+                                ),
+                                radius = size.minDimension * 1.5f,
+                            ),
+                            blendMode = BlendMode.Plus,
+                        )
+                    }
+                },
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = sX
-                        scaleY = sY
-                        translationX = driftXPx
-                        translationY = driftYPx
-                    }
-                    .drawWithContent {
-                        drawContent()
-                        val progress = glowProgress.value.coerceIn(0f, 1f)
-                        if (progress > 0f) {
-                            drawRect(Color.White.copy(alpha = 0.08f * progress), blendMode = BlendMode.Plus)
-                            drawRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color.White.copy(alpha = 0.15f * progress), Color.Transparent),
-                                    center = Offset(
-                                        glowCenter.x.coerceIn(0f, size.width),
-                                        glowCenter.y.coerceIn(0f, size.height),
-                                    ),
-                                    radius = size.minDimension * 1.5f,
-                                ),
-                                blendMode = BlendMode.Plus,
-                            )
-                        }
-                    }
+                    .liquidumPressLayer(transformFrame, pxPerDp)
                     .shadow(
                         elevation = 10.dp,
                         shape = CircleShape,
@@ -259,32 +274,21 @@ fun LiquidumGlassButton(
                         )
                         glassView.invalidate()
                     }
-                    glassView.scaleX = sX
-                    glassView.scaleY = sY
-                    glassView.translationX = driftXPx
-                    glassView.translationY = driftYPx
-                    glassView.alpha = viewAlpha
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().liquidumPressLayer(transformFrame, pxPerDp, viewAlpha),
+            )
+
+            val iconColor = (tintOverride ?: strictIconInk(isDark))
+                .copy(alpha = viewAlpha)
+            Image(
+                imageVector = icon,
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(iconColor),
+                modifier = Modifier
+                    .size(iconSize)
+                    .liquidumPressLayer(transformFrame, pxPerDp, viewAlpha, scaleInfluence = 0.08f),
             )
         }
-
-        val iconColor = (tintOverride ?: strictIconInk(isDark))
-            .copy(alpha = viewAlpha)
-        Image(
-            imageVector = icon,
-            contentDescription = null,
-            colorFilter = ColorFilter.tint(iconColor),
-            modifier = Modifier
-                .size(iconSize)
-                .graphicsLayer {
-                    val iconScale = (1f + 0.08f * (sX - 1f)).coerceIn(0.95f, 1.18f)
-                    scaleX = iconScale
-                    scaleY = iconScale
-                    translationX = driftXPx
-                    translationY = driftYPx
-                },
-        )
     }
 }
 
@@ -320,7 +324,7 @@ fun LiquidumPressIconButton(
     }
 
     var runningTicker by remember { mutableStateOf(false) }
-    var animTick by remember { mutableIntStateOf(0) }
+    val transformFrame = remember { PressTransformFrame() }
 
     LaunchedEffect(runningTicker) {
         if (!runningTicker) return@LaunchedEffect
@@ -330,7 +334,7 @@ fun LiquidumPressIconButton(
                 val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
                 lastNs = ns
                 val active = pressPhysics.tick(dt)
-                animTick++
+                transformFrame.update(pressPhysics)
                 if (!active) {
                     runningTicker = false
                 }
@@ -382,8 +386,6 @@ fun LiquidumPressIconButton(
                 }
             },
     ) {
-        @Suppress("UNUSED_VARIABLE")
-        val tickRead = animTick
         val pxPerDp = density.density
         val iconColor = (tintOverride ?: strictIconInk(isDark))
             .copy(alpha = if (enabled) 1f else 0.5f)
@@ -393,13 +395,7 @@ fun LiquidumPressIconButton(
             colorFilter = ColorFilter.tint(iconColor),
             modifier = Modifier
                 .size(iconSize)
-                .alpha(if (enabled) 1f else 0.5f)
-                .graphicsLayer {
-                    scaleX = pressPhysics.scaleX
-                    scaleY = pressPhysics.scaleY
-                    translationX = pressPhysics.driftXDp * pxPerDp
-                    translationY = pressPhysics.driftYDp * pxPerDp
-                },
+                .liquidumPressLayer(transformFrame, pxPerDp, if (enabled) 1f else 0.5f),
         )
     }
 }
