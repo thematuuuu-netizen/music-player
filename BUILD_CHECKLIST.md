@@ -280,7 +280,56 @@ Only the user's attached 2026-12-17 phone verdict is in scope. The sections belo
 
 ## Phase 7 — temporary per-gradient tuning settings (§10)
 
-- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, per-surface parameter inventory, persistence/reset tests, isolated removal steps and limitations.
+### Implementation and verification record
+
+- Start SHA: `ee3c008` (Phase 6 documentation head). Phase 7 implementation source/test end SHA: `a29e695`; source commit `19401ef` (`feat: add independent gradient tuning settings`), follow-up test commits `f7e9713` and `a29e695`, CI diagnostic commit `fccde43`.
+- Changed areas: `design/src/main/kotlin/com/spike/glass/design/player/GradientTuning.kt`; `design/.../PauseColorMath.kt`; `app/.../data/PrefsStore.kt`; `app/.../glass/HaloSurface.kt`; `app/.../glass/FloatingGlassDock.kt`; `app/.../ui/NowPlayingScreen.kt`; `app/.../ui/LibraryScreens.kt`; new `app/.../ui/GradientTuningControls.kt`; `app/MainActivity.kt`; `design/src/test/.../GradientTuningTest.kt`; updated `PauseAndRealLyricsTest.kt`; `.github/workflows/test-design.yml` now annotates failing test case names/details.
+- Each tuning block is independently persisted in `gradient_tuning_v1`; per-section reset constructs that block's current locked defaults. UI controls include a track/drag slider, minus/plus stepper, exact readout, direct numeric entry, and displayed baseline/default. Color inputs are ARGB channels with 0–255 sliders/steppers/direct numeric entry and byte-exact readout.
+- Animated contexts use independent records and are wired separately: Now Playing coverless backdrop (`nowPlayingBackdrop`), Now Playing lyrics/coverless central artwork backdrop (`nowPlayingArtwork`), and mini-player coverless circle (`miniPlayer`). Shared values are not used.
+- Static blocks are separate: cover-palette vertical gradient; Now Playing protective scrim; song/album placeholder gradient; artist placeholder gradient. Song/album and artist blocks remain isolated from one another.
+- Automated checks: `git diff --check` and `scripts/check-pitfalls.sh` pass (24 checks). CI APK build succeeded (`50120565301`; follow-up build `50122253276`) and design tests pass (`50122253319`). Initial design-test failures (`50120565240`, `50121657340`, `50121954540`) were diagnosed: `PauseAndRealLyricsTest.pauseFactorIsTheOnlyPauseChange` still asserted the old unparameterized pause call and old Brush constructor (expected 3, found 0); updated guard in `a29e695`, then complete design suite passed. `.github/workflows/test-design.yml` gained failure annotations after the sandbox could not retrieve log/artifact blobs.
+- Existing CI warnings remain: `NowPlayingScreen.kt:256` condition always true; `FloatingGlassDock.kt:714-715` redundant conversions. They predate Phase 7 and are not part of this change.
+- No device screenshot, visual acceptance, POCO X6 Pro run, frame/jank measurement, or audio listening has been performed for the tuning UI. This is a source/test-backed implementation, not a visual or device verdict.
+
+### Animated Halo parameter inventory (same controls/ranges in each of the three independent sections)
+
+| Parameter / shader input | Locked default | UI range | Step | Exposure / note |
+|---|---:|---:|---:|---|
+| `uParams.x` strength | 2.4 | 0.01–16 | 0.01 | Exposed; shadergradient soft-look guidance is 2.5–4, not a hard bound. |
+| `uParams.y` density | 0.5 | 0.01–8 | 0.01 | Exposed; soft-look guidance is 1.0–1.4, not a hard bound. |
+| `uParams.w` speed | 0.2 | 0.01–0.4 | 0.001 | Exposed; documented preferred range is 0.15–0.25 and 0.4 is the ceiling. |
+| `uView.x` distance | 1.96 | 0.01–100 | 0.01 | Exposed; positive-only to avoid invalid projection math. |
+| `uView.y` FOV | 90° | 1–179° | 0.1° | Exposed; shader receives radians after degree input. |
+| `uView.z` position X | −1.4 | −20–20 | 0.01 | Exposed. |
+| `uView.w` rotation Z | 50° | −360–360° | 0.1° | Exposed; shader receives radians. |
+| `uLight.x` brightness scale | 1.3 | 0–4 | 0.01 | Exposed; scales the live bass-brightness value (baseline preserves the previous 1.3 behavior). |
+| `uLight.y` grain amount | 0.032 | 0–1 | 0.001 | Exposed. |
+| `uLight.z` environment amount | 0.28 | 0–4 | 0.01 | Exposed. |
+| `uLight.w` bass-lift gain | 1 | 0–4 | 0.01 | Exposed; multiplies the live bass-energy input. |
+| Pause/resume color target | 0.32 | 0–1 | 0.001 | Exposed; per-context scalar used by matte and shader color paths; channel math remains clamped. |
+| `uColor0`, `uColor1`, `uColor2` ARGB | `#FFFF5005`, `#FFDBBA95`, `#FFD0BCE1` | Each A/R/G/B channel 0–255 | 1/channel | All four channels of all three uniforms are independently adjustable within each Halo section. |
+| `uSize` | Render-buffer dimensions | Derived, minimum 1 px; existing cap ≤128 px | N/A | Not exposed: layout/render-derived, not a tuning value. |
+| `uParams.z` phase | Live `player.haloPhase` | Runtime | N/A | Not exposed: animation clock/audio lifecycle input, not persistent tuning. |
+| `uBase` sampler | Shared backdrop capture | Runtime | N/A | Not exposed: renderer input, not a gradient parameter. |
+
+`HaloConfig` values with no mapped shader uniform are not controls: rangeMin/rangeMax (0–20), azimuth/polar, position Y/Z, rotation X/Y, bass analysis frequency/smoothing/cap/delta, and documented-but-unused values. They remain listed here because they exist in the config but are not actual effective uniforms. Math guards retain positive distance/density/strength where required, clamp FOV to 1–179°, constrain color bytes to 0–255, and replace non-finite input with the locked default.
+
+### Static gradient parameter inventory
+
+| Independent section | Exposed values and defaults | Range / step | Fixed/not exposed |
+|---|---|---|---|
+| Now Playing cover-palette | Dark/light mix weights for top/middle/bottom: 0.22/0.42, 0.36/0.58, 0.74/0.78; stop positions 0/0.5/1; pause brightness 0.32; gradient Y endpoints 0/1; optional ARGB overrides default unset, preserving extracted palette colors. | Mixes, stops, pause brightness: 0–1 / 0.001. Y endpoints: −20–20 size ratios / 0.01. Each override A/R/G/B: 0–255 / 1. | Horizontal axis stays vertical/centered; colors are artwork-derived unless overridden. |
+| Now Playing protective scrim | Dark/light top/bottom alpha for Halo/cover states: 0.85/0.42, 0.46/0.22, 0.88/0.48, 0.52/0.26; stop positions 0/0.5/1; Y endpoints 0/1; dark/light top/bottom ARGB overrides default unset; center ARGB defaults transparent. | Alpha/stops: 0–1 / 0.001. Y endpoints: −20–20 / 0.01. ARGB channels: 0–255 / 1. | Axis remains vertical/centered; unset colors use theme scrim/background roles. |
+| Song/album placeholder | Three ARGB stops (seeded item start/end colors and Halo-base middle color `#FFFF5005`), middle alpha 0.45, stop positions 0/0.5/1, start/end X/Y size ratios 0/0/1/1. | Alpha/stops: 0–1 / 0.001. Geometry ratios: −20–20 / 0.01. Color channels: 0–255 / 1. | Tile mode remains Clamp to avoid repeating seams. |
+| Artist placeholder | Same parameter set as song/album, but separately stored; seeded artist endpoint colors, middle `#FFFF5005`, alpha 0.45, stops 0/0.5/1, geometry 0/0/1/1. | Same placeholder ranges/increments. | Tile mode remains Clamp. |
+
+Every listed section resets independently; reset restores current defaults and clears optional color overrides. Stop positions are kept strictly ordered with a 0.001 gap; coincident geometry endpoints are separated by a 0.01 ratio to avoid degenerate gradients. User ranges are persisted after math-safe sanitization.
+
+### Removal / rollback
+
+- Phase-only source/test/doc changes are separable from Phase 6. Reverse-order rollback command from the final Phase 7 head: `git revert --no-edit $(git rev-list ee3c008..HEAD)`; do not revert earlier phase commits.
+- Isolated removal: delete the Phase 7 UI and model/test files, remove `gradientTuning` from `AppSettingsState`/`PrefsStore`, remove Halo tuning arguments and static brush composition-local usage, restore the prior workflow test step, and revert the Phase 7 test/docs hunks. Existing installs retain an ignored `gradient_tuning_v1` preference key; it is safe if no longer read.
+- CI links: [build 50120565301](https://github.com/thematuuuu-netizen/music-player/actions/runs/50120565301), [build 50122253276](https://github.com/thematuuuu-netizen/music-player/actions/runs/50122253276), [design tests 50122253319](https://github.com/thematuuuu-netizen/music-player/actions/runs/50122253319). Source/test end SHA `a29e695`; documentation commit will follow.
 
 ## Phase 8 — final interference checkup (§11)
 
