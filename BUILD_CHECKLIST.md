@@ -257,10 +257,13 @@ Only the user's attached 2026-12-17 phone verdict is in scope. The sections belo
 
 ## Phase 3 — Now Playing morph and drag dismiss (§6)
 
-- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, motion provenance, blur-pipeline proof, tests and limitations.
+- [x] **Preflight before app changes.** Phase start SHA `4c95f094decff30cbb9ff35f9b78ca78c61b3dcd`. `docs/KNOWN-BUGS.md` §27 records source evidence for the shared-backdrop and current Now Playing transforms, and the required audio/session lifecycle specification before any Now Playing feature implementation. The visual morph/drag code is not yet touched in this preflight commit.
+- [ ] Implementation commit/end SHA, touched files, exact reverse-order revert command, phase push/dispatch run links, motion provenance, and tests.
+- [x] **Blur constraint proof:** existing capture is the single `backdropContentView` → `glassOverlayView` pipeline (`MainActivity.kt:256-263`, `GlassBackdrop.kt:28-47`); QWEA0 material blur is per-view (`Qwea0GlassHost.kt:83-113`); no whole-page blur API exists in the shared backdrop (`GlassBackdrop.kt:33-145`). A drag-fraction whole-page blur would require an added page RenderEffect or full-screen QWEA0 capture, violating the no-extra-blur/capture-pass rule. No gray overlay or second capture will be added. Therefore full-page revealed-background blur is a documented blocker, not claimed as implemented; options: allow one full-page blur pass or explicitly waive that criterion.
 
 ## Phase 4 — pitch/speed quality and controls (§7)
 
+- [x] **Mandatory architecture spec recorded before Phase 3 Now Playing work** (details and file:line evidence in `docs/KNOWN-BUGS.md` §27): one Media3 1.11.1 service-owned ExoPlayer/MediaSession/MediaController lifecycle; EQ + bass processor bridge and PlaybackParameters path; direct unsmoothed speed/pitch ratios `0.5..2.0`; cover cache limits and 128/256/768px downsampling; MediaStore scan ownership and SharedPreferences persistence; explicit in-memory-only playback queue boundary. No second player, artwork cache expansion, or queue persistence redesign is authorized by the visual phase.
 - [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, diagnosed mechanisms, Media3 API verification, math tests and limitations.
 
 ## Phase 5 — circular CLEAR glass for like/shuffle/repeat (§8)
