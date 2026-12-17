@@ -47,8 +47,9 @@ import kotlin.math.min
  * Real QWEA0 `CLEAR` (low-blur) glass circular/capsule action button with Liquidum
  * `GlassPressPhysics` spring swell/stretch (`lib/src/glass_press.dart`).
  *
- * Strictly reserved for the 5 floating glass buttons (`Search`, `Menu/Settings`, `NP Exit`,
- * `NP Lyrics`, `NP Music Settings`). All other icon buttons use [LiquidumPressIconButton].
+ * Reserved for floating CLEAR actions (`Search`, `Menu/Settings`, `NP Exit`, `NP Lyrics`,
+ * `NP Music Settings`) and the Now Playing `Like`, `Shuffle`, and `Repeat` controls explicitly
+ * authorized in Phase 5. All other icon buttons use [LiquidumPressIconButton].
  */
 @Composable
 fun LiquidumGlassButton(

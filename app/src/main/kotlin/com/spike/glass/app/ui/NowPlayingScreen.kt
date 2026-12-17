@@ -750,11 +750,11 @@ fun NowPlayingGlassOverlay(
                         )
                     }
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                        LiquidumPressIconButton(
+                        LiquidumGlassButton(
                             icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
                             contentDescription = if (isFavorite) "Unlike" else "Like",
-                            buttonWidth = 44.dp,
-                            buttonHeight = 44.dp,
+                            buttonWidth = 48.dp,
+                            buttonHeight = 48.dp,
                             iconSize = 20.dp,
                             tintOverride = strictInk.copy(alpha = if (isFavorite) 1f else 0.70f),
                             onClick = onToggleFavorite,
@@ -853,7 +853,7 @@ fun NowPlayingGlassOverlay(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     TransportStateDotSlot(active = player.shuffleEnabled, dotColor = strictInk) {
-                        LiquidumPressIconButton(
+                        LiquidumGlassButton(
                             icon = AppIcons.Shuffle,
                             contentDescription = if (player.shuffleEnabled) "Shuffle on" else "Shuffle off",
                             buttonWidth = 48.dp,
@@ -895,7 +895,7 @@ fun NowPlayingGlassOverlay(
                         label = if (player.repeatMode == RepeatMode.ONE) "1" else null,
                         dotColor = strictInk,
                     ) {
-                        LiquidumPressIconButton(
+                        LiquidumGlassButton(
                             icon = AppIcons.Repeat,
                             contentDescription = when (player.repeatMode) {
                                 RepeatMode.OFF -> "Repeat off"

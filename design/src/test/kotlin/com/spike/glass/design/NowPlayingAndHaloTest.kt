@@ -5,6 +5,7 @@ import com.spike.glass.design.tokens.ArtworkScrimTokens
 import com.spike.glass.design.tokens.ContrastMath
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.HaloConfig
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -60,6 +61,25 @@ class NowPlayingAndHaloTest {
             assertTrue(lyricsActiveContrast >= DesignTokens.MIN_CONTRAST_RATIO, "Lyrics active contrast $lyricsActiveContrast < 4.5")
             assertTrue(lyricsDimContrast >= DesignTokens.MIN_CONTRAST_RATIO, "Lyrics dim contrast $lyricsDimContrast < 4.5")
         }
+    }
+
+    @Test
+    fun phaseFiveActionsUseCircularClearGlassWithoutReplacingCoreTransport() {
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("repo root not found")
+        val source = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt").readText()
+        val overlay = source.substringAfter("fun NowPlayingGlassOverlay(")
+            .substringBefore("private fun TransportStateDotSlot(")
+        assertEquals(5, Regex("LiquidumGlassButton\\(").findAll(overlay).count())
+        assertTrue(overlay.contains("icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline"))
+        assertTrue(overlay.contains("icon = AppIcons.Shuffle"))
+        assertTrue(overlay.contains("icon = AppIcons.Repeat"))
+        assertTrue(overlay.contains("onClick = { player.shuffleEnabled = !player.shuffleEnabled }"))
+        assertTrue(overlay.contains("onClick = { player.repeatMode = player.repeatMode.next() }"))
+        assertTrue(source.contains("contentDescription = if (isFavorite) \"Unlike\" else \"Like\""))
+        assertTrue(source.contains("buttonWidth = 48.dp"))
+        assertTrue(source.contains("buttonHeight = 48.dp"))
     }
 
     @Test
