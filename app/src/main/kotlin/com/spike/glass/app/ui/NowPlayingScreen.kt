@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -345,9 +346,16 @@ fun NowPlayingGlassOverlay(
     tokens: AppColorTokens,
     transitionProgress: Float,
     onCollapse: () -> Unit,
+    onDragProgress: suspend (Float) -> Unit,
+    onDragDismiss: () -> Unit,
+    onDragCancel: suspend () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
     val density = LocalDensity.current
+    val latestTransitionProgress by rememberUpdatedState(transitionProgress)
+    val latestOnDragProgress by rememberUpdatedState(onDragProgress)
+    val latestOnDragDismiss by rememberUpdatedState(onDragDismiss)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
     val font = LocalAppFontFamily.current
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -427,6 +435,55 @@ fun NowPlayingGlassOverlay(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    if (latestTransitionProgress < 0.95f) return@awaitEachGesture
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val sideGutterPx = size.width * 0.06f
+                    val topSafePx = 88.dp.toPx()
+                    val bottomSafePx = 278.dp.toPx()
+                    if (down.position.x >= sideGutterPx && down.position.x <= size.width - sideGutterPx) {
+                        return@awaitEachGesture
+                    }
+                    if (down.position.y < topSafePx || down.position.y > size.height - bottomSafePx) {
+                        return@awaitEachGesture
+                    }
+
+                    var lastY = down.position.y
+                    var lastTime = down.uptimeMillis
+                    var totalDownPx = 0f
+                    var velocityPxPerMs = 0f
+                    var dragging = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val dy = change.position.y - lastY
+                        val elapsedMs = (change.uptimeMillis - lastTime).coerceAtLeast(1L)
+                        if (!change.isConsumed && dy > 0f) {
+                            totalDownPx += dy
+                            velocityPxPerMs = dy / elapsedMs
+                            if (dragging || totalDownPx > viewConfiguration.touchSlop) {
+                                dragging = true
+                                change.consume()
+                                latestOnDragProgress((totalDownPx / size.height).coerceIn(0f, 1f))
+                            }
+                        } else if (dy < 0f && dragging) {
+                            totalDownPx = (totalDownPx + dy).coerceAtLeast(0f)
+                            velocityPxPerMs = dy / elapsedMs
+                            change.consume()
+                            latestOnDragProgress((totalDownPx / size.height).coerceIn(0f, 1f))
+                        }
+                        lastY = change.position.y
+                        lastTime = change.uptimeMillis
+                    }
+                    if (dragging) {
+                        val dismissByDistance = totalDownPx >= size.height * 0.15f
+                        val dismissByVelocity = velocityPxPerMs >= 0.9f * density.density
+                        if (dismissByDistance || dismissByVelocity) latestOnDragDismiss() else latestOnDragCancel()
+                    }
+                }
+            }
             .graphicsLayer {
                 translationY = (1f - transitionProgress) * size.height
                 alpha = transitionProgress.coerceIn(0f, 1f)

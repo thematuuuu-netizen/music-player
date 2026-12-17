@@ -44,4 +44,19 @@ class NowPlayingDragBlurTest {
         assertTrue(activity.contains(".then(transientPageBlur)"))
         assertTrue(!nowPlaying.contains("Modifier.blur("), "do not add per-surface or per-control blur nodes")
     }
+
+    @Test
+    fun dragDismissIsLimitedToEmptySideMarginsAndUsesDistanceOrVelocityThreshold() {
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("repo root not found")
+        val nowPlaying = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt").readText()
+        val activity = File(root, "app/src/main/kotlin/com/spike/glass/app/MainActivity.kt").readText()
+        assertTrue(nowPlaying.contains("size.width * 0.06f"))
+        assertTrue(nowPlaying.contains("size.height * 0.15f"))
+        assertTrue(nowPlaying.contains("0.9f * density.density"))
+        assertTrue(nowPlaying.contains("transitionProgress < 0.95f"))
+        assertTrue(activity.contains("state.npAnimatable.snapTo((1f - fraction).coerceIn(0f, 1f))"))
+        assertTrue(activity.contains("state.nowPlayingDragActive = true"))
+    }
 }

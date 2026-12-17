@@ -572,6 +572,7 @@ private fun BackdropCoordinatorAndContent(
             }
         } finally {
             state.nowPlayingMorphActive = false
+            state.nowPlayingDragActive = false
             endMotion()
         }
     }
@@ -884,6 +885,18 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                     tokens = tokens,
                     transitionProgress = npProgress,
                     onCollapse = { state.nowPlayingOpen = false },
+                    onDragProgress = { fraction ->
+                        state.nowPlayingDragActive = true
+                        state.npAnimatable.snapTo((1f - fraction).coerceIn(0f, 1f))
+                    },
+                    onDragDismiss = { state.nowPlayingOpen = false },
+                    onDragCancel = {
+                        state.npAnimatable.animateTo(
+                            1f,
+                            animationSpec = spring(dampingRatio = 0.96f, stiffness = 327.6f),
+                        )
+                        state.nowPlayingDragActive = false
+                    },
                     onToggleFavorite = {
                         val next = if (loadedSong.id in state.settings.favoriteSongIds) {
                             state.settings.favoriteSongIds - loadedSong.id
