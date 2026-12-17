@@ -276,7 +276,7 @@ Only the user's attached 2026-12-17 phone verdict is in scope. The sections belo
 
 ## Phase 6 — gradient continuity and pause/resume (§9)
 
-- [ ] Start/end SHA, touched files, phase-only commits, exact reverse-order revert command, push/CI dispatch links, zero-at-rest proof, tests and limitations.
+- [x] **Phase 6 code + CI closeout (device color/animation acceptance remains open).** Commit `3a1cd85c13c30c83a2d9e55f5661961eafd8cbfa` hardens pause-color mapping so non-finite animation values resolve to identity instead of contaminating palette colors; the existing single animated pause factor still interpolates all three cover-derived gradient stops and introduces no overlay. Added a 101-sample pause/resume continuity test (each channel step ≤4 levels), non-finite identity cases, and exact three-stop/source checks. `scripts/check-pitfalls.sh` passed all 24 checks (`phase all`; this script supports only phases 1–5, not task Phase 6). Push build [50109504070](https://github.com/thematuuuu-netizen/music-player/actions/runs/50109504070) and tests [50109504725](https://github.com/thematuuuu-netizen/music-player/actions/runs/50109504725) passed. Touched `PauseColorMath.kt` and `PauseAndRealLyricsTest.kt`; code-only rollback: `git revert --no-commit 3a1cd85c13c30c83a2d9e55f5661961eafd8cbfa`. This proves deterministic color math/source wiring, not visual gradient continuity, display color, or audio transition quality on a phone.
 
 ## Phase 7 — temporary per-gradient tuning settings (§10)
 
