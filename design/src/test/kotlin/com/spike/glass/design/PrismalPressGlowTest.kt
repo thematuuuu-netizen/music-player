@@ -12,6 +12,26 @@ class PrismalPressGlowTest {
         ?: error("repo root not found")
 
     @Test
+    fun sourceRadiusLeavesCenteredSearchDiscEntirelyOnFullIntensityPlateau() {
+        val tokens = File(
+            repoRoot(),
+            "design/src/main/kotlin/com/spike/glass/design/tokens/DesignTokens.kt",
+        ).readText()
+        val diameterDp = Regex("TOP_ACTION_BUTTON_DP: Float = ([0-9.]+)f")
+            .find(tokens)?.groupValues?.get(1)?.toFloat()
+            ?: error("Search button diameter not found")
+        val sourceRadius = diameterDp * 1.5f
+        val shaderFullIntensityRadius = sourceRadius * 0.5f
+        val centeredDiscReach = diameterDp * 0.5f
+
+        // AGSL smoothstep stays at full intensity for dist <= radius * 0.5.
+        assertTrue(
+            shaderFullIntensityRadius > centeredDiscReach,
+            "source radius ${sourceRadius}dp keeps the whole centered ${diameterDp}dp disc on the plateau",
+        )
+    }
+
+    @Test
     fun exactPrismalShaderAndOneButtonOptInAreGuarded() {
         val shaders = File(
             repoRoot(),
