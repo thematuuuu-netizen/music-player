@@ -9,30 +9,24 @@ only from evidence — a phone verdict, a crash trace, a proven root
 cause — never speculation, never the agent grading its own work.
 Repeating a lesson below is a defect, not bad luck.
 
-## 2026-12-18 — Search press-light restart: preserve QWEA0 grey, draw a contrasty local spot
-- Phone verdict: the full Stage 3–3F2 phase was rejected. At `ec9d9de`,
-  Search's disc was white rather than grey like the hamburger, and its press
-  light was effectively invisible.
-- Proven root cause: Stage 3F2 painted a white tint at light-mode alpha
-  0.24 over a light page, turning the disc white; its white press spot peaked
-  at only 0.20, so white over white had no visible contrast. The QWEA0
-  material itself is the accepted grey source. The restart restores the
-  exact Search construction from `0bd2a04` before adding only an under-icon
-  local light; no tint, glass config, geometry, backdrop, or other button is
-  changed.
-- Rule: keep the Search CLEAR disc identical to hamburger at rest. For this
-  Search-only spot, use white peak alpha 0.22, radius 0.55× the disc's
-  minimum dimension, monotonically fading Gaussian-style stops ending at
-  transparent, spring damping 0.5/stiffness 300, bounded progress [0,1],
-  snap-to-finger drag tracking, and freeze the center during release fade.
-  Draw nothing at zero progress; never add an all-disc wash or fallback fill.
-- Guard: Step 1 restores `TopRightPersistentChrome` and the relevant glass
-  implementation files to `0bd2a04` and removes all Prismal references from
-  `app/` and `design/`. Step 2 opts in only the Search call via
-  `searchPressLight`; the hamburger and all other buttons retain the default
-  no-light path. `scripts/check-pitfalls.sh` passes 24 checks; phone testing
-  remains the visual/performance gate for grey identity, visibility, local
-  drag/release behavior, scroll/repeated presses, and Search action.
+## 2026-12-18 — Search press-light experiment rejected; remove it and close the phase
+- Phone verdicts: at `ec9d9de`, Search was white instead of hamburger grey
+  and its light was invisible. At `0af076b`, the replacement spot was still
+  not visible on the glass.
+- Proven root cause for the first failure: a white tint at light-mode alpha
+  0.24 over a light page made the disc white; a white spot peaking at 0.20
+  had no contrast there. The restart used the QWEA0 disc unchanged and tried
+  a white 0.22 peak, 0.55× radius, transparent-ended Gaussian-style stops,
+  bounded progress, and 0.5/300 spring; the phone verdict still rejected the
+  light. No root cause for that second invisibility is claimed.
+- Removal order: the user ordered the press light removed entirely and
+  declared the phase closed; do not implement another version or propose
+  alternatives.
+- Guard: restore Search exactly to the no-light QWEA0 state at `466a990`;
+  no press-light state, draw layer, or opt-in remains in `app/` or `design/`.
+  The Search icon/callback and every other surface remain unchanged.
+  `scripts/check-pitfalls.sh` passes 24 checks; this phase is closed by the
+  user's phone verdict and removal order.
 
 
 ## 2026-12-18 — press glow rendered as a raw white square

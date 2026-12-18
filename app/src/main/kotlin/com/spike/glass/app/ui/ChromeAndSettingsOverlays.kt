@@ -183,7 +183,6 @@ fun TopRightPersistentChrome(
             contentDescription = "Search",
             enabled = visible,
             onClick = onSearchClick,
-            searchPressLight = true,
         )
         LiquidumGlassButton(
             icon = AppIcons.Menu,
