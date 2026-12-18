@@ -504,7 +504,6 @@ private fun ProvideAppLocals(
         LocalGlassThemeEnv provides themeEnv,
         LocalAppFontFamily provides appFontFamily,
         LocalMotionStyle provides motionStyle,
-        com.spike.glass.app.ui.LocalGradientTuning provides state.settings.gradientTuning,
         content = content,
     )
 }
@@ -889,7 +888,6 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         },
                         onMiniPlayerBoundsChanged = { state.nowPlayingOriginBoundsWindow = it },
                         onBottomInsetDpChanged = { state.bottomInsetDp = it },
-                        miniPlayerHaloTuning = state.settings.gradientTuning.miniPlayer,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -1110,11 +1108,6 @@ private fun ModalOverlayLayer(
                     onSetLyricsAnimStyle = { st ->
                         state.prefsStore.setLyricsAnimStyle(st)
                         state.settings = state.settings.copy(lyricsAnimStyleId = st)
-                    },
-                    onSetGradientTuning = { tuning ->
-                        val clean = tuning.sanitized()
-                        state.prefsStore.setGradientTuning(clean)
-                        state.settings = state.settings.copy(gradientTuning = clean)
                     },
                     onSaveSongTags = { songId, title, artist ->
                         val nextTitles = state.settings.songTitleOverrides.toMutableMap()

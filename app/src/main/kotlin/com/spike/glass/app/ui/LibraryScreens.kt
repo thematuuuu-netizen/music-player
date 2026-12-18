@@ -59,16 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.LinearGradientShader
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
@@ -98,27 +92,7 @@ import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
-
-internal class TunedLinearBrush(
-    private val colors: List<Color>,
-    private val stops: List<Float>,
-    private val startX: Float,
-    private val startY: Float,
-    private val endX: Float,
-    private val endY: Float,
-) : ShaderBrush() {
-    override fun createShader(size: Size): Shader {
-        val safeWidth = size.width.coerceAtLeast(1f)
-        val safeHeight = size.height.coerceAtLeast(1f)
-        return LinearGradientShader(
-            from = Offset(safeWidth * startX, safeHeight * startY),
-            to = Offset(safeWidth * endX, safeHeight * endY),
-            colors = colors,
-            colorStops = stops,
-            tileMode = TileMode.Clamp,
-        )
-    }
-}
+import com.spike.glass.design.tokens.HaloConfig
 
 sealed interface DetailRoute {
     data object None : DetailRoute
@@ -948,6 +922,7 @@ private fun ArtistsTabView(
             }
             val portrait = CoverLoader.rememberCoverBitmap(portraitSrc, 160)
             val grad = remember(artist.id) { CoverLoader.coverlessGradient(artist.id) }
+            val haloCfg = remember { HaloConfig() }
 
             Column {
                 Row(
@@ -958,7 +933,6 @@ private fun ArtistsTabView(
                         .clickable { onOpenArtist(artist) }
                         .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
                 ) {
-                    val artistTuning = LocalGradientTuning.current.artistPlaceholder
                     Box(
                         modifier = Modifier
                             .size(52.dp)
@@ -976,15 +950,12 @@ private fun ArtistsTabView(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(
-                                        TunedLinearBrush(
-                                            colors = listOf(
-                                                Color(artistTuning.startColorOverride?.toInt() ?: grad.first.toArgb()),
-                                                Color(artistTuning.middleColorArgb.toInt()).copy(alpha = artistTuning.middleAlpha),
-                                                Color(artistTuning.endColorOverride?.toInt() ?: grad.second.toArgb()),
+                                        Brush.linearGradient(
+                                            listOf(
+                                                grad.first,
+                                                Color(haloCfg.color0Argb).copy(alpha = 0.45f),
+                                                grad.second,
                                             ),
-                                            stops = listOf(artistTuning.startPosition, artistTuning.middlePosition, artistTuning.endPosition),
-                                            startX = artistTuning.startX, startY = artistTuning.startY,
-                                            endX = artistTuning.endX, endY = artistTuning.endY,
                                         ),
                                     ),
                             )
@@ -1700,7 +1671,7 @@ fun SongArtworkBox(
     val resolvedSrc = coverSource ?: CoverLoader.CoverSource(coverIndex = coverIndex)
     val coverBmp = CoverLoader.rememberCoverBitmap(resolvedSrc, 256)
     val grad = remember(songId) { CoverLoader.coverlessGradient(songId) }
-    val placeholderTuning = LocalGradientTuning.current.songAlbumPlaceholder
+    val haloCfg = remember { HaloConfig() }
     val sizeMod = if (size != null) modifier.size(size) else modifier
 
     Box(
@@ -1719,15 +1690,12 @@ fun SongArtworkBox(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        TunedLinearBrush(
-                            colors = listOf(
-                                Color(placeholderTuning.startColorOverride?.toInt() ?: grad.first.toArgb()),
-                                Color(placeholderTuning.middleColorArgb.toInt()).copy(alpha = placeholderTuning.middleAlpha),
-                                Color(placeholderTuning.endColorOverride?.toInt() ?: grad.second.toArgb()),
+                        Brush.linearGradient(
+                            listOf(
+                                grad.first,
+                                Color(haloCfg.color0Argb).copy(alpha = 0.45f),
+                                grad.second,
                             ),
-                            stops = listOf(placeholderTuning.startPosition, placeholderTuning.middlePosition, placeholderTuning.endPosition),
-                            startX = placeholderTuning.startX, startY = placeholderTuning.startY,
-                            endX = placeholderTuning.endX, endY = placeholderTuning.endY,
                         ),
                     ),
             )

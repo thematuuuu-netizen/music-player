@@ -64,6 +64,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.toArgb
@@ -122,8 +123,13 @@ import kotlin.math.roundToInt
 private const val NP_PAUSE_EASE_MS = 450
 
 /** `§4`: eases one gradient palette colour toward dark monochrome as the pause factor rises. */
-private fun Color.pauseAdjusted(factor: Float, pausedBrightness: Float = PauseColorMath.PAUSED_BRIGHTNESS): Color =
-    if (factor <= 0f) this else Color(PauseColorMath.monoDarkenArgb(toArgb().toLong() and 0xFFFFFFFFL, factor, pausedBrightness).toInt())
+private fun Color.pauseAdjusted(factor: Float): Color =
+    if (factor <= 0f) {
+        this
+    } else {
+        // toArgb() is Int; the math is Long ARGB — normalize and come back via Color(Int).
+        Color(PauseColorMath.monoDarkenArgb(toArgb().toLong() and 0xFFFFFFFFL, factor).toInt())
+    }
 
 enum class NowPlayingSheet {
     NONE,
@@ -254,19 +260,25 @@ fun NowPlayingBackdropLayer(
                 .background(bgBase),
         ) {
         if (!showHaloBackdrop && coverBitmap != null && coverPalette != null) {
-            val paletteTuning = settings.gradientTuning.coverPalette
-            val topColor = (paletteTuning.topColorOverride?.let { Color(it.toInt()) } ?: lerp(Color(coverPalette.second), bgBase, if (isDark) paletteTuning.topMixDark else paletteTuning.topMixLight)).pauseAdjusted(pauseFactor, paletteTuning.pausedBrightness)
-            val midColor = (paletteTuning.middleColorOverride?.let { Color(it.toInt()) } ?: lerp(Color(coverPalette.first), bgBase, if (isDark) paletteTuning.middleMixDark else paletteTuning.middleMixLight)).pauseAdjusted(pauseFactor, paletteTuning.pausedBrightness)
-            val bottomColor = (paletteTuning.bottomColorOverride?.let { Color(it.toInt()) } ?: lerp(Color(coverPalette.third), bgBase, if (isDark) paletteTuning.bottomMixDark else paletteTuning.bottomMixLight)).pauseAdjusted(pauseFactor, paletteTuning.pausedBrightness)
+            val topColor = (if (isDark) {
+                lerp(Color(coverPalette.second), bgBase, 0.22f)
+            } else {
+                lerp(Color(coverPalette.second), bgBase, 0.42f)
+            }).pauseAdjusted(pauseFactor)
+            val midColor = (if (isDark) {
+                lerp(Color(coverPalette.first), bgBase, 0.36f)
+            } else {
+                lerp(Color(coverPalette.first), bgBase, 0.58f)
+            }).pauseAdjusted(pauseFactor)
+            val bottomColor = (if (isDark) {
+                lerp(Color(coverPalette.third), bgBase, 0.74f)
+            } else {
+                lerp(Color(coverPalette.third), bgBase, 0.78f)
+            }).pauseAdjusted(pauseFactor)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(TunedLinearBrush(
-                        colors = listOf(topColor, midColor, bottomColor),
-                        stops = listOf(paletteTuning.topPosition, paletteTuning.middlePosition, paletteTuning.bottomPosition),
-                        startX = 0.5f, startY = paletteTuning.startY,
-                        endX = 0.5f, endY = paletteTuning.endY,
-                    )),
+                    .background(Brush.verticalGradient(listOf(topColor, midColor, bottomColor))),
             )
         } else {
             AnimatedHaloSurface(
@@ -275,31 +287,26 @@ fun NowPlayingBackdropLayer(
                 bassLift = player.bassEnergyNormalized,
                 reduceMotion = reduceMotion,
                 pauseFactor = pauseFactor,
-                tuning = settings.gradientTuning.nowPlayingBackdrop,
                 maxBufferPx = 128,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
         // Protective contrast scrim for top artist/title & bottom capsule legibility matching active theme
-        val scrimTuning = settings.gradientTuning.nowPlayingScrim
-        val topScrimBase = (if (isDark) scrimTuning.darkTopColorOverride else scrimTuning.lightTopColorOverride)?.let { Color(it.toInt()) }
-            ?: if (isDark) Color(ArtworkScrimTokens.SCRIM_TOP_ARGB) else bgBase
-        val bottomScrimBase = (if (isDark) scrimTuning.darkBottomColorOverride else scrimTuning.lightBottomColorOverride)?.let { Color(it.toInt()) }
-            ?: if (isDark) Color(ArtworkScrimTokens.SCRIM_BOTTOM_ARGB) else bgBase
-        val topAlpha = when { isDark && showHaloBackdrop -> scrimTuning.darkTopHaloAlpha; isDark -> scrimTuning.darkTopCoverAlpha; showHaloBackdrop -> scrimTuning.lightTopHaloAlpha; else -> scrimTuning.lightTopCoverAlpha }
-        val bottomAlpha = when { isDark && showHaloBackdrop -> scrimTuning.darkBottomHaloAlpha; isDark -> scrimTuning.darkBottomCoverAlpha; showHaloBackdrop -> scrimTuning.lightBottomHaloAlpha; else -> scrimTuning.lightBottomCoverAlpha }
-        val topScrim = topScrimBase.copy(alpha = topAlpha)
-        val bottomScrim = bottomScrimBase.copy(alpha = bottomAlpha)
+        val topScrim = if (isDark) {
+            Color(ArtworkScrimTokens.SCRIM_TOP_ARGB).copy(alpha = if (showHaloBackdrop) 0.85f else 0.42f)
+        } else {
+            bgBase.copy(alpha = if (showHaloBackdrop) 0.46f else 0.22f)
+        }
+        val bottomScrim = if (isDark) {
+            Color(ArtworkScrimTokens.SCRIM_BOTTOM_ARGB).copy(alpha = if (showHaloBackdrop) 0.88f else 0.48f)
+        } else {
+            bgBase.copy(alpha = if (showHaloBackdrop) 0.52f else 0.26f)
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(TunedLinearBrush(
-                    colors = listOf(topScrim, Color(scrimTuning.middleColorArgb.toInt()), bottomScrim),
-                    stops = listOf(scrimTuning.topPosition, scrimTuning.middlePosition, scrimTuning.bottomPosition),
-                    startX = 0.5f, startY = scrimTuning.startY,
-                    endX = 0.5f, endY = scrimTuning.endY,
-                )),
+                .background(Brush.verticalGradient(listOf(topScrim, Color.Transparent, bottomScrim))),
         )
 
         // Centered 88%-width artwork card OR synced lyrics stage between top header and bottom capsule
@@ -312,36 +319,22 @@ fun NowPlayingBackdropLayer(
                 .padding(top = 84.dp, bottom = 278.dp),
         ) {
             if (showLyrics) {
-                Box(
+                SyncedLyricsStage(
+                    song = song,
+                    positionMsProvider = { player.positionMs },
+                    fontScale = settings.lyricsFontScale,
+                    animStyle = LyricsAnimStyle.fromId(settings.lyricsAnimStyleId),
+                    reduceMotion = reduceMotion,
+                    isDark = isDark,
+                    accent = accent,
+                    textColor = textInk,
+                    subtextColor = subtextInk,
+                    onSeekTo = { player.seekTo(it) },
                     modifier = Modifier
                         .fillMaxWidth(0.88f)
                         .fillMaxSize()
                         .onGloballyPositioned { onArtworkBoundsChanged(it.boundsInWindow()) },
-                ) {
-                    AnimatedHaloSurface(
-                        phase = player.haloPhase,
-                        brightness = player.bassBrightnessMultiplier,
-                        bassLift = player.bassEnergyNormalized,
-                        reduceMotion = reduceMotion,
-                        pauseFactor = pauseFactor,
-                        tuning = settings.gradientTuning.nowPlayingArtwork,
-                        maxBufferPx = 128,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    SyncedLyricsStage(
-                        song = song,
-                        positionMsProvider = { player.positionMs },
-                        fontScale = settings.lyricsFontScale,
-                        animStyle = LyricsAnimStyle.fromId(settings.lyricsAnimStyleId),
-                        reduceMotion = reduceMotion,
-                        isDark = isDark,
-                        accent = accent,
-                        textColor = textInk,
-                        subtextColor = subtextInk,
-                        onSeekTo = { player.seekTo(it) },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                )
             } else {
                 val cardSideDp = min(maxWidth.value * 0.88f, maxHeight.value)
                 Box(
@@ -377,7 +370,6 @@ fun NowPlayingBackdropLayer(
                             bassLift = player.bassEnergyNormalized,
                             reduceMotion = reduceMotion,
                             pauseFactor = pauseFactor,
-                            tuning = settings.gradientTuning.nowPlayingArtwork,
                             maxBufferPx = 128,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1004,7 +996,6 @@ fun NowPlayingSheetHost(
     onSetEqBands: (List<Float>) -> Unit,
     onSetLyricsFontScale: (Float) -> Unit,
     onSetLyricsAnimStyle: (String) -> Unit,
-    onSetGradientTuning: (com.spike.glass.design.player.GradientTuningSettings) -> Unit,
     onSaveSongTags: (songId: Int, title: String, artist: String) -> Unit,
     onResetSongTags: (songId: Int) -> Unit,
     onOpenChangeCover: (Song) -> Unit,
@@ -1041,7 +1032,6 @@ fun NowPlayingSheetHost(
             onSetPitch = onSetPitch,
             onSetEqEnabled = onSetEqEnabled,
             onSetEqBands = onSetEqBands,
-            onSetGradientTuning = onSetGradientTuning,
             onSaveSongTags = onSaveSongTags,
             onResetSongTags = onResetSongTags,
             onOpenChangeCover = { song ->
@@ -1481,7 +1471,6 @@ private fun NowPlayingMusicSettingsSheet(
     onOpenQueue: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenLyricsOptions: () -> Unit,
-    onSetGradientTuning: (com.spike.glass.design.player.GradientTuningSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val font = LocalAppFontFamily.current
@@ -1553,14 +1542,6 @@ private fun NowPlayingMusicSettingsSheet(
                     container = cardBg,
                     contentColor = textPrimary,
                     onClick = onOpenLyricsOptions,
-                )
-            }
-
-            SettingsGroupCard(title = "Gradient Tuning", tokens = tokens) {
-                GradientTuningPanel(
-                    settings = settings.gradientTuning,
-                    tokens = tokens,
-                    onChange = onSetGradientTuning,
                 )
             }
 
