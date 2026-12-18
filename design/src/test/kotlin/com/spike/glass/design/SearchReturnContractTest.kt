@@ -39,7 +39,7 @@ class SearchReturnContractTest {
         val parent = main.substringAfter("private fun BackdropCoordinatorAndContent(")
             .substringBefore("@Composable\nprivate fun GlassChromeLayer")
         val rememberQuery = parent.indexOf("val searchQueryState = rememberTextFieldState()")
-        val nowPlayingBoundary = parent.indexOf("if (!state.nowPlayingOpen || state.nowPlayingTransitionActive)")
+        val nowPlayingBoundary = parent.indexOf("if (npProgress < 0.99f)")
         assertTrue(rememberQuery >= 0 && nowPlayingBoundary > rememberQuery)
         assertTrue(parent.contains("val searchListState = rememberLazyListState()"))
         assertTrue(parent.contains("queryState = searchQueryState"))

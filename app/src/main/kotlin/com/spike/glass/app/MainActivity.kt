@@ -32,20 +32,22 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -94,13 +96,14 @@ import com.spike.glass.design.permission.AudioPermissionFlow
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.physics.PlaybackUiState
+import com.spike.glass.design.physics.nowPlayingDragBlurRadiusDp
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
+import kotlinx.coroutines.launch
 import com.spike.glass.design.tokens.MotionStyleChoice
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Stable
@@ -142,14 +145,11 @@ private class MusicPlayerAppState(
     var bottomInsetDp by mutableStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
 
     val npAnimatable = Animatable(0f)
-    val npMorphNarrowAnimatable = Animatable(0f)
-    val npMorphCenterAnimatable = Animatable(0f)
-    var nowPlayingLayerMounted by mutableStateOf(false)
-    var nowPlayingTransitionActive by mutableStateOf(false)
-    var nowPlayingEntryMorphActive by mutableStateOf(false)
+    var nowPlayingMorphActive by mutableStateOf(false)
+    var nowPlayingDragActive by mutableStateOf(false)
+    var nowPlayingDragProgress by mutableStateOf(1f)
     var nowPlayingOriginBoundsWindow by mutableStateOf<Rect?>(null)
-    var nowPlayingSourceTravelOffset by mutableStateOf(Offset.Zero)
-    var npMorphVerticalInitialVelocity by mutableFloatStateOf(10f)
+    var nowPlayingArtworkBoundsWindow by mutableStateOf<Rect?>(null)
 
     val appearance = GlassAppearance(
         initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
@@ -557,9 +557,8 @@ private fun BackdropCoordinatorAndContent(
         if (loadedSong == null) {
             state.nowPlayingOpen = false
             state.nowPlayingSheet = NowPlayingSheet.NONE
-            state.nowPlayingLayerMounted = false
             state.nowPlayingOriginBoundsWindow = null
-            state.nowPlayingSourceTravelOffset = Offset.Zero
+            state.nowPlayingArtworkBoundsWindow = null
         }
     }
 
@@ -567,55 +566,18 @@ private fun BackdropCoordinatorAndContent(
     val motionStyle = remember(state.settings.motionStyleId) {
         MotionStyleChoice.fromId(state.settings.motionStyleId)
     }
-    LaunchedEffect(npTarget, state.reduceMotion) {
-        if (npTarget == 0f && state.npAnimatable.value <= 0.001f) {
-            state.nowPlayingLayerMounted = false
-            state.nowPlayingTransitionActive = false
-            state.nowPlayingEntryMorphActive = false
-            return@LaunchedEffect
-        }
-        if (npTarget > 0f) state.nowPlayingLayerMounted = true
-        state.nowPlayingTransitionActive = true
-        state.nowPlayingEntryMorphActive = npTarget > 0f && state.nowPlayingOriginBoundsWindow != null
+    LaunchedEffect(npTarget, state.reduceMotion, motionStyle) {
+        val endMotion = state.backdropState.beginAnimationMotion()
+        state.nowPlayingMorphActive = true
         try {
+            if (state.nowPlayingDragActive) {
+                state.npAnimatable.snapTo(state.nowPlayingDragProgress.coerceIn(0f, 1f))
+                state.nowPlayingDragActive = false
+            }
             if (state.reduceMotion) {
                 state.npAnimatable.snapTo(npTarget)
-                state.npMorphNarrowAnimatable.snapTo(1f)
-                state.npMorphCenterAnimatable.snapTo(1f)
-            } else if (npTarget > 0.5f && state.nowPlayingEntryMorphActive) {
-                state.npMorphNarrowAnimatable.snapTo(0f)
-                state.npMorphCenterAnimatable.snapTo(0f)
-                kotlinx.coroutines.coroutineScope {
-                    launch {
-                        // Liquidum _MorphSprings.openResponse 2π/18.1, damping .75.
-                        state.npAnimatable.animateTo(
-                            1f,
-                            spring(dampingRatio = 0.75f, stiffness = 327.61f, visibilityThreshold = 0.0002f),
-                        )
-                    }
-                    launch {
-                        // Liquidum source narrowing: response 2π/28, critically damped.
-                        state.npMorphNarrowAnimatable.animateTo(
-                            1f,
-                            spring(dampingRatio = 1f, stiffness = 784f, visibilityThreshold = 0.001f),
-                        )
-                    }
-                    launch {
-                        // Vertical center: response 2π/18, damping .6; source kick is 10/s in
-                        // normalized height coordinates, matching 10 × gained height per second.
-                        state.npMorphCenterAnimatable.animateTo(
-                            1f,
-                            animationSpec = spring(
-                                dampingRatio = 0.6f,
-                                stiffness = 324f,
-                                visibilityThreshold = 0.00005f,
-                            ),
-                            initialVelocity = state.npMorphVerticalInitialVelocity,
-                        )
-                    }
-                }
             } else {
-                // Base-build exit remains unchanged: no reverse morph or drag presentation.
+                // Liquidum sheet show/dismiss spring (`glass_sheet.dart`: omega 18.1 / dismiss)
                 val stiffness = (if (npTarget > 0.5f) 327.6f else 560f) / motionStyle.durationScale.coerceAtLeast(0.5f)
                 state.npAnimatable.animateTo(
                     targetValue = npTarget,
@@ -623,13 +585,9 @@ private fun BackdropCoordinatorAndContent(
                 )
             }
         } finally {
-            state.nowPlayingTransitionActive = false
-            if (npTarget > 0.5f) {
-                state.nowPlayingEntryMorphActive = false
-            } else {
-                state.nowPlayingLayerMounted = false
-                state.nowPlayingEntryMorphActive = false
-            }
+            state.nowPlayingMorphActive = false
+            state.nowPlayingDragActive = false
+            endMotion()
         }
     }
 
@@ -665,6 +623,19 @@ private fun BackdropCoordinatorAndContent(
         CrashCapture.recordPhase(lastScreenPhase)
     }
 
+    val npProgress = if (state.nowPlayingDragActive) state.nowPlayingDragProgress else state.npAnimatable.value
+    val pageBlurRadiusDp = nowPlayingDragBlurRadiusDp(
+        remainingPageProgress = npProgress,
+        isAnimatingOrDragging = state.nowPlayingDragActive || (state.nowPlayingMorphActive && !state.nowPlayingOpen),
+    )
+    // Reuse a small set of prebuilt blur modifiers; do not construct blur effects per drag frame.
+    val transientPageBlurModifiers = remember {
+        (0..16).map { radius -> if (radius == 0) Modifier else Modifier.blur(radius.dp) }
+    }
+    val pageBlurBucket = if (pageBlurRadiusDp < 0.5f) 0 else pageBlurRadiusDp.roundToInt().coerceIn(1, 16)
+    // Exactly one cached page blur node is attached while the shared transition is active.
+    val transientPageBlur = transientPageBlurModifiers[pageBlurBucket]
+
     // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes
     LaunchedEffect(
         state.selectedTab,
@@ -675,8 +646,7 @@ private fun BackdropCoordinatorAndContent(
         isDark,
         loadedSong?.id,
         state.nowPlayingShowLyrics,
-        state.nowPlayingOpen,
-        state.nowPlayingTransitionActive,
+        npProgress < 0.99f,
     ) {
         state.backdropState.notifySceneChanged()
     }
@@ -688,11 +658,12 @@ private fun BackdropCoordinatorAndContent(
                 .fillMaxSize()
                 .background(Color(tokens.backgroundArgb)),
         ) {
-            if (!state.nowPlayingOpen || state.nowPlayingTransitionActive) {
+            if (npProgress < 0.99f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = (1f - state.npAnimatable.value * 0.45f).coerceIn(0f, 1f) }
+                        .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) }
+                        .then(transientPageBlur)
                         .nestedScroll(state.backdropState.scrollInvalidator),
                 ) {
                     LibraryScreenHost(
@@ -815,7 +786,7 @@ private fun BackdropCoordinatorAndContent(
                 }
             }
 
-            if (state.nowPlayingLayerMounted && loadedSong != null) {
+            if (npProgress > 0.001f && loadedSong != null) {
                 NowPlayingBackdropLayer(
                     song = loadedSong,
                     resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
@@ -824,12 +795,9 @@ private fun BackdropCoordinatorAndContent(
                     settings = state.settings,
                     reduceMotion = state.reduceMotion,
                     tokens = tokens,
-                    transitionProgress = state.npAnimatable,
-                    morphNarrow = state.npMorphNarrowAnimatable,
-                    morphVerticalCenter = state.npMorphCenterAnimatable,
-                    sourceBoundsWindow = state.nowPlayingOriginBoundsWindow,
-                    entryMorph = state.nowPlayingEntryMorphActive,
-                    transitionVisible = state.nowPlayingOpen || state.nowPlayingTransitionActive,
+                    transitionProgress = npProgress,
+                    miniPlayerBoundsWindow = state.nowPlayingOriginBoundsWindow,
+                    onArtworkBoundsChanged = { state.nowPlayingArtworkBoundsWindow = it },
                 )
             }
         }
@@ -838,8 +806,10 @@ private fun BackdropCoordinatorAndContent(
 
 @Composable
 private fun GlassChromeLayer(state: MusicPlayerAppState) {
+    val dragSettleScope = rememberCoroutineScope()
     ProvideAppLocals(state) {
         val loadedSong = state.player.currentSong
+        val npProgress = if (state.nowPlayingDragActive) state.nowPlayingDragProgress else state.npAnimatable.value
         val tokens = state.tokens
 
         val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
@@ -849,7 +819,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
         val miniCoverBitmap = CoverLoader.rememberCoverBitmap(miniCoverSource, 160)
         val miniCoverlessActive = loadedSong != null &&
             miniCoverBitmap == null &&
-            !state.nowPlayingOpen && !state.nowPlayingTransitionActive &&
+            npProgress < 0.05f &&
             state.backdropState.isForeground
 
         HaloFrameStepper(
@@ -859,11 +829,11 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
         )
 
         Box(modifier = Modifier.fillMaxSize()) {
-            if (!state.nowPlayingOpen || state.nowPlayingTransitionActive) {
+            if (npProgress < 0.99f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = (1f - state.npAnimatable.value * 0.65f).coerceIn(0f, 1f) },
+                        .graphicsLayer { alpha = (1f - npProgress * 0.65f).coerceIn(0f, 1f) },
                 ) {
                     TopRightPersistentChrome(
                         visible = !state.searchOpen,
@@ -917,25 +887,15 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         onOpenNowPlaying = {
                             if (loadedSong != null) state.nowPlayingOpen = true
                         },
+                        onMiniPlayerBoundsChanged = { state.nowPlayingOriginBoundsWindow = it },
                         onBottomInsetDpChanged = { state.bottomInsetDp = it },
                         miniPlayerHaloTuning = state.settings.gradientTuning.miniPlayer,
-                    nowPlayingEntryProgress = state.npAnimatable,
-                    nowPlayingEntryNarrow = state.npMorphNarrowAnimatable,
-                    nowPlayingEntryActive = state.nowPlayingEntryMorphActive,
-                    nowPlayingTargetCenterOffset = state.nowPlayingSourceTravelOffset,
-                    onMiniPlayerBoundsChanged = { bounds, travel, verticalVelocity ->
-                        if (state.nowPlayingOriginBoundsWindow != bounds) state.nowPlayingOriginBoundsWindow = bounds
-                        if (state.nowPlayingSourceTravelOffset != travel) state.nowPlayingSourceTravelOffset = travel
-                        if (state.npMorphVerticalInitialVelocity != verticalVelocity) {
-                            state.npMorphVerticalInitialVelocity = verticalVelocity
-                        }
-                    },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
             }
 
-            if (state.nowPlayingLayerMounted && loadedSong != null) {
+            if ((npProgress > 0.001f || state.nowPlayingDragActive) && loadedSong != null) {
                 NowPlayingGlassOverlay(
                     song = loadedSong,
                     resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
@@ -947,12 +907,30 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                     player = state.player,
                     reduceMotion = state.reduceMotion,
                     tokens = tokens,
-                    transitionProgress = state.npAnimatable,
-                    morphNarrow = state.npMorphNarrowAnimatable,
-                    morphVerticalCenter = state.npMorphCenterAnimatable,
-                    sourceBoundsWindow = state.nowPlayingOriginBoundsWindow,
-                    entryMorph = state.nowPlayingEntryMorphActive,
+                    transitionProgress = npProgress,
+                    artworkBoundsWindow = state.nowPlayingArtworkBoundsWindow,
                     onCollapse = { state.nowPlayingOpen = false },
+                    onDragProgress = { fraction ->
+                        state.nowPlayingDragProgress = (1f - fraction).coerceIn(0f, 1f)
+                        state.nowPlayingDragActive = true
+                    },
+                    onDragDismiss = { state.nowPlayingOpen = false },
+                    onDragCancel = {
+                        val dragProgress = state.nowPlayingDragProgress
+                        dragSettleScope.launch {
+                            state.npAnimatable.snapTo(dragProgress)
+                            state.nowPlayingMorphActive = true
+                            state.nowPlayingDragActive = false
+                            try {
+                                state.npAnimatable.animateTo(
+                                    1f,
+                                    animationSpec = spring(dampingRatio = 0.96f, stiffness = 327.6f),
+                                )
+                            } finally {
+                                state.nowPlayingMorphActive = false
+                            }
+                        }
+                    },
                     onToggleFavorite = {
                         val next = if (loadedSong.id in state.settings.favoriteSongIds) {
                             state.settings.favoriteSongIds - loadedSong.id
