@@ -453,6 +453,7 @@ fun NowPlayingGlassOverlay(
                     },
             ) {
                 LiquidumGlassButton(
+                    pressLight = true,
                     icon = AppIcons.ChevronDown,
                     contentDescription = "Exit Now Playing",
                     buttonWidth = 48.dp,
@@ -631,6 +632,7 @@ fun NowPlayingGlassOverlay(
                     }
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
                         LiquidumGlassButton(
+                            pressLight = true,
                             icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
                             contentDescription = if (isFavorite) "Unlike" else "Like",
                             buttonWidth = 48.dp,
@@ -734,6 +736,7 @@ fun NowPlayingGlassOverlay(
                 ) {
                     TransportStateDotSlot(active = player.shuffleEnabled, dotColor = strictInk) {
                         LiquidumGlassButton(
+                            pressLight = true,
                             icon = AppIcons.Shuffle,
                             contentDescription = if (player.shuffleEnabled) "Shuffle on" else "Shuffle off",
                             buttonWidth = 48.dp,
@@ -776,6 +779,7 @@ fun NowPlayingGlassOverlay(
                         dotColor = strictInk,
                     ) {
                         LiquidumGlassButton(
+                            pressLight = true,
                             icon = AppIcons.Repeat,
                             contentDescription = when (player.repeatMode) {
                                 RepeatMode.OFF -> "Repeat off"
@@ -807,6 +811,7 @@ fun NowPlayingGlassOverlay(
                 },
         ) {
             LiquidumGlassButton(
+                pressLight = true,
                 icon = AppIcons.Lyrics,
                 contentDescription = if (showLyrics) "Hide lyrics" else "Show lyrics",
                 buttonWidth = 50.dp,
@@ -816,6 +821,7 @@ fun NowPlayingGlassOverlay(
                 onClick = onToggleLyrics,
             )
             LiquidumGlassButton(
+                pressLight = true,
                 icon = AppIcons.Settings,
                 contentDescription = "Music Settings",
                 buttonWidth = 50.dp,

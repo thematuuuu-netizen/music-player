@@ -54,6 +54,7 @@ import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.launch
 
@@ -302,6 +303,7 @@ fun LiquidumGlassButton(
                                 position = lightPosition,
                                 isDark = isDark,
                                 progress = p,
+                                scalePeak = max(sX, sY),
                             )
                         }
                     },
@@ -346,6 +348,7 @@ uniform float2 position;
 uniform float glowRadius;
 uniform float bodyAlpha;
 uniform float glowAlpha;
+uniform float centerCoreAlpha;
 uniform float rimAlpha;
 uniform float edgeContrastAlpha;
 
@@ -372,6 +375,11 @@ half4 main(float2 coord) {
     float core = exp(-u * u * 2.4) * q;
     float glow = clamp(mist * 0.76 + core * 0.24, 0.0, 1.0);
 
+    // 1b. Luminous center core halo around icon (scales with press & drag; 0 at rNorm >= 0.72)
+    float coreU = clamp(rNorm / 0.72, 0.0, 1.0);
+    float coreQ = 1.0 - coreU * coreU;
+    float centerCore = coreQ * coreQ * (0.72 + 0.28 * exp(-coreU * coreU * 2.8));
+
     // 2. Crisp Fresnel inner rim specular + softer opposite-side internal caustic
     float rimInner = smoothstep(0.78, 0.942, rNorm);
     float rimOuter = 1.0 - smoothstep(0.958, 0.985, rNorm);
@@ -388,7 +396,7 @@ half4 main(float2 coord) {
     float meniscusLit = meniscus * (0.25 + 0.55 * nearCatch + 0.20 * farCaustic);
 
     float whiteA = clamp(
-        bodyAlpha + glowAlpha * glow + rimAlpha * (rim * 0.85 + meniscusLit * 0.28),
+        bodyAlpha + glowAlpha * glow + centerCoreAlpha * centerCore + rimAlpha * (rim * 0.85 + meniscusLit * 0.28),
         0.0,
         0.94
     );
@@ -406,7 +414,7 @@ half4 main(float2 coord) {
         return half4(0.0);
     }
 
-    float tintMix = clamp(rim * 0.9 + core * 0.4, 0.0, 1.0);
+    float tintMix = clamp(rim * 0.9 + core * 0.4 + centerCore * clamp(centerCoreAlpha * 2.5, 0.0, 0.6), 0.0, 1.0);
     float3 whiteColor = mix(float3(0.94, 0.97, 1.0), float3(1.0, 1.0, 1.0), tintMix);
     float3 bevelColor = float3(0.18, 0.20, 0.24);
     float3 outRgb = clamp(
@@ -435,6 +443,7 @@ private class SearchPressLightRenderer {
         position: Offset,
         isDark: Boolean,
         progress: Float,
+        scalePeak: Float,
     ) {
         val p = progress.coerceIn(0f, 1f)
         if (p <= 0.001f) return
@@ -456,6 +465,14 @@ private class SearchPressLightRenderer {
             position
         }
 
+        val dragNorm = (dist / (discRadius * 1.35f)).coerceIn(0f, 1f)
+        val swellNorm = ((scalePeak - 1f) / 0.12f).coerceIn(0f, 1f)
+        val centerCoreAlpha = if (isDark) {
+            (0.04f + (0.04f * swellNorm + 0.09f * dragNorm) * p) * p
+        } else {
+            (0.08f + (0.08f * swellNorm + 0.20f * dragNorm) * p) * p
+        }
+
         val bodyAlpha = (if (isDark) 0.08f else 0.16f) * p
         val glowAlpha = (if (isDark) 0.20f else 0.28f) * p
         val rimAlpha = (if (isDark) 0.50f else 0.80f) * p
@@ -470,6 +487,7 @@ private class SearchPressLightRenderer {
                 runtimeShader.setFloatUniform("glowRadius", glowRadius)
                 runtimeShader.setFloatUniform("bodyAlpha", bodyAlpha)
                 runtimeShader.setFloatUniform("glowAlpha", glowAlpha)
+                runtimeShader.setFloatUniform("centerCoreAlpha", centerCoreAlpha)
                 runtimeShader.setFloatUniform("rimAlpha", rimAlpha)
                 runtimeShader.setFloatUniform("edgeContrastAlpha", edgeContrastAlpha)
                 scope.drawRect(
@@ -480,7 +498,7 @@ private class SearchPressLightRenderer {
             }
         }
 
-        // API < 33 fallback: broad body wash + soft touch glow + inner specular rim
+        // API < 33 fallback: broad body wash + soft touch glow + center core glow + inner specular rim
         scope.drawCircle(
             color = Color(0xFFF0F7FF).copy(alpha = bodyAlpha),
             radius = discRadius,
@@ -499,6 +517,22 @@ private class SearchPressLightRenderer {
             radius = discRadius,
             center = center,
         )
+        if (centerCoreAlpha > 0.001f) {
+            val coreRadius = discRadius * 0.72f
+            scope.drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.White.copy(alpha = centerCoreAlpha),
+                        0.48f to Color(0xFFF6FAFF).copy(alpha = centerCoreAlpha * 0.48f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = center,
+                    radius = coreRadius,
+                ),
+                radius = coreRadius,
+                center = center,
+            )
+        }
         val strokePx = (discRadius * 0.055f).coerceAtLeast(1.5f)
         scope.drawCircle(
             color = Color.White.copy(alpha = rimAlpha * 0.65f),

@@ -186,6 +186,7 @@ fun TopRightPersistentChrome(
             pressLight = true,
         )
         LiquidumGlassButton(
+            pressLight = true,
             icon = AppIcons.Menu,
             contentDescription = "Settings and navigation menu",
             enabled = visible,
