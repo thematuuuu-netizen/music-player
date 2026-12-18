@@ -20,8 +20,11 @@ import kotlin.math.sign
  * Compose-Cupertino-inspired rubber-band state applied at the library host so edge pulls from
  * every descendant vertical/horizontal lazy scrollable move the page as one piece. No glow or
  * stretch effect is drawn. Formula and spring settings ported from
- * `slanos/compose-cupertino` commit `a99ee52ec0a5f7827bdf2a6fa5fa1a2b1a2fb667`,
- * `example/composeApp/src/commonMain/kotlin/CupertinoOverscrollEffect.kt:167-199,323-430`.
+ * `alexzhirkevich/compose-cupertino` commit `f66875aa6f3848b30c38e42a89fc99c9ac24a585`,
+ * `example/shared/src/commonMain/kotlin/CupertinoOverscrollEffect.kt:156-160,223-228,343-419`.
+ * That source moved from the older `example/composeApp/...` path; fling deltas are not accumulated,
+ * the last unconsumed edge delta seeds return, the resistance coefficient is 0.55, and the
+ * fling-from-overscroll spring uses low-bouncy damping with stiffness 400.
  */
 class SongListOverScrollState(
     private val scope: CoroutineScope,
@@ -55,13 +58,14 @@ class SongListOverScrollState(
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
         if (source == NestedScrollSource.UserInput) {
             settleJob?.cancel()
+            lastFlingUnconsumed = Offset.Zero
             rawOffsetPx += available
             return available
         }
         if (source == NestedScrollSource.SideEffect) {
-            // Retain the edge's unconsumed fling delta; it seeds the release bounce below.
+            // Keep only the latest edge-impact delta, as Cupertino's FLING path does; do not
+            // accumulate per-frame fling deltas into additional stretch.
             lastFlingUnconsumed = available
-            rawOffsetPx += available
             return available
         }
         return Offset.Zero
@@ -76,10 +80,18 @@ class SongListOverScrollState(
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        if (rawOffsetPx != Offset.Zero || lastFlingUnconsumed != Offset.Zero) {
-            val initial = Offset(available.x, available.y)
-            settle(initial, bouncy = lastFlingUnconsumed != Offset.Zero)
+        val flingDelta = lastFlingUnconsumed
+        if (flingDelta != Offset.Zero) {
+            // A fling edge impact is one equivalent pull delta, not the sum of its whole trajectory.
+            // Discard residual fling velocity so it cannot add displacement or extend the spring.
+            rawOffsetPx += flingDelta
             lastFlingUnconsumed = Offset.Zero
+            settle(Offset.Zero, bouncy = true)
+            return available
+        }
+        if (rawOffsetPx != Offset.Zero) {
+            // Keep the existing at-edge pull release path and its velocity response unchanged.
+            settle(Offset(available.x, available.y), bouncy = false)
             return available
         }
         return Velocity.Zero
