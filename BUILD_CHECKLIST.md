@@ -347,13 +347,6 @@ Every listed section resets independently; reset restores current defaults and c
 - [ ] Phone acceptance: consecutive coverless changes, covered-track interlude, pause ease-to-stop, and resume from the same phase. Animation appearance/phase continuity is not device verified.
 - [x] CI receipt: commits `410a654` and `4c42677` are pushed; final-head [build 50170054274](https://github.com/thematuuuu-netizen/music-player/actions/runs/50170054274) and [design tests 50170054261](https://github.com/thematuuuu-netizen/music-player/actions/runs/50170054261) passed. Initial build run 50169765147 caught a prohibited return inside `withFrameNanos`; the follow-up loop flag compiled and passed. See `docs/FIX3-HALO-CONTINUITY.md`.
 
-### Fix 4 — Phase 7 gradient tuning location correction
-
-- [x] Removed the single `GradientTuningPanel` from Now Playing Music Settings; mounted it in hamburger Settings → Appearance → Gradient Tuning. Existing seven sections, controls, defaults, ranges/increments, reset logic, `gradient_tuning_v1` persistence key and encoding remain unchanged.
-- [x] Edit callback continues through `PrefsStore.setGradientTuning` and sanitizes the same settings state; no migration/reset of saved values.
-- [ ] Phone acceptance: confirm Tune appears only under hamburger Settings, all seven sections and controls remain intact, existing values are present, and edits survive app restart.
-- [x] CI for implementation commit `1d4902fd1daa1d39e18906e04481308fa1be9006`: [design tests passed](https://github.com/thematuuuu-netizen/music-player/actions/runs/50171123428), [app APK build passed](https://github.com/thematuuuu-netizen/music-player/actions/runs/50171123735). See `docs/FIX4-GRADIENT-TUNING-LOCATION.md`.
-
 ### Fix 6 — Phase 8 prerequisite: all-tab overscroll and page transition
 
 - [x] Added one two-axis Cupertino-style nested-scroll rubber-band host across all library tabs and detail routes; disabled Compose's subtree overscroll factory. Used the inspected `0.55f` dimension-based resistance formula and release springs, with no added dependency.

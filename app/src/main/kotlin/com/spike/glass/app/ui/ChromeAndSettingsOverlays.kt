@@ -86,7 +86,6 @@ import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
-import com.spike.glass.design.player.GradientTuningSettings
 import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AccentPalette
@@ -518,7 +517,6 @@ fun DrawerAndSettingsPanel(
     onSetPalette: (AccentPalette) -> Unit,
     onSetFontChoice: (String) -> Unit,
     onSetMotionStyle: (String) -> Unit,
-    onSetGradientTuning: (GradientTuningSettings) -> Unit,
     onSetSpeed: (Float) -> Unit,
     onSetPitch: (Float) -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
@@ -796,16 +794,6 @@ fun DrawerAndSettingsPanel(
                                 }
                             }
                         }
-                    }
-                }
-
-                if (showAppearance && matchesFilter("gradient", "tuning", "halo", "visual", "appearance")) {
-                    SettingsGroupCard(title = "Gradient Tuning", tokens = tokens) {
-                        GradientTuningPanel(
-                            settings = settings.gradientTuning,
-                            tokens = tokens,
-                            onChange = onSetGradientTuning,
-                        )
                     }
                 }
 

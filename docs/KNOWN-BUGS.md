@@ -342,7 +342,3 @@ No new player or dependency was added. Fix 2 commits `2ca7c23` and `eeed31f` are
 ## 32. Fix 3 — coverless mini-player phase reseeding removed
 
 Previously `selectIndexAndPlay` assigned a song-ID-derived seed into the shared `haloPhase`, causing a discrete phase/color jump on track changes. The same phase was already read by the mini-player and Now Playing surfaces; the gap was reseeding and immediate stop on pause. Fix 3 removes track-selection phase assignment, introduces pure exponential velocity decay to rest on pause, and keeps the Halo frame ticker mounted only for an eligible visible Halo. `docs/FIX3-HALO-CONTINUITY.md` records the source contract and acceptance boundary. Phone visual continuity (including through a covered track) and pause/resume feel remain unverified until user testing.
-
-## 33. Fix 4 — gradient Tune editor moved to app Settings
-
-The Phase 7 tuning editor was attached only to Now Playing Music Settings. It is now in hamburger Drawer & Settings under Appearance, and removed from Now Playing; one editor remains. The seven-section `GradientTuningPanel`, data model, sanitization, per-section reset, SharedPreferences key and encoded value are unchanged, preserving persisted tuning without migration. See `docs/FIX4-GRADIENT-TUNING-LOCATION.md`. App-side source guards are updated; phone-only location and restart-persistence verification remains pending.
