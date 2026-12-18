@@ -88,19 +88,24 @@ Repeating a lesson below is a defect, not bad luck.
 - QWEA0 structure: tag `v2.0.11`, `LiquidGlassButton.kt:48-60` embeds its label in the glass view; `LiquidGlassView.kt:756-768,780-805` captures an explicitly assigned source view and warns against self/descendant sources.
 - Guard: source-contract test asserts a sheet-card sibling is created before the QWEA0 view, only one `PlaybackSpeedRulerCard` call remains in Now Playing, and neither the Drawer nor standalone audio sheet contains a speed ruler. Phone checklist checks the sheet-surface refraction and drawer placement.
 
-## 2026-12-17 — fling overscroll went from too large to zero
-- Phone verdict: the previous fix removed the hard-fling stretch entirely
-  and its return animation; at-edge pulls were still approved. The earlier
-  behavior stretched too far and took about two seconds to return.
-- Proven root cause: the prior change stopped accumulating fling edge
-  travel, retained only the last unconsumed frame delta, then applied that
-  value after the fling ended. The terminal delta could be zero or too small
-  to see, so velocity was discarded together with the stretch.
-- Rule: accumulate edge travel only to a viewport-relative cap and display
-  the capped offset during the fling. On release discard excess velocity,
-  not the stretch; return it with the same spring as an at-edge pull.
-- Guard: source-contract test checks capped accumulation, visible in-fling
-  offset, zero-velocity spring return, and overscroll wiring on search results.
+## 2026-12-17 — fling release timing and search-list scope
+- Phone verdicts: the 2.5A hard-fling stretch was absent; 2.5B restored
+  the approved 12% cap but held it for about two seconds before release.
+  Direct at-edge pulls remained approved. Search-console pulls moved the
+  whole page; only the results list should move.
+- Proven root cause of the hold: at `8578edf`,
+  `SongListOverScroll.kt:68-78` applied the capped offset during SideEffect,
+  while `:91-96` started its spring only in `onPostFling`, after the child
+  fling completed. Proven root cause of whole-page movement: before 2.5C,
+  `ChromeAndSettingsOverlays.kt:289-302` attached the connection and
+  translation to the outer Column containing search chrome and the list.
+- Rule: start the same zero-velocity release spring at first edge contact,
+  preserve the approved cap and direct-pull path, and attach search overscroll
+  only to the results LazyColumn—not its containing console.
+- Guard: source-contract tests require the edge spring in SideEffect, no
+  deferred edge spring in onPostFling, and search transform/nested-scroll
+  modifiers on the LazyColumn while the console remains unshifted. Phone
+  checklist checks immediate return and a stationary search page.
 
 ## Method lesson — 2026-12-18
 Six fixes shipped with no phone gate between them and the whole round

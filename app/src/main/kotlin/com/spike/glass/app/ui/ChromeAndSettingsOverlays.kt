@@ -289,16 +289,12 @@ fun SearchOverlayPanel(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .onSizeChanged { overscroll.setViewport(it.width, it.height) }
-            .nestedScroll(overscroll)
-            .clipToBounds()
             .graphicsLayer {
                 transformOrigin = TransformOrigin(0.92f, 0.05f)
                 val s = 0.88f + 0.12f * openProgress
                 scaleX = s
                 scaleY = s
-                translationX = overscroll.displayOffsetPx.x
-                translationY = (1f - openProgress) * 14.dp.toPx() + overscroll.displayOffsetPx.y
+                translationY = (1f - openProgress) * 14.dp.toPx()
                 alpha = fadeProgress.coerceIn(0f, 1f)
             }
             .background(bg)
@@ -391,7 +387,15 @@ fun SearchOverlayPanel(
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { overscroll.setViewport(it.width, it.height) }
+                    .nestedScroll(overscroll)
+                    .clipToBounds()
+                    .graphicsLayer {
+                        translationX = overscroll.displayOffsetPx.x
+                        translationY = overscroll.displayOffsetPx.y
+                    },
                 contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
             ) {
                 item(key = "sr_songs_lbl") {
