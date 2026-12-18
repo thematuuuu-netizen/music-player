@@ -4,25 +4,11 @@ package com.spike.glass.design.glass
  * AGSL 1.0 source strings for Android API 33+ `RuntimeShader`; construction and hardware gating
  * are centralized in the app's `HardwareShaderHost`.
  *
- * Interactive glass material uses real `QWEA0/Liquid-Glass-Android` (`GlassMaterial.REGULAR` /
- * `GlassMaterial.CLEAR`), and artwork backgrounds use static cover-palette gradients. App-owned
- * shaders here are the animated coverless/lyrics Halo and the interaction-only press ripple overlay.
+ * Interactive glass uses Prismal for the top-right Search prototype and QWEA0 `:liquidglass`
+ * elsewhere. Artwork backgrounds use static cover-palette gradients; only the app-owned Halo shader
+ * remains here.
  */
 object AgslShaders {
-
-    /** Exact PrismalAGSL `press_ripple.agsl` shader, pinned at master commit `8f9d116`. */
-    const val PRESS_RIPPLE_AGSL: String = """
-        uniform float2 size;
-        layout(color) uniform half4 color;
-        uniform float radius;
-        uniform float2 position;
-
-        half4 main(float2 coord) {
-            float dist = distance(coord, position);
-            float intensity = smoothstep(radius, radius * 0.5, dist);
-            return color * intensity;
-        }
-    """
 
     /**
      * Animated 3-colour 3D displaced plane Halo (`§6` + `shadergradient/SKILL.md` + `KNOWN-BUGS §6`).
@@ -190,6 +176,5 @@ object AgslShaders {
 
     val allShaders: Map<String, String> = mapOf(
         "HALO_AGSL" to HALO_AGSL,
-        "PRESS_RIPPLE_AGSL" to PRESS_RIPPLE_AGSL,
     )
 }

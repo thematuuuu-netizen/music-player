@@ -31,6 +31,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +97,9 @@ import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
+import com.styropyr0.prismal.sources.PrismalGlassLayer
+import com.styropyr0.prismal.sources.prismalGlassLayer
+import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -112,6 +116,7 @@ private class MusicPlayerAppState(
     var settings by mutableStateOf(initialSettings)
     var systemDark by mutableStateOf(initialSystemDark)
     var systemReduceMotion by mutableStateOf(initialSystemReduceMotion)
+    var prismalGlassBackdrop by mutableStateOf<PrismalGlassLayer?>(null)
 
     var hasAudioPermission by mutableStateOf(initialPermission)
     var rescanNonce by mutableIntStateOf(0)
@@ -502,6 +507,10 @@ private fun BackdropCoordinatorAndContent(
     onSystemBarsTheme: (Boolean) -> Unit,
     onGrantAudioPermission: () -> Unit,
 ) {
+    // Official Prismal source layer, shared with the sibling glassOverlayView for the Search button.
+    val prismalBackdrop = rememberPrismalGlassLayer()
+    SideEffect { state.prismalGlassBackdrop = prismalBackdrop }
+
     // Search state lives above the library/Now Playing composition boundary so exact return
     // preserves the query and grouped-result scroll position.
     val searchQueryState = rememberTextFieldState()
@@ -623,6 +632,7 @@ private fun BackdropCoordinatorAndContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .prismalGlassLayer(prismalBackdrop)
                 .background(Color(tokens.backgroundArgb)),
         ) {
             if (npProgress < 0.99f) {
@@ -801,6 +811,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                     TopRightPersistentChrome(
                         visible = !state.searchOpen,
                         reduceMotion = state.reduceMotion,
+                        prismalBackdrop = state.prismalGlassBackdrop,
                         onSearchClick = {
                             state.searchOriginDetailRoute = state.detailRoute
                             state.detailOpenedFromSearch = false

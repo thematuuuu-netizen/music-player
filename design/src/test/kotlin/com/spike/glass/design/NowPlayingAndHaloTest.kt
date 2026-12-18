@@ -42,7 +42,7 @@ class NowPlayingAndHaloTest {
         // Confirm HALO_AGSL enforces 4-octave FBM & Oklab perceptual mixing, and deleted legacy ambient shaders are absent
         assertTrue(AgslShaders.HALO_AGSL.contains("for (int oct = 0; oct < 4; oct++)"))
         assertTrue(AgslShaders.HALO_AGSL.contains("linToOklab"))
-        assertEquals(setOf("HALO_AGSL", "PRESS_RIPPLE_AGSL"), AgslShaders.allShaders.keys)
+        assertEquals(setOf("HALO_AGSL"), AgslShaders.allShaders.keys)
     }
 
     @Test

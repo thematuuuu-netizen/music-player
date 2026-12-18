@@ -9,31 +9,32 @@ only from evidence — a phone verdict, a crash trace, a proven root
 cause — never speculation, never the agent grading its own work.
 Repeating a lesson below is a defect, not bad luck.
 
-## 2026-12-17 — Prismal press glow was flat on the small Search disc
-- Phone verdict: Stage 3 (`4947e15`) REJECTED — the Search disc looked
-  uniformly white, and dragging showed no visible moving highlight.
-  Stage 3C's user-approved `0.6 × minDimension` radius is awaiting a
-  phone verdict.
-- Proven root cause: the source shader coordinates and pointer position
-  are both passed as local pixels, and drag positions reach the AGSL draw.
-  The target geometry is the mismatch: `TOP_ACTION_BUTTON_DP` is 50.33dp,
-  so a centered touch is at most 25.165dp from any point on the disc.
-  At the prior `1.5 × minDimension` radius, the reversed smoothstep stayed
-  at full intensity through 37.7475dp, covering the whole disc. The user
-  approved the only deviation for Stage 3C: `0.6 × minDimension` gives a
-  30.198dp radius, a 15.099dp full-intensity center, and a falloff band
-  that crosses the disc edge. The additive wash still brightens the disc.
-  The port's overlay is after the QWEA0 view while Prismal draws before
-  `drawContent`; the phone verdict does not establish how much ordering
-  contributes. Runtime shader availability was not recorded, so a uniform
-  fallback cannot be ruled out as an additional factor.
-- Rule: measure the source falloff against target geometry. Only make
-  radius deviations the user explicitly approves; preserve the shader,
-  alphas, spring, and other behavior, then phone-test the result before
-  applying it elsewhere.
-- Guard: `PrismalPressGlowTest.approvedRadiusCreatesFalloffAcrossCenteredSearchDisc`
-  checks the approved radius and geometry; keep the Search drag test as
-  the final visual acceptance check.
+## 2026-12-17 — a ripple overlay cannot substitute for Prismal glass
+- Phone verdict: Stage 3 (`4947e15`) and Stage 3C were REJECTED. The user
+  reported a uniform white disc first, then a flat 2D circle rather than
+  the blurred glass demo look; dragging did not make the desired light
+  visible. Stage 3E phone verdict is pending.
+- Proven root cause: Stage 3's centered-finger highlight sat entirely on
+  the shader's full-intensity plateau (50.33dp button; 1.5× radius gave a
+  37.7475dp plateau against a 25.165dp disc reach). Stage 3C's authorized
+  0.6× radius narrowed that footprint, but the user's video established
+  that the look they want is not the ripple alone: it is Prismal's full
+  backdrop blur/refraction, specular, press-lift and ripple stack. Verified
+  against PrismalAGSL `v1.0.8` commit
+  `0970141d2a77f2e7fc5ce9f5acd2cd82aead7e04`, especially
+  `PrismalGlassButton.kt:124-208`, `PrismalGlassSurface.kt:81-158`,
+  and the page-layer pattern in `README.md:481-493`. Stage 3E removes the
+  QWEA0-disc overlay implementation rather than stacking a second ripple.
+- Rule: when the reference depends on a library's composed glass stack,
+  use its pinned component and official backdrop layer; do not imitate the
+  appearance with an app-side overlay. Prototype on one button and phone
+  test before generalizing.
+- Guard: `NowPlayingAndHaloTest` keeps the app-owned shader registry at
+  Halo-only; the Stage 3 overlay guard is removed with its implementation.
+  The page's official `prismalGlassLayer` is shared to the sibling overlay,
+  whose scene-tick read refreshes sampling on scroll. Repo-wide search must
+  find no app-side press-ripple symbols. The phone checklist remains the
+  visual/performance acceptance gate.
 
 ## 2026-12-18 — press glow rendered as a raw white square
 - Phone verdict: REJECTED (build `362855f`). Pressing a glass button
@@ -51,10 +52,11 @@ Repeating a lesson below is a defect, not bad luck.
   the plain-white fallback only when the shader is unavailable. If an
   exact port is impossible, stop and report rather than inventing a
   replacement.
-- Guard: `PrismalPressGlowTest` checks the source falloff, alpha/radius/
-  springs, one Search-only opt-in, and the active-only draw path; the
-  hardware host releases its lazy shader at rest. Keep the phone gate on
-  that one button before applying the interaction elsewhere.
+- Historical guard: the Stage 3 `PrismalPressGlowTest` asserted that
+  overlay's source values and Search-only opt-in. It was intentionally
+  deleted in Stage 3E with the rejected overlay implementation; the current
+  guard is the pinned Prismal component/backdrop integration and one-button
+  phone gate.
 
 ## 2026-12-18 — every glass disc displaced from its icon
 - Phone verdict: REJECTED (build `362855f`). All glass discs sat

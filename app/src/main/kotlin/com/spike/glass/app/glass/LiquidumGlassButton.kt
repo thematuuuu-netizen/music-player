@@ -1,9 +1,5 @@
 package com.spike.glass.app.glass
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,21 +15,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -50,26 +41,16 @@ import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlin.math.min
-
-private class PrismalPressGlowState {
-    val progress = Animatable(0f, 0.001f)
-    val position = Animatable(Offset.Zero, Offset.VectorConverter, Offset.VisibilityThreshold)
-    val progressSpring = spring<Float>(0.5f, 300f, 0.001f)
-    val positionSpring = spring<Offset>(0.5f, 300f, Offset.VisibilityThreshold)
-    val clipPath = android.graphics.Path()
-    var startPosition = Offset.Zero
-}
 
 /**
  * Real QWEA0 `CLEAR` (low-blur) glass circular/capsule action button with Liquidum
  * `GlassPressPhysics` spring swell/stretch (`lib/src/glass_press.dart`).
  *
- * Reserved for floating CLEAR actions (`Search`, `Menu/Settings`, `NP Exit`, `NP Lyrics`,
- * `NP Music Settings`) and the Now Playing `Like`, `Shuffle`, and `Repeat` controls explicitly
- * authorized in Phase 5. All other icon buttons use [LiquidumPressIconButton].
+ * Reserved for floating CLEAR actions (`Menu/Settings`, `NP Exit`, `NP Lyrics`, `NP Music Settings`)
+ * and the Now Playing `Like`, `Shuffle`, and `Repeat` controls explicitly authorized in Phase 5.
+ * The top-right Search prototype uses Prismal; all other icon buttons use this or
+ * [LiquidumPressIconButton] as appropriate.
  */
 @Composable
 fun LiquidumGlassButton(
@@ -82,7 +63,6 @@ fun LiquidumGlassButton(
     iconSize: Dp = DesignTokens.TOP_ACTION_ICON_DP.dp,
     tintOverride: Color? = null,
     enabled: Boolean = true,
-    pressGlowEnabled: Boolean = false,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -107,18 +87,6 @@ fun LiquidumGlassButton(
     var runningTicker by remember { mutableStateOf(false) }
     var animTick by remember { mutableIntStateOf(0) }
     var glassViewRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
-    val pressGlow = remember(pressGlowEnabled) {
-        if (pressGlowEnabled) PrismalPressGlowState() else null
-    }
-    val pressGlowScope = rememberCoroutineScope()
-    val scheduleShaderFrame: () -> Unit = remember(backdrop) { { backdrop?.scheduleFrame2IfNeeded() } }
-
-    DisposableEffect(pressGlow, backdrop) {
-        onDispose {
-            if (pressGlow != null) backdrop?.shaderHost?.releasePrismalPressRipple()
-        }
-    }
-
     DisposableEffect(backdrop, glassViewRef) {
         val view = glassViewRef
         if (backdrop != null && view != null) {
@@ -179,30 +147,12 @@ fun LiquidumGlassButton(
                     if (!currentEnabled) return@awaitEachGesture
                     val d = density.density
                     pressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
-                    pressGlow?.let { glow ->
-                        glow.startPosition = down.position
-                        pressGlowScope.launch {
-                            coroutineScope {
-                                launch { glow.progress.animateTo(1f, glow.progressSpring) }
-                                launch { glow.position.snapTo(glow.startPosition) }
-                            }
-                        }
-                    }
                     runningTicker = true
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null || !change.pressed) {
                             pressPhysics.pointerUp()
-                            pressGlow?.let { glow ->
-                                pressGlowScope.launch {
-                                    coroutineScope {
-                                        launch { glow.progress.animateTo(0f, glow.progressSpring) }
-                                        launch { glow.position.animateTo(glow.startPosition, glow.positionSpring) }
-                                    }
-                                    backdrop?.shaderHost?.releasePrismalPressRipple()
-                                }
-                            }
                             val hit = change != null &&
                                 change.position.x in -12f..(size.width + 12f) &&
                                 change.position.y in -12f..(size.height + 12f)
@@ -212,9 +162,6 @@ fun LiquidumGlassButton(
                             break
                         } else {
                             pressPhysics.pointerMove(change.position.x.toDouble() / d, change.position.y.toDouble() / d)
-                            pressGlow?.let { glow ->
-                                pressGlowScope.launch { glow.position.snapTo(change.position) }
-                            }
                         }
                     }
                 }
@@ -287,55 +234,6 @@ fun LiquidumGlassButton(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            if (pressGlow != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = sX
-                            scaleY = sY
-                            translationX = driftXPx
-                            translationY = driftYPx
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            val progress = pressGlow.progress.value.coerceIn(0f, 1f)
-                            if (progress > 0f) {
-                                val path = pressGlow.clipPath
-                                path.reset()
-                                path.addOval(
-                                    0f,
-                                    0f,
-                                    size.width,
-                                    size.height,
-                                    android.graphics.Path.Direction.CW,
-                                )
-                                val canvas = drawContext.canvas.nativeCanvas
-                                val checkpoint = canvas.save()
-                                try {
-                                    canvas.clipPath(path)
-                                    val shaderDrawn = backdrop?.shaderHost?.drawPrismalPressRipple(
-                                        nativeCanvas = canvas,
-                                        widthPx = size.width,
-                                        heightPx = size.height,
-                                        positionX = pressGlow.position.value.x,
-                                        positionY = pressGlow.position.value.y,
-                                        progress = progress,
-                                        onScheduleFrame2 = scheduleShaderFrame,
-                                    ) ?: false
-                                    if (!shaderDrawn) {
-                                        drawRect(
-                                            color = Color.White.copy(alpha = 0.25f * progress),
-                                            blendMode = BlendMode.Plus,
-                                        )
-                                    }
-                                } finally {
-                                    canvas.restoreToCount(checkpoint)
-                                }
-                            }
-                        },
-                )
-            }
         }
 
         val iconColor = (tintOverride ?: strictIconInk(isDark))
