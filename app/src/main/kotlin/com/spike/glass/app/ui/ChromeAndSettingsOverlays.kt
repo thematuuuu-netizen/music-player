@@ -13,6 +13,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,7 +50,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -66,9 +66,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -78,8 +78,9 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -87,11 +88,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.spike.glass.app.data.Album
 import com.spike.glass.app.data.AppSettingsState
 import com.spike.glass.app.data.Artist
@@ -117,11 +117,11 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import java.util.Locale
 
 enum class SettingsSectionTab(val label: String) {
     ALL("All"),
@@ -131,17 +131,61 @@ enum class SettingsSectionTab(val label: String) {
 }
 
 /**
- * Persistent top-right Search & Settings `CLEAR` glass buttons with Liquidum `_BarMotion`
- * enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
+ * Shared window-space anchors so the persistent top-right Search & Menu buttons
+ * hand off directly to the unified QWEA0 Liquid Merge surface in [SearchOverlayPanel]
+ * and reverse cleanly back to their exact coordinates on dismiss.
  */
 private object SearchMorphAnchor {
-    var buttonWindowRect: Rect? by mutableStateOf(null)
+    var searchButtonWindowRect: Rect? by mutableStateOf(null)
+    var menuButtonWindowRect: Rect? by mutableStateOf(null)
     var morphActive: Boolean by mutableStateOf(false)
     var capsuleReady: Boolean by mutableStateOf(false)
 }
 
 private fun morphLerp(a: Float, b: Float, f: Float): Float = a + (b - a) * f
 
+private fun morphSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val span = (edge1 - edge0).coerceAtLeast(0.0001f)
+    val t = ((x - edge0) / span).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun applyUnifiedSearchGlass(
+    view: BatterySafeLiquidGlassView,
+    shortSidePx: Float,
+    isDark: Boolean,
+    reduceTransparency: Boolean,
+    isForeground: Boolean,
+    isDynamic: Boolean,
+    backdropSource: View?,
+) {
+    val key = Qwea0GlassConfigs.configKey(
+        shortSidePx = shortSidePx,
+        isDark = isDark,
+        reduceTransparency = reduceTransparency,
+        isForeground = isForeground,
+        isDynamic = isDynamic,
+        backdropSource = backdropSource,
+    )
+    if (view.appliedConfigKey != key) {
+        Qwea0GlassConfigs.applyClearButton(
+            view = view,
+            shortSidePx = shortSidePx,
+            isDark = isDark,
+            reduceTransparency = reduceTransparency,
+            isForeground = isForeground,
+            isDynamic = isDynamic,
+            backdropSource = backdropSource,
+        )
+        view.appliedConfigKey = key
+        view.invalidate()
+    }
+}
+
+/**
+ * Persistent top-right Search & Settings `CLEAR` glass buttons with Liquidum `_BarMotion`
+ * enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
+ */
 @Composable
 fun TopRightPersistentChrome(
     visible: Boolean,
@@ -179,7 +223,16 @@ fun TopRightPersistentChrome(
         onDispose { endMotion?.invoke() }
     }
 
-    if (!visible && animAlpha <= 0.002f) return
+    val hideSearchForMerge = SearchMorphAnchor.morphActive &&
+        SearchMorphAnchor.searchButtonWindowRect != null &&
+        SearchMorphAnchor.capsuleReady &&
+        !reduceMotion &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    val hideMenuForMerge = hideSearchForMerge &&
+        SearchMorphAnchor.menuButtonWindowRect != null
+
+    if (!visible && animAlpha <= 0.002f && !hideSearchForMerge) return
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.MIN_TOUCH_SPACING_DP.dp),
@@ -191,17 +244,12 @@ fun TopRightPersistentChrome(
         Box(
             modifier = Modifier
                 .onGloballyPositioned { coords ->
-                    if (visible && animScale >= 0.999f) {
-                        SearchMorphAnchor.buttonWindowRect = coords.boundsInWindow()
+                    if (visible && animScale >= 0.999f && !hideSearchForMerge) {
+                        SearchMorphAnchor.searchButtonWindowRect = coords.boundsInWindow()
                     }
                 }
                 .graphicsLayer {
-                    val hideForMerge = SearchMorphAnchor.morphActive &&
-                        SearchMorphAnchor.buttonWindowRect != null &&
-                        SearchMorphAnchor.capsuleReady &&
-                        !reduceMotion &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                    if (hideForMerge) {
+                    if (hideSearchForMerge) {
                         alpha = 0f
                     } else {
                         scaleX = animScale
@@ -213,23 +261,33 @@ fun TopRightPersistentChrome(
             LiquidumGlassButton(
                 icon = AppIcons.Search,
                 contentDescription = "Search",
-                enabled = visible,
+                enabled = visible && !hideSearchForMerge,
                 onClick = onSearchClick,
                 pressLight = true,
             )
         }
         Box(
-            modifier = Modifier.graphicsLayer {
-                scaleX = animScale
-                scaleY = animScale
-                alpha = animAlpha.coerceIn(0f, 1f)
-            },
+            modifier = Modifier
+                .onGloballyPositioned { coords ->
+                    if (visible && animScale >= 0.999f && !hideMenuForMerge) {
+                        SearchMorphAnchor.menuButtonWindowRect = coords.boundsInWindow()
+                    }
+                }
+                .graphicsLayer {
+                    if (hideMenuForMerge) {
+                        alpha = 0f
+                    } else {
+                        scaleX = animScale
+                        scaleY = animScale
+                        alpha = animAlpha.coerceIn(0f, 1f)
+                    }
+                },
         ) {
             LiquidumGlassButton(
                 pressLight = true,
                 icon = AppIcons.Menu,
                 contentDescription = "Settings and navigation menu",
-                enabled = visible,
+                enabled = visible && !hideMenuForMerge,
                 onClick = onMenuClick,
             )
         }
@@ -266,37 +324,27 @@ fun SearchOverlayPanel(
 ) {
     val backdrop = LocalGlassBackdrop.current
     val glassTheme = LocalGlassThemeEnv.current
+    val font = LocalAppFontFamily.current
+    val density = LocalDensity.current
+    val densityPx = density.density
+
     val openProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else if (visible) {
-            spring(dampingRatio = 0.80f, stiffness = 438.6f)
+            spring(dampingRatio = 0.80f, stiffness = 400f)
         } else {
-            spring(dampingRatio = 1f, stiffness = 520f)
+            spring(dampingRatio = 0.96f, stiffness = 480f)
         },
         label = "searchOpen",
     )
-    val fadeProgress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else if (visible) {
-            spring(dampingRatio = 1f, stiffness = 620f)
-        } else {
-            spring(dampingRatio = 1f, stiffness = 750f)
-        },
-        label = "searchFade",
-    )
-    val focusScale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.92f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.85f, stiffness = 438.6f),
-        label = "searchFocus",
-    )
 
     val useLiquidMerge = !reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val isTransitioning = (visible && (fadeProgress < 0.999f || openProgress < 0.999f)) ||
-        (!visible && (fadeProgress > 0.002f || openProgress > 0.002f))
-    val isMergeActive = useLiquidMerge && (visible || openProgress > 0.002f || fadeProgress > 0.002f)
+    val isListScrolling = listState.isScrollInProgress
+    val isTransitioning = (visible && openProgress < 0.998f) || (!visible && openProgress > 0.002f)
+    val isMergeActive = useLiquidMerge && (visible || openProgress > 0.002f)
 
-    var morphGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
-    var restGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+    var unifiedGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+    var quickSongsBackdropView by remember { mutableStateOf<FrameLayout?>(null) }
 
     DisposableEffect(isMergeActive) {
         SearchMorphAnchor.morphActive = isMergeActive
@@ -310,29 +358,29 @@ fun SearchOverlayPanel(
             }
         }
     }
-    DisposableEffect(backdrop, isTransitioning) {
-        val endMotion = if (isTransitioning) backdrop?.beginAnimationMotion() else null
+    DisposableEffect(backdrop, isTransitioning, isListScrolling) {
+        val endMotion = if (isTransitioning || isListScrolling) {
+            backdrop?.beginAnimationMotion()
+        } else {
+            null
+        }
         onDispose { endMotion?.invoke() }
     }
-    DisposableEffect(backdrop, morphGlassView) {
-        val view = morphGlassView
-        if (backdrop != null && view != null) backdrop.registerGlassView(view)
-        onDispose { if (backdrop != null && view != null) backdrop.unregisterGlassView(view) }
-    }
-    DisposableEffect(backdrop, restGlassView) {
-        val view = restGlassView
+    DisposableEffect(backdrop, unifiedGlassView) {
+        val view = unifiedGlassView
         if (backdrop != null && view != null) backdrop.registerGlassView(view)
         onDispose { if (backdrop != null && view != null) backdrop.unregisterGlassView(view) }
     }
 
-    if (!visible && fadeProgress <= 0.002f && openProgress <= 0.002f) return
+    if (!visible && openProgress <= 0.002f) return
 
-    val font = LocalAppFontFamily.current
     val bg = Color(tokens.backgroundArgb)
-    val surface = Color(tokens.surfaceArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
     val textSecondary = Color(tokens.textSecondaryArgb)
     val accent = Color(tokens.accentArgb)
+    val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
+    val effectiveReduceTransparency = reduceTransparency || (glassTheme?.reduceTransparency ?: false)
+    val iconInk = strictIconInk(isDark)
 
     val query = queryState.text.toString().trim()
 
@@ -363,57 +411,120 @@ fun SearchOverlayPanel(
     }
 
     val searchInteractionSource = remember { MutableInteractionSource() }
-    val overscrollDensity = LocalDensity.current.density
     val overscrollScope = rememberCoroutineScope()
-    val overscroll = remember(overscrollDensity) {
-        SongListOverScrollState(overscrollScope, overscrollDensity)
+    val overscroll = remember(densityPx) {
+        SongListOverScrollState(overscrollScope, densityPx)
     }
-    val density = LocalDensity.current
-    val densityPx = density.density
-    val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
-    val effectiveReduceTransparency = reduceTransparency || (glassTheme?.reduceTransparency ?: false)
-    val radiusMdPx = with(density) { DesignTokens.RADIUS_MD_DP.dp.toPx() }
+
     var morphOriginX by remember { mutableStateOf(0f) }
     var morphOriginY by remember { mutableStateOf(0f) }
     var capsuleWindowRect by remember { mutableStateOf<Rect?>(null) }
+    var doneWindowRect by remember { mutableStateOf<Rect?>(null) }
     var headerHeightPx by remember { mutableStateOf(0) }
 
     val tClamped = openProgress.coerceIn(0f, 1f)
-    val scrimAlpha = fadeProgress.coerceIn(0f, 1f)
-    val resultsAlpha = if (useLiquidMerge) {
-        ((scrimAlpha - 0.55f) / 0.45f).coerceIn(0f, 1f)
+
+    // Strict phase separation so Home and Quick Songs are NEVER semi-transparent over each other:
+    //   0.00..0.42: Home fades out behind opaque bg scrim while glass buttons merge into capsules.
+    //   0.42..0.88: Scrim is 100% opaque; Quick Songs rises/settles cleanly beneath the glass console.
+    //   Close (1->0) plays the exact reverse: Quick Songs retracts/hides before Home reveals.
+    val scrimAlpha = if (reduceMotion) {
+        if (visible) 1f else 0f
+    } else {
+        morphSmoothstep(0f, 0.42f, tClamped)
+    }
+    val resultsAlpha = if (reduceMotion) {
+        if (visible) 1f else 0f
+    } else {
+        morphSmoothstep(0.42f, 0.88f, tClamped)
+    }
+    val resultsSettle = if (reduceMotion) {
+        if (visible) 1f else 0f
+    } else {
+        morphSmoothstep(0.38f, 1f, tClamped)
+    }
+
+    val capsuleTextAlpha = if (useLiquidMerge) {
+        morphSmoothstep(0.46f, 0.86f, tClamped)
     } else {
         scrimAlpha
     }
-    val capsuleTextAlpha = if (useLiquidMerge) {
-        ((tClamped - 0.55f) / 0.30f).coerceIn(0f, 1f)
+    val menuIconAlpha = if (useLiquidMerge) {
+        1f - morphSmoothstep(0.04f, 0.36f, tClamped)
     } else {
-        1f
+        0f
+    }
+    val doneTextAlpha = if (useLiquidMerge) {
+        morphSmoothstep(0.44f, 0.88f, tClamped)
+    } else {
+        scrimAlpha
     }
 
     val capWin = capsuleWindowRect
-    val btnWin = SearchMorphAnchor.buttonWindowRect
+    val doneWin = doneWindowRect
+    val searchBtnWin = SearchMorphAnchor.searchButtonWindowRect
+    val menuBtnWin = SearchMorphAnchor.menuButtonWindowRect
+
     val capLocal = capWin?.let {
         Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
     }
-    val btnLocal = btnWin?.let {
+    val doneLocal = doneWin?.let {
+        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+    }
+    val searchBtnLocal = searchBtnWin?.let {
+        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+    }
+    val menuBtnLocal = menuBtnWin?.let {
         Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
     }
 
-    val hasMorphRects = btnLocal != null && capLocal != null
-    val fallbackNoBtnAnchor = useLiquidMerge && btnLocal == null && capLocal != null
-    val isAtRest = visible && openProgress >= 0.995f
-    val showMorphOverlay = useLiquidMerge &&
-        isMergeActive &&
-        !isAtRest &&
-        hasMorphRects
-    val capsuleRestAlpha = if (!useLiquidMerge || isAtRest || fallbackNoBtnAnchor) 1f else 0f
-    val morphAlpha = if (showMorphOverlay) 1f else 0f
+    val hasSearchMorph = searchBtnLocal != null && capLocal != null
+    val hasMenuMorph = menuBtnLocal != null && doneLocal != null
+    val hasRestRects = capLocal != null && doneLocal != null
 
-    DisposableEffect(isMergeActive, hasMorphRects) {
-        SearchMorphAnchor.capsuleReady = isMergeActive && hasMorphRects
+    DisposableEffect(isMergeActive, hasSearchMorph) {
+        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph
         onDispose {}
     }
+
+    // Updated State references for the live sibling ComposeView hosting Quick Songs + bg scrim.
+    val latestBg by rememberUpdatedState(bg)
+    val latestFont by rememberUpdatedState(font)
+    val latestTokens by rememberUpdatedState(tokens)
+    val latestQuery by rememberUpdatedState(query)
+    val latestSongs by rememberUpdatedState(songs)
+    val latestMatchedSongs by rememberUpdatedState(matchedSongs)
+    val latestMatchedAlbums by rememberUpdatedState(matchedAlbums)
+    val latestMatchedArtists by rememberUpdatedState(matchedArtists)
+    val latestMatchedPlaylists by rememberUpdatedState(matchedPlaylists)
+    val latestCoverOverrides by rememberUpdatedState(coverOverrides)
+    val latestTitleOverrides by rememberUpdatedState(titleOverrides)
+    val latestArtistOverrides by rememberUpdatedState(artistOverrides)
+    val latestFavoriteIds by rememberUpdatedState(favoriteSongIds)
+    val latestLoadedSongId by rememberUpdatedState(loadedSongId)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestIsDark by rememberUpdatedState(isDark)
+    val latestGlassTheme by rememberUpdatedState(glassTheme)
+    val latestHeaderHeightDp by rememberUpdatedState(with(density) { headerHeightPx.toDp() })
+    val latestBottomInsetDp by rememberUpdatedState(bottomInsetDp)
+    val latestResultsAlpha by rememberUpdatedState(resultsAlpha)
+    val latestResultsSettle by rememberUpdatedState(resultsSettle)
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val latestOnPlaySong by rememberUpdatedState(onPlaySong)
+    val latestOnOpenAlbum by rememberUpdatedState(onOpenAlbum)
+    val latestOnOpenArtist by rememberUpdatedState(onOpenArtist)
+    val latestOnOpenPlaylist by rememberUpdatedState(onOpenPlaylist)
+    val latestOnToggleFavorite by rememberUpdatedState(onToggleFavorite)
+    val latestOnOpenSongMore by rememberUpdatedState(onOpenSongMore)
+
+    val useQuickSongsAsBackdrop = scrimAlpha >= 0.995f && quickSongsBackdropView != null
+    val effectiveGlassBackdrop = if (useQuickSongsAsBackdrop) {
+        quickSongsBackdropView
+    } else {
+        backdropSource ?: quickSongsBackdropView
+    }
+    val isForeground = backdrop?.isForeground ?: true
+    val isDynamicGlass = isMergeActive || isListScrolling || (backdrop?.isDynamicActive ?: false)
 
     Box(
         modifier = Modifier
@@ -424,14 +535,10 @@ fun SearchOverlayPanel(
                 morphOriginY = pos.y
             },
     ) {
-        // Layer 1: background scrim & tap blocker
+        // Layer 1: tap blocker below Quick Songs so taps never leak to Home behind the overlay.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    alpha = scrimAlpha
-                }
-                .background(bg)
                 .clickable(
                     interactionSource = searchInteractionSource,
                     indication = null,
@@ -440,231 +547,316 @@ fun SearchOverlayPanel(
                 ),
         )
 
-        // Layer 2: results list positioned below the measured search header
-        Column(
+        // Layer 2: full-screen live sibling backing (opaque bg + Quick Songs LazyColumn) that
+        // scrolls directly underneath the floating glass console so QWEA0 refracts & blurs real
+        // song artwork and rows instead of a blank opaque header band.
+        AndroidView(
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    val compose = ComposeView(ctx).apply {
+                        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                        setContent {
+                            CompositionLocalProvider(
+                                LocalAppFontFamily provides latestFont,
+                                LocalOverscrollFactory provides null,
+                                LocalGlassThemeEnv provides latestGlassTheme,
+                            ) {
+                                val currentTokens = latestTokens
+                                val currentFont = latestFont
+                                val currentPrimary = Color(currentTokens.textPrimaryArgb)
+                                val chevronInk = strictIconInk(latestIsDark)
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(latestBg),
+                                ) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .onSizeChanged { overscroll.setViewport(it.width, it.height) }
+                                            .nestedScroll(overscroll)
+                                            .clipToBounds()
+                                            .graphicsLayer {
+                                                val risePx = (1f - latestResultsSettle) * 44.dp.toPx()
+                                                val scale = 0.965f + 0.035f * latestResultsSettle
+                                                transformOrigin = TransformOrigin(0.5f, 0.08f)
+                                                scaleX = scale
+                                                scaleY = scale
+                                                translationX = overscroll.displayOffsetPx.x
+                                                translationY = overscroll.displayOffsetPx.y + risePx
+                                                alpha = latestResultsAlpha
+                                            },
+                                        contentPadding = PaddingValues(
+                                            top = latestHeaderHeightDp,
+                                            bottom = (latestBottomInsetDp + DesignTokens.SPACE_MD_DP).dp,
+                                        ),
+                                    ) {
+                                        item(key = "sr_songs_lbl") {
+                                            val q = latestQuery
+                                            SearchGroupLabel(
+                                                if (q.isEmpty()) "Quick Songs" else "Songs (${latestMatchedSongs.size})",
+                                                currentTokens,
+                                            )
+                                        }
+                                        items(latestMatchedSongs, key = { "sr_s_${it.id}" }) { song ->
+                                            OpaqueSongRow(
+                                                song = song,
+                                                coverIndex = CoverLoader.resolvedCoverIndex(song, latestCoverOverrides),
+                                                coverSource = CoverLoader.resolvedCoverSource(song, latestCoverOverrides),
+                                                titleText = CoverLoader.resolvedTitle(song, latestTitleOverrides),
+                                                artistText = CoverLoader.resolvedArtist(song, latestArtistOverrides),
+                                                isCurrent = latestLoadedSongId == song.id,
+                                                isPlaying = latestIsPlaying && latestLoadedSongId == song.id,
+                                                isFavorite = song.id in latestFavoriteIds,
+                                                tokens = currentTokens,
+                                                onClick = { latestOnPlaySong(song, latestSongs) },
+                                                onToggleFavorite = { latestOnToggleFavorite(song.id) },
+                                                onMoreClick = { latestOnOpenSongMore(song) },
+                                            )
+                                        }
+                                        if (latestMatchedAlbums.isNotEmpty()) {
+                                            item(key = "sr_albums_lbl") {
+                                                SearchGroupLabel("Albums", currentTokens)
+                                            }
+                                            items(latestMatchedAlbums, key = { "sr_al_${it.id}" }) { album ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                                        .clickable {
+                                                            latestOnOpenAlbum(album)
+                                                            latestOnDismiss()
+                                                        }
+                                                        .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                                                ) {
+                                                    BasicText(
+                                                        text = "${album.title} — ${album.artist}",
+                                                        style = TextStyle(fontFamily = currentFont, color = currentPrimary, fontSize = 16.sp),
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Image(
+                                                        imageVector = AppIcons.ChevronRight,
+                                                        contentDescription = null,
+                                                        colorFilter = ColorFilter.tint(chevronInk),
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (latestMatchedArtists.isNotEmpty()) {
+                                            item(key = "sr_artists_lbl") {
+                                                SearchGroupLabel("Artists", currentTokens)
+                                            }
+                                            items(latestMatchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                                        .clickable {
+                                                            latestOnOpenArtist(artist)
+                                                            latestOnDismiss()
+                                                        }
+                                                        .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                                                ) {
+                                                    BasicText(
+                                                        text = artist.name,
+                                                        style = TextStyle(fontFamily = currentFont, color = currentPrimary, fontSize = 16.sp),
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Image(
+                                                        imageVector = AppIcons.ChevronRight,
+                                                        contentDescription = null,
+                                                        colorFilter = ColorFilter.tint(chevronInk),
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (latestMatchedPlaylists.isNotEmpty()) {
+                                            item(key = "sr_pl_lbl") {
+                                                SearchGroupLabel("Playlists", currentTokens)
+                                            }
+                                            items(latestMatchedPlaylists, key = { "sr_pl_${it.id}" }) { pl ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                                        .clickable {
+                                                            latestOnOpenPlaylist(pl)
+                                                            latestOnDismiss()
+                                                        }
+                                                        .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                                                ) {
+                                                    BasicText(
+                                                        text = "${pl.name} (${pl.songIds.size})",
+                                                        style = TextStyle(fontFamily = currentFont, color = currentPrimary, fontSize = 16.sp),
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    addView(
+                        compose,
+                        FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                    quickSongsBackdropView = this
+                }
+            },
+            update = { host ->
+                quickSongsBackdropView = host
+            },
+            onRelease = { host ->
+                host.removeAllViews()
+                if (quickSongsBackdropView === host) quickSongsBackdropView = null
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    if (!useLiquidMerge) {
-                        transformOrigin = TransformOrigin(0.92f, 0.05f)
-                        val s = 0.88f + 0.12f * openProgress
-                        scaleX = s
-                        scaleY = s
-                    }
-                    translationY = (1f - tClamped) * 14.dp.toPx()
-                    alpha = resultsAlpha
+                    alpha = scrimAlpha
                 },
-        ) {
-            Spacer(modifier = Modifier.padding(top = with(density) { headerHeightPx.toDp() }))
-            val resultChevronInk = strictIconInk(isDark)
-            CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onSizeChanged { overscroll.setViewport(it.width, it.height) }
-                        .nestedScroll(overscroll)
-                        .clipToBounds()
-                        .graphicsLayer {
-                            translationX = overscroll.displayOffsetPx.x
-                            translationY = overscroll.displayOffsetPx.y
-                        },
-                    contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
-                ) {
-                    item(key = "sr_songs_lbl") {
-                        SearchGroupLabel(if (query.isEmpty()) "Quick Songs" else "Songs (${matchedSongs.size})", tokens)
+        )
+
+        // Layer 3: ONE unified QWEA0 Liquid Merge glass surface owning BOTH shapes at all times
+        // (opening, at rest, and closing) so there is zero crossfade, zero rest/morph seam, and
+        // identical material on both the Search capsule and the Done button.
+        val maxBottom = maxOf(
+            capLocal?.bottom ?: 0f,
+            doneLocal?.bottom ?: 0f,
+            searchBtnLocal?.bottom ?: 0f,
+            menuBtnLocal?.bottom ?: 0f,
+            with(density) { (DesignTokens.MIN_TOUCH_TARGET_DP.dp + DesignTokens.SPACE_LG_DP.dp).toPx() },
+        )
+        val glassSurfaceHeightPx = (maxBottom + 44f * densityPx).coerceAtLeast(136f * densityPx)
+        val defaultShortSidePx = with(density) { DesignTokens.MIN_TOUCH_TARGET_DP.dp.toPx() }
+        val glassShortSidePx = capLocal?.height?.takeIf { it > 1f } ?: defaultShortSidePx
+
+        AndroidView(
+            factory = { ctx ->
+                BatterySafeLiquidGlassView(ctx).also { view ->
+                    view.isClickable = false
+                    view.isFocusable = false
+                    applyUnifiedSearchGlass(
+                        view = view,
+                        shortSidePx = glassShortSidePx,
+                        isDark = isDark,
+                        reduceTransparency = effectiveReduceTransparency,
+                        isForeground = isForeground,
+                        isDynamic = isDynamicGlass,
+                        backdropSource = effectiveGlassBackdrop,
+                    )
+                    unifiedGlassView = view
+                }
+            },
+            update = { view ->
+                unifiedGlassView = view
+                applyUnifiedSearchGlass(
+                    view = view,
+                    shortSidePx = glassShortSidePx,
+                    isDark = isDark,
+                    reduceTransparency = effectiveReduceTransparency,
+                    isForeground = isForeground,
+                    isDynamic = isDynamicGlass,
+                    backdropSource = effectiveGlassBackdrop,
+                )
+
+                val glassAlpha = if (useLiquidMerge && hasSearchMorph) 1f else scrimAlpha
+                view.alpha = glassAlpha
+
+                val p = if (useLiquidMerge && hasSearchMorph) openProgress else 1f
+
+                // Primary shape: Search button circle -> Search capsule.
+                when {
+                    useLiquidMerge && hasSearchMorph -> {
+                        val b = searchBtnLocal!!
+                        val c = capLocal!!
+                        val rawLeft = morphLerp(b.left, c.left, p)
+                        val rawRight = morphLerp(b.right, c.right, p)
+                        val rawTop = morphLerp(b.top, c.top, p)
+                        val rawBottom = morphLerp(b.bottom, c.bottom, p)
+                        val left = rawLeft.coerceAtMost(rawRight - 2f)
+                        val right = rawRight.coerceAtLeast(left + 2f)
+                        val top = rawTop.coerceAtMost(rawBottom - 2f)
+                        val bottom = rawBottom.coerceAtLeast(top + 2f)
+                        val corner = minOf(right - left, bottom - top) / 2f
+                        view.setPrimaryShape(RectF(left, top, right, bottom), corner)
                     }
-                    items(matchedSongs, key = { "sr_s_${it.id}" }) { song ->
-                        OpaqueSongRow(
-                            song = song,
-                            coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
-                            coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
-                            titleText = CoverLoader.resolvedTitle(song, titleOverrides),
-                            artistText = CoverLoader.resolvedArtist(song, artistOverrides),
-                            isCurrent = loadedSongId == song.id,
-                            isPlaying = isPlaying && loadedSongId == song.id,
-                            isFavorite = song.id in favoriteSongIds,
-                            tokens = tokens,
-                            onClick = { onPlaySong(song, songs) },
-                            onToggleFavorite = { onToggleFavorite(song.id) },
-                            onMoreClick = { onOpenSongMore(song) },
+                    capLocal != null -> {
+                        val corner = minOf(capLocal.width, capLocal.height) / 2f
+                        view.setPrimaryShape(
+                            RectF(capLocal.left, capLocal.top, capLocal.right, capLocal.bottom),
+                            corner,
                         )
                     }
-                    if (matchedAlbums.isNotEmpty()) {
-                        item(key = "sr_albums_lbl") {
-                            SearchGroupLabel("Albums", tokens)
-                        }
-                        items(matchedAlbums, key = { "sr_al_${it.id}" }) { album ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                    .clickable {
-                                        onOpenAlbum(album)
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                            ) {
-                                BasicText(
-                                    text = "${album.title} — ${album.artist}",
-                                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Image(
-                                    imageVector = AppIcons.ChevronRight,
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(resultChevronInk),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                    if (matchedArtists.isNotEmpty()) {
-                        item(key = "sr_artists_lbl") {
-                            SearchGroupLabel("Artists", tokens)
-                        }
-                        items(matchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                    .clickable {
-                                        onOpenArtist(artist)
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                            ) {
-                                BasicText(
-                                    text = artist.name,
-                                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Image(
-                                    imageVector = AppIcons.ChevronRight,
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(resultChevronInk),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                    if (matchedPlaylists.isNotEmpty()) {
-                        item(key = "sr_pl_lbl") {
-                            SearchGroupLabel("Playlists", tokens)
-                        }
-                        items(matchedPlaylists, key = { "sr_pl_${it.id}" }) { pl ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                    .clickable {
-                                        onOpenPlaylist(pl)
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                            ) {
-                                BasicText(
-                                    text = "${pl.name} (${pl.songIds.size})",
-                                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
+                    else -> {
+                        view.setPrimaryShape(RectF(0f, 0f, 1f, 1f), 1f)
                     }
                 }
-            }
-        }
 
-        // Layer 3: true QWEA0 Liquid Merge (setPrimaryShape + setSecondaryShape smin blend, API 33+)
-        if (showMorphOverlay) {
-            val btn = btnLocal!!
-            val cap = capLocal!!
-            val morphHeightPx = (maxOf(cap.bottom, btn.bottom) + 40f * densityPx)
-                .coerceAtLeast(120f * densityPx)
-            val isFg = backdrop?.isForeground ?: true
-            val configKey = Qwea0GlassConfigs.configKey(
-                shortSidePx = btn.height,
-                isDark = isDark,
-                reduceTransparency = effectiveReduceTransparency,
-                isForeground = isFg,
-                isDynamic = true,
-                backdropSource = backdropSource,
-            )
-
-            AndroidView(
-                factory = { ctx ->
-                    BatterySafeLiquidGlassView(ctx).also { view ->
-                        Qwea0GlassConfigs.applyClearButton(
-                            view = view,
-                            shortSidePx = btn.height,
-                            isDark = isDark,
-                            reduceTransparency = effectiveReduceTransparency,
-                            isForeground = isFg,
-                            isDynamic = true,
-                            backdropSource = backdropSource,
-                        )
-                        view.appliedConfigKey = configKey
-                        morphGlassView = view
-                    }
-                },
-                update = { view ->
-                    morphGlassView = view
-                    if (view.appliedConfigKey != configKey) {
-                        Qwea0GlassConfigs.applyClearButton(
-                            view = view,
-                            shortSidePx = btn.height,
-                            isDark = isDark,
-                            reduceTransparency = effectiveReduceTransparency,
-                            isForeground = isFg,
-                            isDynamic = true,
-                            backdropSource = backdropSource,
-                        )
-                        view.appliedConfigKey = configKey
-                    }
-                    view.alpha = morphAlpha
-
-                    val p = openProgress
-                    val rawLeft = morphLerp(btn.left, cap.left, p)
-                    val rawRight = morphLerp(btn.right, cap.right, p)
-                    val left = rawLeft.coerceAtMost(rawRight - 2f)
-                    val right = rawRight.coerceAtLeast(left + 2f)
-                    val rawTop = morphLerp(btn.top, cap.top, p)
-                    val rawBottom = morphLerp(btn.bottom, cap.bottom, p)
-                    val bottom = rawBottom.coerceAtLeast(rawTop + 2f)
-                    val btnRadius = minOf(btn.width, btn.height) / 2f
-                    val capRadius = minOf(cap.height / 2f, radiusMdPx)
-                    val primaryCorner = morphLerp(btnRadius, capRadius, tClamped)
-
-                    view.setPrimaryShape(RectF(left, rawTop, right, bottom), primaryCorner)
-
-                    if (tClamped > 0.005f && tClamped < 0.995f) {
-                        val btnCx = (btn.left + btn.right) / 2f
-                        val btnCy = (btn.top + btn.bottom) / 2f
-                        val secCx = morphLerp(btnCx, cap.right - btnRadius, (tClamped * 0.45f).coerceIn(0f, 1f))
-                        val secHalf = btnRadius * (1f - tClamped * 0.72f).coerceAtLeast(0.08f)
-                        val smoothingPx = (sin(tClamped * PI.toFloat()) * 28f * densityPx).coerceIn(0f, 200f)
+                // Secondary shape: Menu/Hamburger circle -> Done glass capsule.
+                when {
+                    useLiquidMerge && hasMenuMorph -> {
+                        val m = menuBtnLocal!!
+                        val d = doneLocal!!
+                        val rawLeft = morphLerp(m.left, d.left, p)
+                        val rawRight = morphLerp(m.right, d.right, p)
+                        val rawTop = morphLerp(m.top, d.top, p)
+                        val rawBottom = morphLerp(m.bottom, d.bottom, p)
+                        val left = rawLeft.coerceAtMost(rawRight - 2f)
+                        val right = rawRight.coerceAtLeast(left + 2f)
+                        val top = rawTop.coerceAtMost(rawBottom - 2f)
+                        val bottom = rawBottom.coerceAtLeast(top + 2f)
+                        val corner = minOf(right - left, bottom - top) / 2f
+                        val smoothingPx = if (hasSearchMorph && tClamped > 0.004f && tClamped < 0.996f) {
+                            (sin(tClamped * PI.toFloat()) * 24f * densityPx).coerceIn(0f, 180f)
+                        } else {
+                            0f
+                        }
                         view.setSecondaryShape(
-                            rect = RectF(secCx - secHalf, btnCy - secHalf, secCx + secHalf, btnCy + secHalf),
-                            cornerRadiusPx = 999f,
+                            rect = RectF(left, top, right, bottom),
+                            cornerRadiusPx = corner,
                             smoothing = smoothingPx,
                         )
-                    } else {
+                    }
+                    doneLocal != null -> {
+                        val corner = minOf(doneLocal.width, doneLocal.height) / 2f
+                        view.setSecondaryShape(
+                            rect = RectF(doneLocal.left, doneLocal.top, doneLocal.right, doneLocal.bottom),
+                            cornerRadiusPx = corner,
+                            smoothing = 0f,
+                        )
+                    }
+                    else -> {
                         view.setSecondaryShape(null, 999f, 0f)
                     }
-                },
-                onRelease = { view ->
-                    if (morphGlassView === view) morphGlassView = null
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(with(density) { morphHeightPx.toDp() }),
-            )
-        }
+                }
 
-        // Layer 4: unscaled search bar header (exact focus, query, clear, Done behavior)
+                if (hasRestRects || hasSearchMorph) {
+                    view.invalidate()
+                }
+            },
+            onRelease = { view ->
+                if (unifiedGlassView === view) unifiedGlassView = null
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(with(density) { glassSurfaceHeightPx.toDp() }),
+        )
+
+        // Layer 4: interactive header row measured at exact resting bounds (unscaled so anchors
+        // match frame 0). All visible glass material comes exclusively from Layer 3 underneath.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -676,14 +868,9 @@ fun SearchOverlayPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp)
-                    .graphicsLayer {
-                        if (!useLiquidMerge) {
-                            transformOrigin = TransformOrigin(1f, 0.5f)
-                            scaleX = focusScale
-                        }
-                    },
+                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
             ) {
+                // Search capsule hit area + gliding icon + input field
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -692,134 +879,38 @@ fun SearchOverlayPanel(
                             capsuleWindowRect = coords.boundsInWindow()
                         },
                 ) {
-                    // Resting search capsule uses the exact same QWEA0 glass material as the Home button.
-                    // Always composed so onGloballyPositioned measures frame 0; hard handoff via alpha 0f/1f.
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .graphicsLayer { alpha = capsuleRestAlpha },
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                FrameLayout(ctx).apply {
-                                    val surfaceView = View(ctx).apply {
-                                        val color = bg.toArgb()
-                                        setBackgroundColor(color)
-                                        tag = color
-                                        visibility = if (backdropSource != null) View.GONE else View.VISIBLE
-                                    }
-                                    addView(
-                                        surfaceView,
-                                        FrameLayout.LayoutParams(
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                        ),
-                                    )
-                                    val glassView = BatterySafeLiquidGlassView(ctx)
-                                    val effectiveSource = backdropSource ?: surfaceView
-                                    val initShortSidePx = with(density) { DesignTokens.MIN_TOUCH_TARGET_DP.dp.toPx() }
-                                    val isFg = backdrop?.isForeground ?: true
-                                    val isDyn = backdrop?.isDynamicActive ?: false
-                                    val initKey = Qwea0GlassConfigs.configKey(
-                                        shortSidePx = initShortSidePx,
-                                        isDark = isDark,
-                                        reduceTransparency = effectiveReduceTransparency,
-                                        isForeground = isFg,
-                                        isDynamic = isDyn,
-                                        backdropSource = effectiveSource,
-                                    )
-                                    Qwea0GlassConfigs.applyClearButton(
-                                        view = glassView,
-                                        shortSidePx = initShortSidePx,
-                                        isDark = isDark,
-                                        reduceTransparency = effectiveReduceTransparency,
-                                        isForeground = isFg,
-                                        isDynamic = isDyn,
-                                        backdropSource = effectiveSource,
-                                    )
-                                    glassView.appliedConfigKey = initKey
-                                    addView(
-                                        glassView,
-                                        FrameLayout.LayoutParams(
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                        ),
-                                    )
-                                    restGlassView = glassView
-                                }
-                            },
-                            update = { host ->
-                                val surfaceView = host.getChildAt(0)
-                                val glassView = host.getChildAt(1) as? BatterySafeLiquidGlassView
-                                    ?: return@AndroidView
-                                restGlassView = glassView
-                                val bgColor = bg.toArgb()
-                                if (surfaceView.tag != bgColor) {
-                                    surfaceView.setBackgroundColor(bgColor)
-                                    surfaceView.tag = bgColor
-                                }
-                                val desiredVis = if (backdropSource == null) View.VISIBLE else View.GONE
-                                if (surfaceView.visibility != desiredVis) {
-                                    surfaceView.visibility = desiredVis
-                                }
-                                val effectiveSource = backdropSource ?: surfaceView
-                                if (glassView.backdropSource !== effectiveSource) {
-                                    glassView.backdropSource = effectiveSource
-                                }
-                                val measuredW = if (host.width > 0) host.width.toFloat() else (capsuleWindowRect?.width ?: 0f)
-                                val measuredH = if (host.height > 0) host.height.toFloat() else (capsuleWindowRect?.height ?: 0f)
-                                val shortSidePx = (if (measuredH > 1f) measuredH else with(density) { DesignTokens.MIN_TOUCH_TARGET_DP.dp.toPx() })
-                                val isFg = backdrop?.isForeground ?: true
-                                val isDyn = backdrop?.isDynamicActive ?: false
-                                val cfg = Qwea0GlassConfigs.configKey(
-                                    shortSidePx = shortSidePx,
-                                    isDark = isDark,
-                                    reduceTransparency = effectiveReduceTransparency,
-                                    isForeground = isFg,
-                                    isDynamic = isDyn,
-                                    backdropSource = effectiveSource,
-                                )
-                                if (glassView.appliedConfigKey != cfg) {
-                                    Qwea0GlassConfigs.applyClearButton(
-                                        view = glassView,
-                                        shortSidePx = shortSidePx,
-                                        isDark = isDark,
-                                        reduceTransparency = effectiveReduceTransparency,
-                                        isForeground = isFg,
-                                        isDynamic = isDyn,
-                                        backdropSource = effectiveSource,
-                                    )
-                                    glassView.appliedConfigKey = cfg
-                                    glassView.invalidate()
-                                }
-                                if (measuredW > 1f && measuredH > 1f) {
-                                    val capRadius = minOf(measuredH / 2f, radiusMdPx)
-                                    glassView.setPrimaryShape(RectF(0f, 0f, measuredW, measuredH), capRadius)
-                                    glassView.setSecondaryShape(null, 999f, 0f)
-                                }
-                            },
-                            onRelease = { host ->
-                                val glassView = host.getChildAt(1) as? BatterySafeLiquidGlassView
-                                if (glassView != null && restGlassView === glassView) restGlassView = null
-                            },
-                            modifier = Modifier.matchParentSize(),
-                        )
-                    }
-
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .graphicsLayer { alpha = capsuleTextAlpha }
                             .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
                     ) {
-                        val iconInk = strictIconInk(isDark)
+                        val iconGlideX = if (useLiquidMerge && hasSearchMorph) {
+                            val startCx = (searchBtnLocal!!.left + searchBtnLocal.right) / 2f
+                            val endCx = capLocal!!.left + with(density) { (DesignTokens.SPACE_SM_MD_DP.dp + 9.dp).toPx() }
+                            (startCx - endCx) * (1f - openProgress)
+                        } else {
+                            0f
+                        }
+                        val iconGlideY = if (useLiquidMerge && hasSearchMorph) {
+                            val startCy = (searchBtnLocal!!.top + searchBtnLocal.bottom) / 2f
+                            val endCy = (capLocal!!.top + capLocal.bottom) / 2f
+                            (startCy - endCy) * (1f - openProgress)
+                        } else {
+                            0f
+                        }
                         Image(
                             imageVector = AppIcons.Search,
                             contentDescription = null,
                             colorFilter = ColorFilter.tint(iconInk),
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer {
+                                    translationX = iconGlideX
+                                    translationY = iconGlideY
+                                    alpha = if (useLiquidMerge && hasSearchMorph) 1f else scrimAlpha
+                                },
                         )
                         Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
                         BasicTextField(
@@ -832,13 +923,17 @@ fun SearchOverlayPanel(
                                     if (queryState.text.isEmpty()) {
                                         BasicText(
                                             text = "Search songs, albums, artists...",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 16.sp),
                                         )
                                     }
                                     inner()
                                 }
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .graphicsLayer { alpha = capsuleTextAlpha },
                         )
                         if (query.isNotEmpty()) {
                             Box(
@@ -846,11 +941,12 @@ fun SearchOverlayPanel(
                                 modifier = Modifier
                                     .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
                                     .clip(CircleShape)
+                                    .graphicsLayer { alpha = capsuleTextAlpha }
                                     .semantics {
                                         role = Role.Button
                                         contentDescription = "Clear search"
                                     }
-                                    .clickable { queryState.clearText() },
+                                    .clickable(enabled = visible) { queryState.clearText() },
                             ) {
                                 Image(
                                     imageVector = AppIcons.Close,
@@ -862,21 +958,77 @@ fun SearchOverlayPanel(
                         }
                     }
                 }
+
                 Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
+
+                // Done glass button (no separate opaque pill — its glass background is the
+                // secondary shape of the unified QWEA0 surface in Layer 3).
                 Box(
-                    modifier = Modifier.graphicsLayer {
-                        alpha = capsuleTextAlpha
-                        if (useLiquidMerge) {
-                            transformOrigin = TransformOrigin(1f, 0.5f)
-                            scaleX = focusScale
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
+                            minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
+                        )
+                        .onGloballyPositioned { coords ->
+                            doneWindowRect = coords.boundsInWindow()
                         }
-                    },
+                        .clip(CircleShape)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Done"
+                        }
+                        .clickable(enabled = visible, onClick = onDismiss)
+                        .padding(horizontal = 18.dp),
                 ) {
-                    PrimaryActionPill(
-                        label = "Done",
-                        container = surface,
-                        contentColor = accent,
-                        onClick = onDismiss,
+                    val menuGlideX = if (useLiquidMerge && hasMenuMorph) {
+                        val startCx = (menuBtnLocal!!.left + menuBtnLocal.right) / 2f
+                        val endCx = (doneLocal!!.left + doneLocal.right) / 2f
+                        (startCx - endCx) * (1f - openProgress)
+                    } else {
+                        0f
+                    }
+                    val menuGlideY = if (useLiquidMerge && hasMenuMorph) {
+                        val startCy = (menuBtnLocal!!.top + menuBtnLocal.bottom) / 2f
+                        val endCy = (doneLocal!!.top + doneLocal.bottom) / 2f
+                        (startCy - endCy) * (1f - openProgress)
+                    } else {
+                        0f
+                    }
+
+                    if (menuIconAlpha > 0.01f) {
+                        Image(
+                            imageVector = AppIcons.Menu,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(iconInk),
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    val s = 0.72f + 0.28f * menuIconAlpha
+                                    translationX = menuGlideX
+                                    translationY = menuGlideY
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = menuIconAlpha
+                                },
+                        )
+                    }
+
+                    BasicText(
+                        text = "Done",
+                        maxLines = 1,
+                        style = TextStyle(
+                            fontFamily = font,
+                            color = accent,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        modifier = Modifier.graphicsLayer {
+                            val s = 0.84f + 0.16f * doneTextAlpha
+                            scaleX = s
+                            scaleY = s
+                            alpha = doneTextAlpha
+                        },
                     )
                 }
             }
