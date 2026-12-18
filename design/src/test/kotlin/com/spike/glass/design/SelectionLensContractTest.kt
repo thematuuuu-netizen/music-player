@@ -165,7 +165,7 @@ class SelectionLensContractTest {
         assertTrue(host.contains("alpha = 0.78f * progress"), "preblur visibility follows drag progress")
         assertTrue(host.contains("translationY = dragOffset.value"), "sheet tracks vertical drag")
         assertTrue(host.contains("scaleX = 1f - 0.018f * progress"), "sheet scale follows drag in graphicsLayer")
-        assertTrue(host.contains(".dragResponsiveScrim(LocalSheetDragProgress.current)"), "modal dim follows drag in draw phase")
+        assertTrue(screen.contains(".dragResponsiveScrim(LocalSheetDragProgress.current)"), "modal dim follows drag in draw phase")
         assertTrue(!host.contains("progress.dp.toPx()"), "blur radius is not animated by drag")
     }
 

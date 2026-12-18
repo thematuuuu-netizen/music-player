@@ -7,6 +7,7 @@ import android.graphics.Shader as AndroidShader
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -58,6 +59,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +84,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.consume
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -133,7 +134,7 @@ import kotlin.math.roundToInt
 private val ZeroSheetDragProgress = object : State<Float> {
     override val value: Float = 0f
 }
-private val LocalSheetDragProgress = compositionLocalOf { ZeroSheetDragProgress }
+private val LocalSheetDragProgress = compositionLocalOf<State<Float>> { ZeroSheetDragProgress }
 
 /** Draw a fixed modal scrim whose additional dim follows the shared drag state in draw phase. */
 private fun Modifier.dragResponsiveScrim(progress: State<Float>): Modifier = drawBehind {
@@ -968,11 +969,15 @@ fun NowPlayingSheetHost(
     onDismiss: () -> Unit,
 ) {
     val backdropView = LocalGlassBackdrop.current?.backdropView
-    val dragOffset = remember { Animatable(0f) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf(false) }
+    var settleTargetPx by remember { mutableFloatStateOf(0f) }
+    var dismissAfterSettle by remember { mutableStateOf(false) }
+    var settleSequence by remember { mutableIntStateOf(0) }
     var containerHeightPx by remember { mutableIntStateOf(1) }
     val dragProgress = remember {
         derivedStateOf {
-            (abs(dragOffset.value) / containerHeightPx.coerceAtLeast(1)).coerceIn(0f, 1f)
+            (abs(dragOffsetPx) / containerHeightPx.coerceAtLeast(1)).coerceIn(0f, 1f)
         }
     }
     val snapshotState = remember(backdropView, activeSheet) { mutableStateOf<Bitmap?>(null) }
@@ -987,7 +992,25 @@ fun NowPlayingSheetHost(
         } else null
     }
 
-    LaunchedEffect(activeSheet) { dragOffset.snapTo(0f) }
+    LaunchedEffect(activeSheet) {
+        dragOffsetPx = 0f
+        settling = false
+    }
+    LaunchedEffect(settleSequence, activeSheet) {
+        if (!settling) return@LaunchedEffect
+        val shouldDismiss = dismissAfterSettle
+        if (reduceMotion) {
+            dragOffsetPx = settleTargetPx
+        } else {
+            animate(
+                initialValue = dragOffsetPx,
+                targetValue = settleTargetPx,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
+            ) { value, _ -> dragOffsetPx = value }
+        }
+        settling = false
+        if (shouldDismiss) onDismiss()
+    }
     LaunchedEffect(backdropView, activeSheet) {
         snapshotState.value = null
         val source = backdropView ?: return@LaunchedEffect
@@ -1024,7 +1047,10 @@ fun NowPlayingSheetHost(
                 if (activeSheet == NowPlayingSheet.NONE) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    settling = false
+                    settleSequence++
                     var totalY = 0f
+                    var totalX = 0f
                     var dragging = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
@@ -1032,28 +1058,25 @@ fun NowPlayingSheetHost(
                         if (!change.pressed) {
                             if (dragging) {
                                 val height = size.height.toFloat().coerceAtLeast(1f)
-                                if (totalY > height * 0.24f) {
-                                    if (reduceMotion) dragOffset.snapTo(height * 1.1f) else {
-                                        dragOffset.animateTo(height * 1.1f, spring(dampingRatio = 0.86f, stiffness = 520f))
-                                    }
-                                    onDismiss()
-                                } else if (reduceMotion) {
-                                    dragOffset.snapTo(0f)
-                                } else {
-                                    dragOffset.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 520f))
-                                }
+                                dismissAfterSettle = totalY > height * 0.24f
+                                settleTargetPx = if (dismissAfterSettle) height * 1.1f else 0f
+                                settling = true
+                                settleSequence++
                             }
                             break
                         }
                         if (change.isConsumed && !dragging) break
-                        totalY += change.positionChange().y
+                        val delta = change.positionChange()
+                        totalY += delta.y
+                        totalX += delta.x
+                        if (!dragging && abs(totalX) > viewConfiguration.touchSlop && abs(totalX) > abs(totalY)) break
                         if (!dragging && abs(totalY) > viewConfiguration.touchSlop) {
                             if (change.isConsumed) break
                             dragging = true
                         }
                         if (dragging) {
                             val height = size.height.toFloat().coerceAtLeast(1f)
-                            dragOffset.snapTo(totalY.coerceIn(-height * 0.12f, height * 0.72f))
+                            dragOffsetPx = totalY.coerceIn(-height * 0.12f, height * 0.72f)
                             change.consume()
                         }
                     }
@@ -1087,7 +1110,7 @@ fun NowPlayingSheetHost(
                     .fillMaxSize()
                     .graphicsLayer {
                         val progress = dragProgress.value
-                        translationY = dragOffset.value
+                        translationY = dragOffsetPx
                         scaleX = 1f - 0.018f * progress
                         scaleY = 1f - 0.018f * progress
                     },
