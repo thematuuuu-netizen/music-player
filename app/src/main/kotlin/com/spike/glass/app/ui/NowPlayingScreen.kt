@@ -52,7 +52,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -62,7 +61,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,8 +71,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -114,7 +110,6 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * Pause-gradient ease duration (`§4`). The prompt mandates an ease but states no duration —
@@ -147,40 +142,6 @@ enum class NowPlayingSheet {
  * - Cover present (`!showLyrics`): static blur-free vertical gradient from cover palette + sharp rounded square cover.
  * - Coverless or Lyrics open: animated `HALO_AGSL` (`<= 128px` render buffer, pauses when not playing/foreground).
  */
-private fun rectRelativeToRoot(childWindow: Rect?, rootWindow: Rect?): Rect? {
-    if (childWindow == null || rootWindow == null || rootWindow.width <= 0f || rootWindow.height <= 0f) return null
-    return Rect(
-        left = childWindow.left - rootWindow.left,
-        top = childWindow.top - rootWindow.top,
-        right = childWindow.right - rootWindow.left,
-        bottom = childWindow.bottom - rootWindow.top,
-    )
-}
-
-private fun Modifier.nowPlayingCapsuleMorph(
-    progress: Float,
-    startBoundsInRoot: Rect?,
-    cornerShapes: List<RoundedCornerShape>,
-): Modifier = graphicsLayer {
-    val p = progress.coerceIn(0f, 1f)
-    val start = startBoundsInRoot
-    if (start != null && size.width > 0f && size.height > 0f) {
-        val startScaleX = (start.width / size.width).coerceIn(0.01f, 1f)
-        val startScaleY = (start.height / size.height).coerceIn(0.01f, 1f)
-        scaleX = startScaleX + (1f - startScaleX) * p
-        scaleY = startScaleY + (1f - startScaleY) * p
-        translationX = (start.center.x - size.width / 2f) * (1f - p)
-        translationY = (start.center.y - size.height / 2f) * (1f - p)
-        val maxCornerIndex = (cornerShapes.size - 1).coerceAtLeast(0)
-        val roundedCornerIndex = (maxCornerIndex * (1f - p)).roundToInt().coerceIn(0, maxCornerIndex)
-        shape = cornerShapes[roundedCornerIndex]
-        clip = true
-    } else {
-        translationY = (1f - p) * size.height
-    }
-    alpha = p
-}
-
 @Composable
 fun NowPlayingBackdropLayer(
     song: Song,
@@ -191,8 +152,6 @@ fun NowPlayingBackdropLayer(
     reduceMotion: Boolean,
     tokens: AppColorTokens,
     transitionProgress: Float,
-    miniPlayerBoundsWindow: Rect?,
-    onArtworkBoundsChanged: (Rect) -> Unit,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -237,28 +196,15 @@ fun NowPlayingBackdropLayer(
     val subtextInk = strictInk.copy(alpha = 0.72f)
     val accent = Color(tokens.accentArgb)
 
-    var rootBoundsWindow by remember { mutableStateOf<Rect?>(null) }
-    val cornerSteps = remember {
-        listOf(
-            RoundedCornerShape(percent = 50), RoundedCornerShape(percent = 50),
-            RoundedCornerShape(percent = 40), RoundedCornerShape(percent = 30),
-            RoundedCornerShape(percent = 22), RoundedCornerShape(percent = 15),
-            RoundedCornerShape(percent = 9), RoundedCornerShape(percent = 4), RoundedCornerShape(0.dp),
-        )
-    }
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .onGloballyPositioned { rootBoundsWindow = it.boundsInWindow() },
+            .graphicsLayer {
+                translationY = (1f - transitionProgress) * size.height
+                alpha = transitionProgress.coerceIn(0f, 1f)
+            }
+            .background(bgBase),
     ) {
-        val miniPlayerBoundsInRoot = rectRelativeToRoot(miniPlayerBoundsWindow, rootBoundsWindow)
-        val shapeProgress = transitionProgress.coerceIn(0f, 1f)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .nowPlayingCapsuleMorph(shapeProgress, miniPlayerBoundsInRoot, cornerSteps)
-                .background(bgBase),
-        ) {
         if (!showHaloBackdrop && coverBitmap != null && coverPalette != null) {
             val topColor = (if (isDark) {
                 lerp(Color(coverPalette.second), bgBase, 0.22f)
@@ -332,8 +278,7 @@ fun NowPlayingBackdropLayer(
                     onSeekTo = { player.seekTo(it) },
                     modifier = Modifier
                         .fillMaxWidth(0.88f)
-                        .fillMaxSize()
-                        .onGloballyPositioned { onArtworkBoundsChanged(it.boundsInWindow()) },
+                        .fillMaxSize(),
                 )
             } else {
                 val cardSideDp = min(maxWidth.value * 0.88f, maxHeight.value)
@@ -341,7 +286,6 @@ fun NowPlayingBackdropLayer(
                     modifier = Modifier
                         .size(cardSideDp.dp)
                         .aspectRatio(1f)
-                        .onGloballyPositioned { onArtworkBoundsChanged(it.boundsInWindow()) }
                         .shadow(
                             elevation = 16.dp,
                             shape = RoundedCornerShape(22.dp),
@@ -378,7 +322,6 @@ fun NowPlayingBackdropLayer(
             }
         }
     }
-    }
 }
 
 /**
@@ -402,20 +345,10 @@ fun NowPlayingGlassOverlay(
     reduceMotion: Boolean,
     tokens: AppColorTokens,
     transitionProgress: Float,
-    artworkBoundsWindow: Rect?,
     onCollapse: () -> Unit,
-    onDragProgress: (Float) -> Unit,
-    onDragDismiss: () -> Unit,
-    onDragCancel: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val latestTransitionProgress by rememberUpdatedState(transitionProgress)
-    val latestOnDragProgress by rememberUpdatedState(onDragProgress)
-    val latestOnDragDismiss by rememberUpdatedState(onDragDismiss)
-    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
-    val latestArtworkBoundsWindow by rememberUpdatedState(artworkBoundsWindow)
-    var overlayBoundsWindow by remember { mutableStateOf<Rect?>(null) }
     val font = LocalAppFontFamily.current
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -495,59 +428,6 @@ fun NowPlayingGlassOverlay(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .onGloballyPositioned { overlayBoundsWindow = it.boundsInWindow() }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    if (latestTransitionProgress < 0.95f) return@awaitEachGesture
-                    val down = awaitFirstDown(requireUnconsumed = true)
-                    val topSafePx = 88.dp.toPx()
-                    val bottomSafePx = 278.dp.toPx()
-                    if (down.position.y < topSafePx || down.position.y > size.height - bottomSafePx) {
-                        return@awaitEachGesture
-                    }
-                    val overlayBounds = overlayBoundsWindow ?: return@awaitEachGesture
-                    val artworkBounds = latestArtworkBoundsWindow ?: return@awaitEachGesture
-                    val downInWindow = Offset(
-                        x = overlayBounds.left + down.position.x,
-                        y = overlayBounds.top + down.position.y,
-                    )
-                    if (artworkBounds.contains(downInWindow)) return@awaitEachGesture
-
-                    var lastY = down.position.y
-                    var lastTime = down.uptimeMillis
-                    var totalDownPx = 0f
-                    var velocityPxPerMs = 0f
-                    var dragging = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        val dy = change.position.y - lastY
-                        val elapsedMs = (change.uptimeMillis - lastTime).coerceAtLeast(1L)
-                        if (!change.isConsumed && dy > 0f) {
-                            totalDownPx += dy
-                            velocityPxPerMs = dy / elapsedMs
-                            if (dragging || totalDownPx > viewConfiguration.touchSlop) {
-                                dragging = true
-                                change.consume()
-                                latestOnDragProgress((totalDownPx / size.height).coerceIn(0f, 1f))
-                            }
-                        } else if (dy < 0f && dragging) {
-                            totalDownPx = (totalDownPx + dy).coerceAtLeast(0f)
-                            velocityPxPerMs = dy / elapsedMs
-                            change.consume()
-                            latestOnDragProgress((totalDownPx / size.height).coerceIn(0f, 1f))
-                        }
-                        lastY = change.position.y
-                        lastTime = change.uptimeMillis
-                    }
-                    if (dragging) {
-                        val dismissByDistance = totalDownPx >= size.height * 0.15f
-                        val dismissByVelocity = velocityPxPerMs >= 0.9f * density.density
-                        if (dismissByDistance || dismissByVelocity) latestOnDragDismiss() else latestOnDragCancel()
-                    }
-                }
-            }
             .graphicsLayer {
                 translationY = (1f - transitionProgress) * size.height
                 alpha = transitionProgress.coerceIn(0f, 1f)

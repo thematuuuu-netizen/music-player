@@ -44,7 +44,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -57,8 +56,6 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -146,7 +143,6 @@ fun FloatingGlassDock(
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
-    onMiniPlayerBoundsChanged: (Rect) -> Unit,
     onBottomInsetDpChanged: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -157,7 +153,6 @@ fun FloatingGlassDock(
 
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
     val currentOnOpenNowPlaying by rememberUpdatedState(onOpenNowPlaying)
-    val currentOnMiniPlayerBoundsChanged by rememberUpdatedState(onMiniPlayerBoundsChanged)
     val tabs = remember { GlassTab.entries }
 
     val reduceMotion = themeEnv?.reduceMotion ?: false
@@ -431,8 +426,7 @@ fun FloatingGlassDock(
                                     }
                                 }
                             }
-                        }
-                        .onGloballyPositioned { currentOnMiniPlayerBoundsChanged(it.boundsInWindow()) },
+                        },
                 ) {
                     Box(
                         modifier = Modifier
