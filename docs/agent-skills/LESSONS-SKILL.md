@@ -15,12 +15,20 @@ Repeating a lesson below is a defect, not bad luck.
   finger.
 - Proven root cause: the Prismal press light was reimplemented with a
   Compose radial-gradient brush instead of Prismal's AGSL smoothstep
-  falloff (`PrismalPressRipple.kt`). Same numbers, wrong mechanism.
+  falloff. Exact source verified at PrismalAGSL master commit
+  `8f9d1160305f9becb2755e490b9c1038fe87b6ec`: wash/highlight/spring/fallback
+  in `PrismalPressRipple.kt:41-44,71-96`; imported shader in
+  `internal/PrismalAgslShaders.kt:40-41`, whose
+  `agsl/press_ripple.agsl:6-9` contains the circular smoothstep.
 - Rule: never substitute the mechanism when porting an interaction.
-  Take the source's actual shader/spring code; if an exact port is
-  impossible, stop and report the limit instead of inventing a
+  Use the exact AGSL and spring behind the central hardware gate; use
+  the plain-white fallback only when the shader is unavailable. If an
+  exact port is impossible, stop and report rather than inventing a
   replacement.
-- Guard: one button first, phone gate, before applying to all buttons.
+- Guard: `PrismalPressGlowTest` checks the source falloff, alpha/radius/
+  springs, one Search-only opt-in, and the active-only draw path; the
+  hardware host releases its lazy shader at rest. Keep the phone gate on
+  that one button before applying the interaction elsewhere.
 
 ## 2026-12-18 — every glass disc displaced from its icon
 - Phone verdict: REJECTED (build `362855f`). All glass discs sat
