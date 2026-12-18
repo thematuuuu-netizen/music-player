@@ -23,9 +23,9 @@ import kotlin.math.sign
  * `alexzhirkevich/compose-cupertino` commit `f66875aa6f3848b30c38e42a89fc99c9ac24a585`,
  * `example/shared/src/commonMain/kotlin/CupertinoOverscrollEffect.kt:156-160,223-228,343-419`.
  * That source moved from the older `example/composeApp/...` path. This nested-scroll adapter
- * accumulates edge-impact deltas only up to 12% of the viewport, shows that capped stretch while
- * the fling runs, then discards residual velocity and uses the same critically-damped 200 spring
- * as an at-edge pull release. Resistance is 0.55 (source lines 396-419); the settle spring is
+ * maps first edge contact to the approved 12% viewport cap and starts the same zero-velocity,
+ * critically-damped 200 spring as an at-edge pull immediately; later fling deltas are consumed,
+ * not held for fling completion. Resistance is 0.55 (source lines 396-419); the settle spring is
  * stiffness 200 (lines 351-356). The separate fling-from-existing-overscroll path retains its
  * low-bouncy 400 spring (lines 343-349).
  */
@@ -37,6 +37,7 @@ class SongListOverScrollState(
         private set
     private var viewport = Offset(1f, 1f)
     private var flingStretchPx = Offset.Zero
+    private var flingEdgeReleaseStarted = false
     private var settleJob: Job? = null
 
     val displayOffsetPx: Offset
@@ -62,19 +63,24 @@ class SongListOverScrollState(
         if (source == NestedScrollSource.UserInput) {
             settleJob?.cancel()
             flingStretchPx = Offset.Zero
+            flingEdgeReleaseStarted = false
             rawOffsetPx += available
             return available
         }
         if (source == NestedScrollSource.SideEffect) {
-            // Accumulate the edge-impact travel only to a modest viewport-relative cap. Applying
-            // it here keeps the stretch visible during the fling; velocity is discarded only
-            // when it ends, not the capped displacement itself.
-            settleJob?.cancel()
-            flingStretchPx = Offset(
-                capFlingStretch(flingStretchPx.x + available.x, viewport.x),
-                capFlingStretch(flingStretchPx.y + available.y, viewport.y),
-            )
-            rawOffsetPx = flingStretchPx
+            // Edge contact starts the approved release immediately. Use the same 12% cap, then
+            // ignore the remaining fling deltas while its excess velocity is consumed here.
+            if (!flingEdgeReleaseStarted && available != Offset.Zero) {
+                flingStretchPx = Offset(
+                    edgeImpactStretch(available.x, viewport.x),
+                    edgeImpactStretch(available.y, viewport.y),
+                )
+                if (flingStretchPx != Offset.Zero) {
+                    rawOffsetPx = flingStretchPx
+                    flingEdgeReleaseStarted = true
+                    settle(Offset.Zero, bouncy = false)
+                }
+            }
             return available
         }
         return Offset.Zero
@@ -89,10 +95,10 @@ class SongListOverScrollState(
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        if (flingStretchPx != Offset.Zero) {
-            // Keep the capped displacement as the spring's initial value; discard only velocity.
+        if (flingEdgeReleaseStarted) {
+            // The release spring already began at edge contact; this only clears fling bookkeeping.
+            flingEdgeReleaseStarted = false
             flingStretchPx = Offset.Zero
-            settle(Offset.Zero, bouncy = false)
             return available
         }
         if (rawOffsetPx != Offset.Zero) {
@@ -110,10 +116,9 @@ class SongListOverScrollState(
         return consumed to (overscroll + consumed)
     }
 
-    private fun capFlingStretch(valuePx: Float, dimensionPx: Float): Float {
-        if (dimensionPx <= 0f) return 0f
-        val capPx = dimensionPx * FLING_STRETCH_VIEWPORT_FRACTION
-        return valuePx.coerceIn(-capPx, capPx)
+    private fun edgeImpactStretch(deltaPx: Float, dimensionPx: Float): Float {
+        if (deltaPx == 0f || dimensionPx <= 0f) return 0f
+        return sign(deltaPx) * dimensionPx * FLING_STRETCH_VIEWPORT_FRACTION
     }
 
     private fun rubberBanded(valuePx: Float, dimensionPx: Float): Float {
