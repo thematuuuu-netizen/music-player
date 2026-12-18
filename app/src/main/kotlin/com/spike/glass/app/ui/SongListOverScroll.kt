@@ -22,9 +22,12 @@ import kotlin.math.sign
  * stretch effect is drawn. Formula and spring settings ported from
  * `alexzhirkevich/compose-cupertino` commit `f66875aa6f3848b30c38e42a89fc99c9ac24a585`,
  * `example/shared/src/commonMain/kotlin/CupertinoOverscrollEffect.kt:156-160,223-228,343-419`.
- * That source moved from the older `example/composeApp/...` path; fling deltas are not accumulated,
- * the last unconsumed edge delta seeds return, the resistance coefficient is 0.55, and the
- * fling-from-overscroll spring uses low-bouncy damping with stiffness 400.
+ * That source moved from the older `example/composeApp/...` path. This nested-scroll adapter
+ * accumulates edge-impact deltas only up to 12% of the viewport, shows that capped stretch while
+ * the fling runs, then discards residual velocity and uses the same critically-damped 200 spring
+ * as an at-edge pull release. Resistance is 0.55 (source lines 396-419); the settle spring is
+ * stiffness 200 (lines 351-356). The separate fling-from-existing-overscroll path retains its
+ * low-bouncy 400 spring (lines 343-349).
  */
 class SongListOverScrollState(
     private val scope: CoroutineScope,
@@ -33,7 +36,7 @@ class SongListOverScrollState(
     var rawOffsetPx by mutableStateOf(Offset.Zero)
         private set
     private var viewport = Offset(1f, 1f)
-    private var lastFlingUnconsumed = Offset.Zero
+    private var flingStretchPx = Offset.Zero
     private var settleJob: Job? = null
 
     val displayOffsetPx: Offset
@@ -58,14 +61,20 @@ class SongListOverScrollState(
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
         if (source == NestedScrollSource.UserInput) {
             settleJob?.cancel()
-            lastFlingUnconsumed = Offset.Zero
+            flingStretchPx = Offset.Zero
             rawOffsetPx += available
             return available
         }
         if (source == NestedScrollSource.SideEffect) {
-            // Keep only the latest edge-impact delta, as Cupertino's FLING path does; do not
-            // accumulate per-frame fling deltas into additional stretch.
-            lastFlingUnconsumed = available
+            // Accumulate the edge-impact travel only to a modest viewport-relative cap. Applying
+            // it here keeps the stretch visible during the fling; velocity is discarded only
+            // when it ends, not the capped displacement itself.
+            settleJob?.cancel()
+            flingStretchPx = Offset(
+                capFlingStretch(flingStretchPx.x + available.x, viewport.x),
+                capFlingStretch(flingStretchPx.y + available.y, viewport.y),
+            )
+            rawOffsetPx = flingStretchPx
             return available
         }
         return Offset.Zero
@@ -80,13 +89,10 @@ class SongListOverScrollState(
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        val flingDelta = lastFlingUnconsumed
-        if (flingDelta != Offset.Zero) {
-            // A fling edge impact is one equivalent pull delta, not the sum of its whole trajectory.
-            // Discard residual fling velocity so it cannot add displacement or extend the spring.
-            rawOffsetPx += flingDelta
-            lastFlingUnconsumed = Offset.Zero
-            settle(Offset.Zero, bouncy = true)
+        if (flingStretchPx != Offset.Zero) {
+            // Keep the capped displacement as the spring's initial value; discard only velocity.
+            flingStretchPx = Offset.Zero
+            settle(Offset.Zero, bouncy = false)
             return available
         }
         if (rawOffsetPx != Offset.Zero) {
@@ -102,6 +108,12 @@ class SongListOverScrollState(
         val take = minOf(abs(delta), abs(overscroll))
         val consumed = sign(delta) * take
         return consumed to (overscroll + consumed)
+    }
+
+    private fun capFlingStretch(valuePx: Float, dimensionPx: Float): Float {
+        if (dimensionPx <= 0f) return 0f
+        val capPx = dimensionPx * FLING_STRETCH_VIEWPORT_FRACTION
+        return valuePx.coerceIn(-capPx, capPx)
     }
 
     private fun rubberBanded(valuePx: Float, dimensionPx: Float): Float {
@@ -143,5 +155,9 @@ class SongListOverScrollState(
                 ) { value, _ -> rawOffsetPx = rawOffsetPx.copy(y = value * density) }
             }
         }
+    }
+
+    private companion object {
+        const val FLING_STRETCH_VIEWPORT_FRACTION = 0.12f
     }
 }

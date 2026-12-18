@@ -48,16 +48,20 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -66,8 +70,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -274,15 +281,24 @@ fun SearchOverlayPanel(
     }
 
     val searchInteractionSource = remember { MutableInteractionSource() }
+    val overscrollDensity = LocalDensity.current.density
+    val overscrollScope = rememberCoroutineScope()
+    val overscroll = remember(overscrollDensity) {
+        SongListOverScrollState(overscrollScope, overscrollDensity)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { overscroll.setViewport(it.width, it.height) }
+            .nestedScroll(overscroll)
+            .clipToBounds()
             .graphicsLayer {
                 transformOrigin = TransformOrigin(0.92f, 0.05f)
                 val s = 0.88f + 0.12f * openProgress
                 scaleX = s
                 scaleY = s
-                translationY = (1f - openProgress) * 14.dp.toPx()
+                translationX = overscroll.displayOffsetPx.x
+                translationY = (1f - openProgress) * 14.dp.toPx() + overscroll.displayOffsetPx.y
                 alpha = fadeProgress.coerceIn(0f, 1f)
             }
             .background(bg)
@@ -372,119 +388,121 @@ fun SearchOverlayPanel(
         }
 
         val resultChevronInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
-        ) {
-            item(key = "sr_songs_lbl") {
-                SearchGroupLabel(if (query.isEmpty()) "Quick Songs" else "Songs (${matchedSongs.size})", tokens)
-            }
-            items(matchedSongs, key = { "sr_s_${it.id}" }) { song ->
-                OpaqueSongRow(
-                    song = song,
-                    coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
-                    coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
-                    titleText = CoverLoader.resolvedTitle(song, titleOverrides),
-                    artistText = CoverLoader.resolvedArtist(song, artistOverrides),
-                    isCurrent = loadedSongId == song.id,
-                    isPlaying = isPlaying && loadedSongId == song.id,
-                    isFavorite = song.id in favoriteSongIds,
-                    tokens = tokens,
-                    onClick = { onPlaySong(song, songs) },
-                    onToggleFavorite = { onToggleFavorite(song.id) },
-                    onMoreClick = { onOpenSongMore(song) },
-                )
-            }
-            if (matchedAlbums.isNotEmpty()) {
-                item(key = "sr_albums_lbl") {
-                    SearchGroupLabel("Albums", tokens)
+        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
+            ) {
+                item(key = "sr_songs_lbl") {
+                    SearchGroupLabel(if (query.isEmpty()) "Quick Songs" else "Songs (${matchedSongs.size})", tokens)
                 }
-                items(matchedAlbums, key = { "sr_al_${it.id}" }) { album ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable {
-                                onOpenAlbum(album)
-                                onDismiss()
-                            }
-                            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            text = "${album.title} — ${album.artist}",
-                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Image(
-                            imageVector = AppIcons.ChevronRight,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(resultChevronInk),
-                            modifier = Modifier.size(18.dp),
-                        )
+                items(matchedSongs, key = { "sr_s_${it.id}" }) { song ->
+                    OpaqueSongRow(
+                        song = song,
+                        coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                        coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                        titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                        artistText = CoverLoader.resolvedArtist(song, artistOverrides),
+                        isCurrent = loadedSongId == song.id,
+                        isPlaying = isPlaying && loadedSongId == song.id,
+                        isFavorite = song.id in favoriteSongIds,
+                        tokens = tokens,
+                        onClick = { onPlaySong(song, songs) },
+                        onToggleFavorite = { onToggleFavorite(song.id) },
+                        onMoreClick = { onOpenSongMore(song) },
+                    )
+                }
+                if (matchedAlbums.isNotEmpty()) {
+                    item(key = "sr_albums_lbl") {
+                        SearchGroupLabel("Albums", tokens)
+                    }
+                    items(matchedAlbums, key = { "sr_al_${it.id}" }) { album ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                .clickable {
+                                    onOpenAlbum(album)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                        ) {
+                            BasicText(
+                                text = "${album.title} — ${album.artist}",
+                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Image(
+                                imageVector = AppIcons.ChevronRight,
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(resultChevronInk),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
-            }
-            if (matchedArtists.isNotEmpty()) {
-                item(key = "sr_artists_lbl") {
-                    SearchGroupLabel("Artists", tokens)
-                }
-                items(matchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable {
-                                onOpenArtist(artist)
-                                onDismiss()
-                            }
-                            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            text = artist.name,
-                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Image(
-                            imageVector = AppIcons.ChevronRight,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(resultChevronInk),
-                            modifier = Modifier.size(18.dp),
-                        )
+                if (matchedArtists.isNotEmpty()) {
+                    item(key = "sr_artists_lbl") {
+                        SearchGroupLabel("Artists", tokens)
+                    }
+                    items(matchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                .clickable {
+                                    onOpenArtist(artist)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                        ) {
+                            BasicText(
+                                text = artist.name,
+                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Image(
+                                imageVector = AppIcons.ChevronRight,
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(resultChevronInk),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
-            }
-            if (matchedPlaylists.isNotEmpty()) {
-                item(key = "sr_pl_lbl") {
-                    SearchGroupLabel("Playlists", tokens)
-                }
-                items(matchedPlaylists, key = { "sr_pl_${it.id}" }) { pl ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable {
-                                onOpenPlaylist(pl)
-                                onDismiss()
-                            }
-                            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            text = "${pl.name} (${pl.songIds.size})",
-                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                            modifier = Modifier.weight(1f),
-                        )
+                if (matchedPlaylists.isNotEmpty()) {
+                    item(key = "sr_pl_lbl") {
+                        SearchGroupLabel("Playlists", tokens)
+                    }
+                    items(matchedPlaylists, key = { "sr_pl_${it.id}" }) { pl ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                .clickable {
+                                    onOpenPlaylist(pl)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                        ) {
+                            BasicText(
+                                text = "${pl.name} (${pl.songIds.size})",
+                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
+
+
+
+
+
             }
-
-
-
-
-
         }
     }
 }
