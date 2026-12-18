@@ -137,6 +137,24 @@ class SelectionLensContractTest {
     }
 
     @Test
+    fun draggableSheetsUseOneStaticBlurSnapshotAndDrawLayerProgress() {
+        val screen = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt",
+        ).readText()
+        val host = screen.substringAfter("fun NowPlayingSheetHost(").substringBefore("@Composable\nprivate fun NowPlayingElapsedTimeText")
+        assertTrue(host.contains("source.draw(canvas)"), "capture the backdrop once when a sheet opens")
+        assertTrue(host.contains("Bitmap.createBitmap("), "use a pre-captured bitmap, not a live page blur")
+        assertTrue(host.contains("val radius = with(density) { 18.dp.toPx() }"), "fixed blur radius is prepared outside drag frames")
+        assertTrue(host.contains("renderEffect = fixedBackdropBlur"), "drag layer uses a static pre-blur effect")
+        assertTrue(host.contains("alpha = 0.78f * progress"), "preblur visibility follows drag progress")
+        assertTrue(host.contains("translationY = dragOffset.value"), "sheet tracks vertical drag")
+        assertTrue(host.contains("scaleX = 1f - 0.018f * progress"), "sheet scale follows drag in graphicsLayer")
+        assertTrue(host.contains(".dragResponsiveScrim(LocalSheetDragProgress.current)"), "modal dim follows drag in draw phase")
+        assertTrue(!host.contains("progress.dp.toPx()"), "blur radius is not animated by drag")
+    }
+
+    @Test
     fun glassButtonsLayerPrismalPressGlowOnQweaGlass() {
         val button = File(
             repoRoot(),
