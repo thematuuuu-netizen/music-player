@@ -9,30 +9,31 @@ only from evidence — a phone verdict, a crash trace, a proven root
 cause — never speculation, never the agent grading its own work.
 Repeating a lesson below is a defect, not bad luck.
 
-## 2026-12-17 — Prismal press glow is flat on the small Search disc
+## 2026-12-17 — Prismal press glow was flat on the small Search disc
 - Phone verdict: Stage 3 (`4947e15`) REJECTED — the Search disc looked
   uniformly white, and dragging showed no visible moving highlight.
+  Stage 3C's user-approved `0.6 × minDimension` radius is awaiting a
+  phone verdict.
 - Proven root cause: the source shader coordinates and pointer position
   are both passed as local pixels, and drag positions reach the AGSL draw.
   The target geometry is the mismatch: `TOP_ACTION_BUTTON_DP` is 50.33dp,
   so a centered touch is at most 25.165dp from any point on the disc.
-  Prismal sets `radius = 1.5 * minDimension`; its reversed smoothstep
-  stays at full intensity through `radius * 0.5` (37.7475dp here). The
-  entire centered disc is therefore inside the shader's full-intensity
-  plateau. The uniform additive wash further brightens the disc. The
-  app also draws the glow after the QWEA0 view, while Prismal's modifier
-  draws it before `drawContent`; the phone report does not prove how much
-  this ordering difference contributes. Runtime shader availability on
-  the user's phone was not recorded, so the uniform fallback cannot be
-  ruled out as an additional factor.
-- Rule: calculate the source falloff footprint against the actual target
-  geometry before calling an exact-value port a localized glow. If the
-  requested appearance is incompatible with source values on that target,
-  stop and report the measured limit; do not guess-tune the radius or
-  remap coordinates.
-- Guard: `PrismalPressGlowTest.sourceRadiusLeavesCenteredSearchDiscEntirelyOnFullIntensityPlateau`
-  records the actual target/source inequality; keep the phone drag test
-  as the final visual acceptance check.
+  At the prior `1.5 × minDimension` radius, the reversed smoothstep stayed
+  at full intensity through 37.7475dp, covering the whole disc. The user
+  approved the only deviation for Stage 3C: `0.6 × minDimension` gives a
+  30.198dp radius, a 15.099dp full-intensity center, and a falloff band
+  that crosses the disc edge. The additive wash still brightens the disc.
+  The port's overlay is after the QWEA0 view while Prismal draws before
+  `drawContent`; the phone verdict does not establish how much ordering
+  contributes. Runtime shader availability was not recorded, so a uniform
+  fallback cannot be ruled out as an additional factor.
+- Rule: measure the source falloff against target geometry. Only make
+  radius deviations the user explicitly approves; preserve the shader,
+  alphas, spring, and other behavior, then phone-test the result before
+  applying it elsewhere.
+- Guard: `PrismalPressGlowTest.approvedRadiusCreatesFalloffAcrossCenteredSearchDisc`
+  checks the approved radius and geometry; keep the Search drag test as
+  the final visual acceptance check.
 
 ## 2026-12-18 — press glow rendered as a raw white square
 - Phone verdict: REJECTED (build `362855f`). Pressing a glass button

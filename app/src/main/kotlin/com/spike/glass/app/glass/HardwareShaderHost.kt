@@ -268,7 +268,7 @@ class HardwareShaderHost(
                 "color",
                 AndroidColor.argb((0.15f * activeProgress * 255f).roundToInt(), 255, 255, 255),
             )
-            shader.setFloatUniform("radius", minOf(widthPx, heightPx) * 1.5f)
+            shader.setFloatUniform("radius", minOf(widthPx, heightPx) * 0.6f)
             shader.setFloatUniform(
                 "position",
                 positionX.coerceIn(0f, widthPx),

@@ -12,23 +12,26 @@ class PrismalPressGlowTest {
         ?: error("repo root not found")
 
     @Test
-    fun sourceRadiusLeavesCenteredSearchDiscEntirelyOnFullIntensityPlateau() {
+    fun approvedRadiusCreatesFalloffAcrossCenteredSearchDisc() {
         val tokens = File(
             repoRoot(),
             "design/src/main/kotlin/com/spike/glass/design/tokens/DesignTokens.kt",
         ).readText()
+        val host = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/glass/HardwareShaderHost.kt",
+        ).readText()
         val diameterDp = Regex("TOP_ACTION_BUTTON_DP: Float = ([0-9.]+)f")
             .find(tokens)?.groupValues?.get(1)?.toFloat()
             ?: error("Search button diameter not found")
-        val sourceRadius = diameterDp * 1.5f
-        val shaderFullIntensityRadius = sourceRadius * 0.5f
+        val radius = diameterDp * 0.6f
+        val shaderFullIntensityRadius = radius * 0.5f
         val centeredDiscReach = diameterDp * 0.5f
 
-        // AGSL smoothstep stays at full intensity for dist <= radius * 0.5.
-        assertTrue(
-            shaderFullIntensityRadius > centeredDiscReach,
-            "source radius ${sourceRadius}dp keeps the whole centered ${diameterDp}dp disc on the plateau",
-        )
+        // Full intensity ends inside the disc; the fade band reaches beyond its edge.
+        assertTrue(host.contains("minOf(widthPx, heightPx) * 0.6f"), "use the user-approved radius")
+        assertTrue(shaderFullIntensityRadius < centeredDiscReach, "leave a visible falloff from finger to edge")
+        assertTrue(radius > centeredDiscReach, "preserve a fade band through the disc edge")
     }
 
     @Test
@@ -61,7 +64,7 @@ class PrismalPressGlowTest {
         assertTrue(shaders.contains("smoothstep(radius, radius * 0.5, dist)"), "preserve the AGSL smoothstep")
         assertTrue(host.contains("0.08f * activeProgress"), "flat additive wash alpha 0.08")
         assertTrue(host.contains("0.15f * activeProgress"), "circular highlight alpha 0.15")
-        assertTrue(host.contains("minOf(widthPx, heightPx) * 1.5f"), "radius is 1.5 times the short side")
+        assertTrue(host.contains("minOf(widthPx, heightPx) * 0.6f"), "use approved 0.6 short-side radius")
         assertTrue(button.contains("spring<Float>(0.5f, 300f, 0.001f)"), "source progress spring")
         assertTrue(button.contains("spring<Offset>(0.5f, 300f, Offset.VisibilityThreshold)"), "source position spring")
         assertTrue(button.contains("Color.White.copy(alpha = 0.25f * progress)"), "white fallback only for unavailable shader")
