@@ -1,5 +1,6 @@
 package com.spike.glass.app.ui
 
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.util.TypedValue
@@ -63,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.ColorFilter
@@ -72,7 +74,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -112,8 +117,10 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import java.util.Locale
 
 enum class SettingsSectionTab(val label: String) {
@@ -127,6 +134,13 @@ enum class SettingsSectionTab(val label: String) {
  * Persistent top-right Search & Settings `CLEAR` glass buttons with Liquidum `_BarMotion`
  * enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
  */
+private object SearchMorphAnchor {
+    var buttonWindowRect: Rect? by mutableStateOf(null)
+    var morphActive: Boolean by mutableStateOf(false)
+}
+
+private fun morphLerp(a: Float, b: Float, f: Float): Float = a + (b - a) * f
+
 @Composable
 fun TopRightPersistentChrome(
     visible: Boolean,
@@ -171,27 +185,51 @@ fun TopRightPersistentChrome(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .statusBarsPadding()
-            .padding(top = DesignTokens.SPACE_SM_MD_DP.dp, end = DesignTokens.SPACE_MD_DP.dp)
-            .graphicsLayer {
+            .padding(top = DesignTokens.SPACE_SM_MD_DP.dp, end = DesignTokens.SPACE_MD_DP.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .onGloballyPositioned { coords ->
+                    if (visible && animScale >= 0.999f) {
+                        SearchMorphAnchor.buttonWindowRect = coords.boundsInWindow()
+                    }
+                }
+                .graphicsLayer {
+                    val hideForMerge = SearchMorphAnchor.morphActive &&
+                        !reduceMotion &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    if (hideForMerge) {
+                        alpha = 0f
+                    } else {
+                        scaleX = animScale
+                        scaleY = animScale
+                        alpha = animAlpha.coerceIn(0f, 1f)
+                    }
+                },
+        ) {
+            LiquidumGlassButton(
+                icon = AppIcons.Search,
+                contentDescription = "Search",
+                enabled = visible,
+                onClick = onSearchClick,
+                pressLight = true,
+            )
+        }
+        Box(
+            modifier = Modifier.graphicsLayer {
                 scaleX = animScale
                 scaleY = animScale
                 alpha = animAlpha.coerceIn(0f, 1f)
             },
-    ) {
-        LiquidumGlassButton(
-            icon = AppIcons.Search,
-            contentDescription = "Search",
-            enabled = visible,
-            onClick = onSearchClick,
-            pressLight = true,
-        )
-        LiquidumGlassButton(
-            pressLight = true,
-            icon = AppIcons.Menu,
-            contentDescription = "Settings and navigation menu",
-            enabled = visible,
-            onClick = onMenuClick,
-        )
+        ) {
+            LiquidumGlassButton(
+                pressLight = true,
+                icon = AppIcons.Menu,
+                contentDescription = "Settings and navigation menu",
+                enabled = visible,
+                onClick = onMenuClick,
+            )
+        }
     }
 }
 
@@ -220,6 +258,8 @@ fun SearchOverlayPanel(
     onOpenPlaylist: (UserPlaylist) -> Unit,
     onToggleFavorite: (Int) -> Unit,
     onOpenSongMore: (Song) -> Unit,
+    backdropSource: View? = null,
+    reduceTransparency: Boolean = false,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val openProgress by animateFloatAsState(
@@ -238,7 +278,17 @@ fun SearchOverlayPanel(
         label = "searchFocus",
     )
 
-    val isTransitioning = (visible && fadeProgress < 0.999f) || (!visible && fadeProgress > 0.002f)
+    val useLiquidMerge = !reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val isTransitioning = (visible && (fadeProgress < 0.999f || openProgress < 0.999f)) ||
+        (!visible && (fadeProgress > 0.002f || openProgress > 0.002f))
+    val isMergeActive = useLiquidMerge && (visible || openProgress > 0.002f || fadeProgress > 0.002f)
+
+    DisposableEffect(isMergeActive) {
+        SearchMorphAnchor.morphActive = isMergeActive
+        onDispose {
+            if (isMergeActive) SearchMorphAnchor.morphActive = false
+        }
+    }
     DisposableEffect(backdrop, isTransitioning) {
         val endMotion = if (isTransitioning) backdrop?.beginAnimationMotion() else null
         onDispose { endMotion?.invoke() }
@@ -288,226 +338,393 @@ fun SearchOverlayPanel(
     val overscroll = remember(overscrollDensity) {
         SongListOverScrollState(overscrollScope, overscrollDensity)
     }
-    Column(
+    val density = LocalDensity.current
+    val densityPx = density.density
+    val isDark = LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false
+    val radiusMdPx = with(density) { DesignTokens.RADIUS_MD_DP.dp.toPx() }
+    var morphOriginX by remember { mutableStateOf(0f) }
+    var morphOriginY by remember { mutableStateOf(0f) }
+    var capsuleWindowRect by remember { mutableStateOf<Rect?>(null) }
+    var headerHeightPx by remember { mutableStateOf(0) }
+
+    val tClamped = openProgress.coerceIn(0f, 1f)
+    val capsuleTextAlpha = if (useLiquidMerge) {
+        ((tClamped - 0.38f) / 0.40f).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+    val capsuleRestAlpha = if (useLiquidMerge) {
+        ((tClamped - 0.80f) / 0.20f).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                transformOrigin = TransformOrigin(0.92f, 0.05f)
-                val s = 0.88f + 0.12f * openProgress
-                scaleX = s
-                scaleY = s
-                translationY = (1f - openProgress) * 14.dp.toPx()
-                alpha = fadeProgress.coerceIn(0f, 1f)
-            }
-            .background(bg)
-            .clickable(
-                interactionSource = searchInteractionSource,
-                indication = null,
-                enabled = visible,
-                onClick = {},
-            )
-            .statusBarsPadding()
-            .padding(top = DesignTokens.SPACE_SM_DP.dp),
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInWindow()
+                morphOriginX = pos.x
+                morphOriginY = pos.y
+            },
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        // Layer 1: background scrim & tap blocker
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = fadeProgress.coerceIn(0f, 1f)
+                }
+                .background(bg)
+                .clickable(
+                    interactionSource = searchInteractionSource,
+                    indication = null,
+                    enabled = visible,
+                    onClick = {},
+                ),
+        )
+
+        // Layer 2: results list positioned below the measured search header
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (!useLiquidMerge) {
+                        transformOrigin = TransformOrigin(0.92f, 0.05f)
+                        val s = 0.88f + 0.12f * openProgress
+                        scaleX = s
+                        scaleY = s
+                    }
+                    translationY = (1f - openProgress) * 14.dp.toPx()
+                    alpha = fadeProgress.coerceIn(0f, 1f)
+                },
+        ) {
+            Spacer(modifier = Modifier.padding(top = with(density) { headerHeightPx.toDp() }))
+            val resultChevronInk = strictIconInk(isDark)
+            CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { overscroll.setViewport(it.width, it.height) }
+                        .nestedScroll(overscroll)
+                        .clipToBounds()
+                        .graphicsLayer {
+                            translationX = overscroll.displayOffsetPx.x
+                            translationY = overscroll.displayOffsetPx.y
+                        },
+                    contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
+                ) {
+                    item(key = "sr_songs_lbl") {
+                        SearchGroupLabel(if (query.isEmpty()) "Quick Songs" else "Songs (${matchedSongs.size})", tokens)
+                    }
+                    items(matchedSongs, key = { "sr_s_${it.id}" }) { song ->
+                        OpaqueSongRow(
+                            song = song,
+                            coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                            coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                            titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                            artistText = CoverLoader.resolvedArtist(song, artistOverrides),
+                            isCurrent = loadedSongId == song.id,
+                            isPlaying = isPlaying && loadedSongId == song.id,
+                            isFavorite = song.id in favoriteSongIds,
+                            tokens = tokens,
+                            onClick = { onPlaySong(song, songs) },
+                            onToggleFavorite = { onToggleFavorite(song.id) },
+                            onMoreClick = { onOpenSongMore(song) },
+                        )
+                    }
+                    if (matchedAlbums.isNotEmpty()) {
+                        item(key = "sr_albums_lbl") {
+                            SearchGroupLabel("Albums", tokens)
+                        }
+                        items(matchedAlbums, key = { "sr_al_${it.id}" }) { album ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                    .clickable {
+                                        onOpenAlbum(album)
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                            ) {
+                                BasicText(
+                                    text = "${album.title} — ${album.artist}",
+                                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Image(
+                                    imageVector = AppIcons.ChevronRight,
+                                    contentDescription = null,
+                                    colorFilter = ColorFilter.tint(resultChevronInk),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (matchedArtists.isNotEmpty()) {
+                        item(key = "sr_artists_lbl") {
+                            SearchGroupLabel("Artists", tokens)
+                        }
+                        items(matchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                    .clickable {
+                                        onOpenArtist(artist)
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                            ) {
+                                BasicText(
+                                    text = artist.name,
+                                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Image(
+                                    imageVector = AppIcons.ChevronRight,
+                                    contentDescription = null,
+                                    colorFilter = ColorFilter.tint(resultChevronInk),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (matchedPlaylists.isNotEmpty()) {
+                        item(key = "sr_pl_lbl") {
+                            SearchGroupLabel("Playlists", tokens)
+                        }
+                        items(matchedPlaylists, key = { "sr_pl_${it.id}" }) { pl ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                    .clickable {
+                                        onOpenPlaylist(pl)
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                            ) {
+                                BasicText(
+                                    text = "${pl.name} (${pl.songIds.size})",
+                                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+
+
+
+
+
+                }
+            }
+        }
+
+        // Layer 3: true QWEA0 Liquid Merge (setPrimaryShape + setSecondaryShape smin blend, API 33+)
+        if (useLiquidMerge && capsuleRestAlpha < 0.999f) {
+            val capWin = capsuleWindowRect
+            val btnWin = SearchMorphAnchor.buttonWindowRect
+            val capLocal = capWin?.let {
+                Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+            }
+            val btnLocal = btnWin?.let {
+                Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+            }
+            val morphHeightPx = (maxOf(capLocal?.bottom ?: 0f, btnLocal?.bottom ?: 0f) + 32f * densityPx)
+                .coerceAtLeast(120f * densityPx)
+            val morphAlpha = (1f - capsuleRestAlpha).coerceIn(0f, 1f)
+            val configKey = Qwea0GlassConfigs.configKey(
+                shortSidePx = (btnLocal?.height ?: capLocal?.height ?: (48f * densityPx)),
+                isDark = isDark,
+                reduceTransparency = reduceTransparency,
+                isForeground = true,
+                isDynamic = true,
+                backdropSource = backdropSource,
+            )
+
+            AndroidView(
+                factory = { ctx ->
+                    BatterySafeLiquidGlassView(ctx).also { view ->
+                        Qwea0GlassConfigs.applyClearButton(
+                            view = view,
+                            shortSidePx = (btnLocal?.height ?: capLocal?.height ?: (48f * densityPx)),
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = true,
+                            isDynamic = true,
+                            backdropSource = backdropSource,
+                        )
+                        view.appliedConfigKey = configKey
+                    }
+                },
+                update = { view ->
+                    if (view.appliedConfigKey != configKey) {
+                        Qwea0GlassConfigs.applyClearButton(
+                            view = view,
+                            shortSidePx = (btnLocal?.height ?: capLocal?.height ?: (48f * densityPx)),
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = true,
+                            isDynamic = true,
+                            backdropSource = backdropSource,
+                        )
+                        view.appliedConfigKey = configKey
+                    }
+                    view.alpha = morphAlpha
+
+                    val cap = capLocal
+                    val btn = btnLocal
+                    if (cap != null && btn != null) {
+                        val p = openProgress
+                        val rawLeft = morphLerp(btn.left, cap.left, p)
+                        val rawRight = morphLerp(btn.right, cap.right, p)
+                        val left = rawLeft.coerceAtMost(rawRight - 2f)
+                        val right = rawRight.coerceAtLeast(left + 2f)
+                        val rawTop = morphLerp(btn.top, cap.top, p)
+                        val rawBottom = morphLerp(btn.bottom, cap.bottom, p)
+                        val bottom = rawBottom.coerceAtLeast(rawTop + 2f)
+                        val btnRadius = minOf(btn.width, btn.height) / 2f
+                        val capRadius = minOf(cap.height / 2f, radiusMdPx)
+                        val primaryCorner = morphLerp(btnRadius, capRadius, tClamped)
+
+                        view.setPrimaryShape(RectF(left, rawTop, right, bottom), primaryCorner)
+
+                        if (tClamped > 0.005f && tClamped < 0.995f) {
+                            val btnCx = (btn.left + btn.right) / 2f
+                            val btnCy = (btn.top + btn.bottom) / 2f
+                            val secCx = morphLerp(btnCx, cap.right - btnRadius, (tClamped * 0.45f).coerceIn(0f, 1f))
+                            val secHalf = btnRadius * (1f - tClamped * 0.72f).coerceAtLeast(0.08f)
+                            val smoothingPx = (sin(tClamped * PI.toFloat()) * 28f * densityPx).coerceIn(0f, 200f)
+                            view.setSecondaryShape(
+                                rect = RectF(secCx - secHalf, btnCy - secHalf, secCx + secHalf, btnCy + secHalf),
+                                cornerRadiusPx = 999f,
+                                smoothing = smoothingPx,
+                            )
+                        } else {
+                            view.setSecondaryShape(null, 999f, 0f)
+                        }
+                    } else if (cap != null) {
+                        val capRadius = minOf(cap.height / 2f, radiusMdPx)
+                        view.setPrimaryShape(RectF(cap.left, cap.top, cap.right, cap.bottom), capRadius)
+                        view.setSecondaryShape(null, 999f, 0f)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 0.dp)
+                    .height(with(density) { morphHeightPx.toDp() }),
+            )
+        }
+
+        // Layer 4: unscaled search bar header (exact focus, query, clear, Done behavior)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp)
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(1f, 0.5f)
-                    scaleX = focusScale
-                },
+                .onSizeChanged { headerHeightPx = it.height }
+                .statusBarsPadding()
+                .padding(top = DesignTokens.SPACE_SM_DP.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                    .clip(RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
-                    .background(surface)
-                    .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
-                    .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
-            ) {
-                val iconInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
-                Image(
-                    imageVector = AppIcons.Search,
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(iconInk),
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
-                BasicTextField(
-                    state = queryState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                    cursorBrush = SolidColor(accent),
-                    decorator = TextFieldDecorator { inner ->
-                        Box(modifier = Modifier.padding(vertical = 10.dp)) {
-                            if (queryState.text.isEmpty()) {
-                                BasicText(
-                                    text = "Search songs, albums, artists...",
-                                    style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 16.sp),
-                                )
-                            }
-                            inner()
+                    .fillMaxWidth()
+                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp)
+                    .graphicsLayer {
+                        if (!useLiquidMerge) {
+                            transformOrigin = TransformOrigin(1f, 0.5f)
+                            scaleX = focusScale
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                )
-                if (query.isNotEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clip(CircleShape)
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = "Clear search"
-                            }
-                            .clickable { queryState.clearText() },
-                    ) {
-                        Image(
-                            imageVector = AppIcons.Close,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(iconInk),
-                            modifier = Modifier.size(16.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                        .onGloballyPositioned { coords ->
+                            capsuleWindowRect = coords.boundsInWindow()
+                        }
+                        .clip(RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
+                        .background(surface.copy(alpha = surface.alpha * capsuleRestAlpha))
+                        .border(
+                            1.dp,
+                            divider.copy(alpha = divider.alpha * capsuleRestAlpha),
+                            RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp),
                         )
+                        .graphicsLayer { alpha = capsuleTextAlpha }
+                        .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
+                ) {
+                    val iconInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
+                    Image(
+                        imageVector = AppIcons.Search,
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(iconInk),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
+                    BasicTextField(
+                        state = queryState,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        textStyle = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                        cursorBrush = SolidColor(accent),
+                        decorator = TextFieldDecorator { inner ->
+                            Box(modifier = Modifier.padding(vertical = 10.dp)) {
+                                if (queryState.text.isEmpty()) {
+                                    BasicText(
+                                        text = "Search songs, albums, artists...",
+                                        style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 16.sp),
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (query.isNotEmpty()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                .clip(CircleShape)
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "Clear search"
+                                }
+                                .clickable { queryState.clearText() },
+                        ) {
+                            Image(
+                                imageVector = AppIcons.Close,
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(iconInk),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
-            }
-            Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
-            PrimaryActionPill(
-                label = "Done",
-                container = surface,
-                contentColor = accent,
-                onClick = onDismiss,
-            )
-        }
-
-        val resultChevronInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
-        CompositionLocalProvider(LocalOverscrollFactory provides null) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { overscroll.setViewport(it.width, it.height) }
-                    .nestedScroll(overscroll)
-                    .clipToBounds()
-                    .graphicsLayer {
-                        translationX = overscroll.displayOffsetPx.x
-                        translationY = overscroll.displayOffsetPx.y
+                Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        alpha = capsuleTextAlpha
+                        if (useLiquidMerge) {
+                            transformOrigin = TransformOrigin(1f, 0.5f)
+                            scaleX = focusScale
+                        }
                     },
-                contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
-            ) {
-                item(key = "sr_songs_lbl") {
-                    SearchGroupLabel(if (query.isEmpty()) "Quick Songs" else "Songs (${matchedSongs.size})", tokens)
-                }
-                items(matchedSongs, key = { "sr_s_${it.id}" }) { song ->
-                    OpaqueSongRow(
-                        song = song,
-                        coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
-                        coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
-                        titleText = CoverLoader.resolvedTitle(song, titleOverrides),
-                        artistText = CoverLoader.resolvedArtist(song, artistOverrides),
-                        isCurrent = loadedSongId == song.id,
-                        isPlaying = isPlaying && loadedSongId == song.id,
-                        isFavorite = song.id in favoriteSongIds,
-                        tokens = tokens,
-                        onClick = { onPlaySong(song, songs) },
-                        onToggleFavorite = { onToggleFavorite(song.id) },
-                        onMoreClick = { onOpenSongMore(song) },
+                ) {
+                    PrimaryActionPill(
+                        label = "Done",
+                        container = surface,
+                        contentColor = accent,
+                        onClick = onDismiss,
                     )
                 }
-                if (matchedAlbums.isNotEmpty()) {
-                    item(key = "sr_albums_lbl") {
-                        SearchGroupLabel("Albums", tokens)
-                    }
-                    items(matchedAlbums, key = { "sr_al_${it.id}" }) { album ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                .clickable {
-                                    onOpenAlbum(album)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                        ) {
-                            BasicText(
-                                text = "${album.title} — ${album.artist}",
-                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Image(
-                                imageVector = AppIcons.ChevronRight,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(resultChevronInk),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-                if (matchedArtists.isNotEmpty()) {
-                    item(key = "sr_artists_lbl") {
-                        SearchGroupLabel("Artists", tokens)
-                    }
-                    items(matchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                .clickable {
-                                    onOpenArtist(artist)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                        ) {
-                            BasicText(
-                                text = artist.name,
-                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Image(
-                                imageVector = AppIcons.ChevronRight,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(resultChevronInk),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-                if (matchedPlaylists.isNotEmpty()) {
-                    item(key = "sr_pl_lbl") {
-                        SearchGroupLabel("Playlists", tokens)
-                    }
-                    items(matchedPlaylists, key = { "sr_pl_${it.id}" }) { pl ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                .clickable {
-                                    onOpenPlaylist(pl)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                        ) {
-                            BasicText(
-                                text = "${pl.name} (${pl.songIds.size})",
-                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-
-
-
-
-
             }
         }
     }
