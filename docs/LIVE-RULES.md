@@ -197,3 +197,21 @@ material: glass stays QWEA0, icons stay the app's own.
 - Wholesale deletion of design skills, skill provenance, or the
   categorised skill tree. Sessions read only their phase slice;
   provenance exists because unverified skill claims broke trust once.
+
+## Lesson loop — the repo is the agent's memory (added 2026-12-18)
+
+The coding agent has no memory between sessions; this repo is its
+memory. Binding on every session, every round:
+
+1. Before any code, read `docs/agent-skills/LESSONS-SKILL.md` on your
+   working branch if it exists. Its lessons are proven failures from
+   the user's phone verdicts; repeating one is a defect, not bad luck.
+2. As the final step of every round, create or update that file with
+   this round's lessons and commit/push it with the round's work.
+   One short entry per lesson: date, the user's phone verdict, the
+   proven root cause, the rule that prevents a repeat, and the
+   guard/test that enforces it.
+3. Lessons come only from evidence — a phone verdict, a crash trace,
+   a proven root cause. Never from speculation, and never the agent
+   grading its own work. A lesson a later verdict overturns is
+   corrected in place, not duplicated.
