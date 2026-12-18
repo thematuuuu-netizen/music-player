@@ -33,7 +33,7 @@ class SelectionLensContractTest {
         assertTrue(dock.contains("backdropSource = hosts.rootGlass"), "lens must sample the capsule")
         val lensCall = dock
             .substringAfter("Qwea0GlassConfigs.applySelectionLens(")
-            .substringBefore("\n                                )")
+            .substringBefore(")\n                            droplet.visibility")
         assertTrue(lensCall.contains("hosts.rootGlass"), "selection lens source = rootGlass (L2+L3)")
         assertTrue(!lensCall.contains("hosts.contentView"), "must not sample the old transparent-icon source")
         assertTrue(!lensCall.contains("backdrop?.backdropView"), "must never sample L1 (the page)")
@@ -89,115 +89,6 @@ class SelectionLensContractTest {
         // Follow-the-finger + lift + radius mechanics untouched (§6: "keep exactly as they are").
         assertTrue(dock.contains("tabPhysics.lensRectDp"), "lens rect from the approved physics")
         assertTrue(dock.contains("tabPhysics.liftProgress"), "lift from the approved physics")
-        assertTrue(dock.contains("maxOf(1f - lift, (lift * 4f).coerceIn(0f, 1f))"), "resting and lifted Liquidum selection fades stay represented in clear QWEA0 glass")
-        assertTrue(dock.contains("lensRectDp"), "same liquidum geometry drives resting and lifted lens")
-        assertTrue(dock.contains("tabPhysics.isActive"), "lens redraws only while physics moves")
-        assertTrue(dock.contains("droplet.appliedConfigKey != lensConfigKey"), "stable QWEA config is gated across motion frames")
-        assertTrue(!dock.contains("Resting indicator pill"), "no flat gray pill at rest")
-        assertTrue(!dock.contains("pillFill"), "selected resting state must not be a tinted oval")
-    }
-
-    @Test
-    fun lensUsesTwoPassParentSourceAndPrecomposedIconContent() {
-        val dock = dock()
-        val qwea = qwea0()
-        assertTrue(dock.contains("TabBarHostViews(rootGlass, contentCompose, droplet)"))
-        assertTrue(dock.contains("backdropSource = hosts.rootGlass"), "lens pass samples the rendered bar and icons")
-        assertTrue(dock.contains("TabBarCrispContent(tabContentState.value)"), "icons are composed in one shared host")
-        assertTrue(!dock.contains("contentView.invalidate()"), "do not repaint the icon atlas per lens frame")
-        assertTrue(!qwea.contains("setCustomBackdropCapture("), "custom capture is not installed on the GPU glass path")
-    }
-
-    @Test
-    fun searchUsesReversibleQweaLiquidMergeFromMeasuredSearchButton() {
-        val chrome = File(
-            repoRoot(),
-            "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt",
-        ).readText()
-        val activity = File(repoRoot(), "app/src/main/kotlin/com/spike/glass/app/MainActivity.kt").readText()
-        val button = File(
-            repoRoot(),
-            "app/src/main/kotlin/com/spike/glass/app/glass/LiquidumGlassButton.kt",
-        ).readText()
-        assertTrue(chrome.contains("onSearchBoundsChanged"), "capture the actual source button bounds")
-        assertTrue(chrome.contains("onPressedChanged = { searchPressed = it }"), "track the search-button press")
-        assertTrue(chrome.contains("(79f / 62f) / nativePressScale"), "Liquidum search press target 79/62, compensated for shared press swell")
-        assertTrue(chrome.contains("spring(dampingRatio = 0.8f, stiffness = 438.6f)"), "Liquidum search-press spring")
-        assertTrue(button.contains("currentOnPressedChanged(true)") && button.contains("currentOnPressedChanged(false)"), "button reports down/up without changing other controls")
-        assertTrue(chrome.contains("searchOriginBoundsWindow"), "morph origin comes from the tapped top search button")
-        assertTrue(chrome.contains("targetValue = if (visible) 1f else 0f"), "same spring reverses on close")
-        assertTrue(chrome.contains("spring(dampingRatio = 0.78f, stiffness = 438.6f)"), "Liquidum minimize.dart:53-59 searchOpen spring")
-        assertTrue(chrome.contains("glass.setSecondaryShape(morph"), "QWEA0 smooth-min second shape drives the merge")
-        assertTrue(chrome.contains("glass.setSecondaryShape(null)"), "drop the secondary shape at rest")
-        val searchHeader = chrome.substringAfter("val searchInteractionSource").substringBefore("val resultChevronInk")
-        assertTrue(!searchHeader.contains(".background(surface)"), "the search field lets QWEA0 glass remain visible")
-        assertTrue(searchHeader.contains("glass.appliedShapeKey != shapeKey"), "steady/text recompositions do not reapply QWEA shapes")
-        assertTrue(chrome.contains("LiquidGlassView.kt:1111-15"), "QWEA0 secondary-shape source is cited")
-        assertTrue(activity.contains("searchOriginBoundsWindow = state.searchOriginBoundsWindow"), "pass source geometry from chrome to panel")
-    }
-
-    @Test
-    fun miniPlayerCapsuleGlowAndActionsUseSharedPressPhysicsWithoutGlassCaptures() {
-        val dock = File(
-            repoRoot(),
-            "app/src/main/kotlin/com/spike/glass/app/glass/FloatingGlassDock.kt",
-        ).readText()
-        val mini = dock.substringAfter("// 1. Mini-Player Capsule").substringBefore("// 2. Stationary Floating")
-        assertTrue(mini.contains("drawWithContent"), "mini-player capsule glow is draw-phase only")
-        assertTrue(mini.contains("Color.White.copy(alpha = 0.08f * progress)"), "mini-player Prismal flat wash")
-        assertTrue(mini.contains("Color.White.copy(alpha = 0.15f * progress)"), "mini-player Prismal radial glow")
-        assertTrue(mini.contains("radius = size.minDimension * 1.5f"), "Prismal glow radius")
-        assertTrue(mini.contains("LiquidumPressIconButton("), "mini-player actions receive shared press transforms")
-        assertTrue(mini.split("BatterySafeLiquidGlassView(ctx)").size - 1 == 1, "one capsule glass remains; no per-action glass view is added")
-    }
-
-    @Test
-    fun draggableSheetsUseOneStaticBlurSnapshotAndDrawLayerProgress() {
-        val screen = File(
-            repoRoot(),
-            "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt",
-        ).readText()
-        val host = screen.substringAfter("fun NowPlayingSheetHost(").substringBefore("@Composable\nprivate fun NowPlayingElapsedTimeText")
-        assertTrue(host.contains("source.draw(canvas)"), "capture the backdrop once when a sheet opens")
-        assertTrue(host.contains("Bitmap.createBitmap("), "use a pre-captured bitmap, not a live page blur")
-        assertTrue(host.contains("val radius = with(density) { 18.dp.toPx() }"), "fixed blur radius is prepared outside drag frames")
-        assertTrue(host.contains("renderEffect = fixedBackdropBlur"), "drag layer uses a static pre-blur effect")
-        assertTrue(host.contains("alpha = 0.78f * progress"), "preblur visibility follows drag progress")
-        assertTrue(host.contains("dragOffsetPx = totalY.coerceIn("), "sheet records clamped vertical drag progress")
-        assertTrue(host.contains("translationY = dragOffsetPx"), "sheet layer follows the tracked vertical drag")
-        assertTrue(host.contains("scaleX = 1f - 0.018f * progress"), "sheet scale follows drag in graphicsLayer")
-        assertTrue(screen.contains(".dragResponsiveScrim(LocalSheetDragProgress.current)"), "modal dim follows drag in draw phase")
-        assertTrue(!host.contains("progress.dp.toPx()"), "blur radius is not animated by drag")
-    }
-
-    @Test
-    fun glassButtonsLayerPrismalPressGlowOnQweaGlass() {
-        val button = File(
-            repoRoot(),
-            "app/src/main/kotlin/com/spike/glass/app/glass/LiquidumGlassButton.kt",
-        ).readText()
-        assertTrue(button.contains("spring(dampingRatio = 0.5f, stiffness = 300f)"), "Prismal press spring")
-        assertTrue(button.contains("Color.White.copy(alpha = 0.08f * progress)"), "Prismal flat wash")
-        assertTrue(button.contains("Color.White.copy(alpha = 0.15f * progress)"), "Prismal radial highlight")
-        assertTrue(button.contains("radius = size.minDimension * 1.5f"), "Prismal highlight radius")
-        assertTrue(button.contains("glowCenter = change.position"), "highlight follows the finger")
-        assertTrue(button.contains("Qwea0GlassConfigs.applyClearButton("), "QWEA0 remains the button material")
-    }
-
-    @Test
-    fun pressTransformsInvalidateLayersWithoutFrameRecomposition() {
-        val button = File(
-            repoRoot(),
-            "app/src/main/kotlin/com/spike/glass/app/glass/LiquidumGlassButton.kt",
-        ).readText()
-        assertTrue(button.contains("private class PressTransformFrame"))
-        assertTrue(button.contains("mutableFloatStateOf"))
-        assertTrue(button.contains("transformFrame.update(pressPhysics)"))
-        assertTrue(button.contains(".liquidumPressLayer(transformFrame"))
-        assertTrue(button.contains("scaleX = 1f + (frame.scaleX - 1f) * factor"), "horizontal scale uses its own physics axis")
-        assertTrue(button.contains("scaleY = 1f + (frame.scaleY - 1f) * factor"), "vertical scale uses its own physics axis")
-        assertTrue(!button.contains("scaleY = 1f + (frame.scaleX - 1f) * factor"), "do not alias vertical scale to horizontal")
-        assertTrue(!button.contains("animTick++"), "frame ticker must not invalidate composition")
-        assertTrue(!button.contains("val sceneRead = backdrop?.sceneDrawTick"), "press motion must not force scene-driven recomposition")
+        assertTrue(dock.contains("droplet.alpha = (lift * 4f)"), "kMaterialFade 4x lift (lens_material.glsl:44)")
     }
 }

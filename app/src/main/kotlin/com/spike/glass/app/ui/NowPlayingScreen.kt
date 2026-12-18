@@ -1,13 +1,10 @@
 package com.spike.glass.app.ui
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader as AndroidShader
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -52,14 +49,10 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,7 +62,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -77,15 +69,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -127,21 +116,8 @@ import com.spike.glass.design.tokens.ArtworkScrimTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
-import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
-
-private val ZeroSheetDragProgress = object : State<Float> {
-    override val value: Float = 0f
-}
-private val LocalSheetDragProgress = compositionLocalOf<State<Float>> { ZeroSheetDragProgress }
-
-/** Draw a fixed modal scrim whose additional dim follows the shared drag state in draw phase. */
-private fun Modifier.dragResponsiveScrim(progress: State<Float>): Modifier = drawBehind {
-    val scrim = Color(ArtworkScrimTokens.MODAL_DIM_ARGB)
-    val alpha = (scrim.alpha * (1f + 0.35f * progress.value.coerceIn(0f, 1f))).coerceIn(0f, 1f)
-    drawRect(scrim.copy(alpha = alpha))
-}
 
 /**
  * Pause-gradient ease duration (`§4`). The prompt mandates an ease but states no duration —
@@ -968,197 +944,47 @@ fun NowPlayingSheetHost(
     onSwitchSheet: (NowPlayingSheet) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val backdropView = LocalGlassBackdrop.current?.backdropView
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
-    var settling by remember { mutableStateOf(false) }
-    var settleTargetPx by remember { mutableFloatStateOf(0f) }
-    var dismissAfterSettle by remember { mutableStateOf(false) }
-    var settleSequence by remember { mutableIntStateOf(0) }
-    var containerHeightPx by remember { mutableIntStateOf(1) }
-    val dragProgress = remember {
-        derivedStateOf {
-            (abs(dragOffsetPx) / containerHeightPx.coerceAtLeast(1)).coerceIn(0f, 1f)
-        }
-    }
-    val snapshotState = remember(backdropView, activeSheet) { mutableStateOf<Bitmap?>(null) }
-    val density = LocalDensity.current
-    val reduceTransparency = LocalGlassThemeEnv.current?.reduceTransparency ?: false
-    val reduceMotion = LocalGlassThemeEnv.current?.reduceMotion ?: false
-    val fixedBackdropBlur = remember(density, reduceTransparency) {
-        if (Build.VERSION.SDK_INT >= 31 && !reduceTransparency) {
-            val radius = with(density) { 18.dp.toPx() }
-            AndroidRenderEffect.createBlurEffect(radius, radius, AndroidShader.TileMode.CLAMP)
-                .asComposeRenderEffect()
-        } else null
-    }
-
-    LaunchedEffect(activeSheet) {
-        dragOffsetPx = 0f
-        settling = false
-    }
-    LaunchedEffect(settleSequence, activeSheet) {
-        if (!settling) return@LaunchedEffect
-        val shouldDismiss = dismissAfterSettle
-        if (reduceMotion) {
-            dragOffsetPx = settleTargetPx
-        } else {
-            animate(
-                initialValue = dragOffsetPx,
-                targetValue = settleTargetPx,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
-            ) { value, _ -> dragOffsetPx = value }
-        }
-        settling = false
-        if (shouldDismiss) onDismiss()
-    }
-    LaunchedEffect(backdropView, activeSheet) {
-        snapshotState.value = null
-        val source = backdropView ?: return@LaunchedEffect
-        if (activeSheet == NowPlayingSheet.NONE) return@LaunchedEffect
-        withFrameNanos { }
-        val sourceWidth = source.width
-        val sourceHeight = source.height
-        if (sourceWidth <= 0 || sourceHeight <= 0) return@LaunchedEffect
-        val downsample = min(1f, 720f / sourceWidth.toFloat())
-        val bitmap = runCatching {
-            Bitmap.createBitmap(
-                (sourceWidth * downsample).toInt().coerceAtLeast(1),
-                (sourceHeight * downsample).toInt().coerceAtLeast(1),
-                Bitmap.Config.ARGB_8888,
-            ).also { target ->
-                val canvas = Canvas(target)
-                canvas.scale(target.width / sourceWidth.toFloat(), target.height / sourceHeight.toFloat())
-                source.draw(canvas)
-            }
-        }.getOrNull()
-        snapshotState.value = bitmap
-    }
-    DisposableEffect(snapshotState) {
-        onDispose {
-            snapshotState.value?.let { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { containerHeightPx = it.height.coerceAtLeast(1) }
-            .pointerInput(activeSheet) {
-                if (activeSheet == NowPlayingSheet.NONE) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    settling = false
-                    settleSequence++
-                    var totalY = 0f
-                    var totalX = 0f
-                    var dragging = false
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Final)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            if (dragging) {
-                                val height = size.height.toFloat().coerceAtLeast(1f)
-                                dismissAfterSettle = totalY > height * 0.24f
-                                settleTargetPx = if (dismissAfterSettle) height * 1.1f else 0f
-                                settling = true
-                                settleSequence++
-                            }
-                            break
-                        }
-                        if (change.isConsumed && !dragging) break
-                        val delta = change.positionChange()
-                        totalY += delta.y
-                        totalX += delta.x
-                        if (!dragging && abs(totalX) > viewConfiguration.touchSlop && abs(totalX) > abs(totalY)) break
-                        if (!dragging && abs(totalY) > viewConfiguration.touchSlop) {
-                            if (change.isConsumed) break
-                            dragging = true
-                        }
-                        if (dragging) {
-                            val height = size.height.toFloat().coerceAtLeast(1f)
-                            dragOffsetPx = totalY.coerceIn(-height * 0.12f, height * 0.72f)
-                            change.consume()
-                        }
-                    }
-                }
+    when (activeSheet) {
+        NowPlayingSheet.NONE -> Unit
+        NowPlayingSheet.QUEUE -> NowPlayingQueueSheet(
+            player = player,
+            coverOverrides = settings.songCoverOverrides,
+            tokens = tokens,
+            onDismiss = onDismiss,
+        )
+        NowPlayingSheet.SLEEP_TIMER -> NowPlayingSleepSheet(
+            player = player,
+            tokens = tokens,
+            onDismiss = onDismiss,
+        )
+        NowPlayingSheet.LYRICS_OPTIONS -> LyricsOptionsSheet(
+            fontScale = settings.lyricsFontScale,
+            animStyleId = settings.lyricsAnimStyleId,
+            tokens = tokens,
+            onSetFontScale = onSetLyricsFontScale,
+            onSetAnimStyle = onSetLyricsAnimStyle,
+            onDismiss = onDismiss,
+        )
+        NowPlayingSheet.AUDIO_SETTINGS -> NowPlayingMusicSettingsSheet(
+            song = currentSong,
+            queueCount = player.queue.size,
+            settings = settings,
+            tokens = tokens,
+            onSetSpeed = onSetSpeed,
+            onSetPitch = onSetPitch,
+            onSetEqEnabled = onSetEqEnabled,
+            onSetEqBands = onSetEqBands,
+            onSaveSongTags = onSaveSongTags,
+            onResetSongTags = onResetSongTags,
+            onOpenChangeCover = { song ->
+                onDismiss()
+                onOpenChangeCover(song)
             },
-    ) {
-        snapshotState.value?.let { bitmap ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val progress = dragProgress.value
-                        alpha = 0.78f * progress
-                        scaleX = 1f + 0.035f * progress
-                        scaleY = 1f + 0.035f * progress
-                    },
-            ) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { renderEffect = fixedBackdropBlur },
-                )
-            }
-        }
-        CompositionLocalProvider(LocalSheetDragProgress provides dragProgress) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val progress = dragProgress.value
-                        translationY = dragOffsetPx
-                        scaleX = 1f - 0.018f * progress
-                        scaleY = 1f - 0.018f * progress
-                    },
-            ) {
-                when (activeSheet) {
-                    NowPlayingSheet.NONE -> Unit
-                    NowPlayingSheet.QUEUE -> NowPlayingQueueSheet(
-                        player = player,
-                        coverOverrides = settings.songCoverOverrides,
-                        tokens = tokens,
-                        onDismiss = onDismiss,
-                    )
-                    NowPlayingSheet.SLEEP_TIMER -> NowPlayingSleepSheet(
-                        player = player,
-                        tokens = tokens,
-                        onDismiss = onDismiss,
-                    )
-                    NowPlayingSheet.LYRICS_OPTIONS -> LyricsOptionsSheet(
-                        fontScale = settings.lyricsFontScale,
-                        animStyleId = settings.lyricsAnimStyleId,
-                        tokens = tokens,
-                        onSetFontScale = onSetLyricsFontScale,
-                        onSetAnimStyle = onSetLyricsAnimStyle,
-                        onDismiss = onDismiss,
-                    )
-                    NowPlayingSheet.AUDIO_SETTINGS -> NowPlayingMusicSettingsSheet(
-                        song = currentSong,
-                        queueCount = player.queue.size,
-                        settings = settings,
-                        tokens = tokens,
-                        onSetSpeed = onSetSpeed,
-                        onSetPitch = onSetPitch,
-                        onSetEqEnabled = onSetEqEnabled,
-                        onSetEqBands = onSetEqBands,
-                        onSaveSongTags = onSaveSongTags,
-                        onResetSongTags = onResetSongTags,
-                        onOpenChangeCover = { song ->
-                            onDismiss()
-                            onOpenChangeCover(song)
-                        },
-                        onOpenQueue = { onSwitchSheet(NowPlayingSheet.QUEUE) },
-                        onOpenSleepTimer = { onSwitchSheet(NowPlayingSheet.SLEEP_TIMER) },
-                        onOpenLyricsOptions = { onSwitchSheet(NowPlayingSheet.LYRICS_OPTIONS) },
-                        onDismiss = onDismiss,
-                    )
-                }
-            }
-        }
+            onOpenQueue = { onSwitchSheet(NowPlayingSheet.QUEUE) },
+            onOpenSleepTimer = { onSwitchSheet(NowPlayingSheet.SLEEP_TIMER) },
+            onOpenLyricsOptions = { onSwitchSheet(NowPlayingSheet.LYRICS_OPTIONS) },
+            onDismiss = onDismiss,
+        )
     }
 }
 
@@ -1286,7 +1112,7 @@ private fun NowPlayingQueueSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .dragResponsiveScrim(LocalSheetDragProgress.current)
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
             .clickable(onClick = onDismiss),
     ) {
         Column(
@@ -1408,7 +1234,7 @@ private fun NowPlayingSleepSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .dragResponsiveScrim(LocalSheetDragProgress.current)
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
             .clickable(onClick = onDismiss),
     ) {
         Column(
@@ -1504,7 +1330,7 @@ private fun LyricsOptionsSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .dragResponsiveScrim(LocalSheetDragProgress.current)
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
             .clickable(onClick = onDismiss),
     ) {
         Column(
@@ -1601,7 +1427,7 @@ private fun NowPlayingMusicSettingsSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .dragResponsiveScrim(LocalSheetDragProgress.current)
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
             .clickable(onClick = onDismiss),
     ) {
         Column(
@@ -1805,7 +1631,7 @@ fun NowPlayingAudioSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .dragResponsiveScrim(LocalSheetDragProgress.current)
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
             .clickable(onClick = onDismiss),
     ) {
         Column(

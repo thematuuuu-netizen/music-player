@@ -1,6 +1,5 @@
 package com.spike.glass.app.ui
 
-import android.graphics.RectF
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -53,15 +52,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -122,21 +118,9 @@ fun TopRightPersistentChrome(
     reduceMotion: Boolean,
     onSearchClick: () -> Unit,
     onMenuClick: () -> Unit,
-    onSearchBoundsChanged: (Rect) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val backdrop = LocalGlassBackdrop.current
-    // Liquidum minimize.dart:64-70,235-239 targets 79/62 on finger-down; compensate for the
-    // shared GlassPressPhysics base swell so the search control's total axis scale lands exactly there.
-    var searchPressed by remember { mutableStateOf(false) }
-    val searchButtonSide = DesignTokens.TOP_ACTION_BUTTON_DP
-    val pressLargeness = ((searchButtonSide - 44f) / 116f).coerceIn(0f, 1f)
-    val nativePressScale = (searchButtonSide + 16f - 12f * pressLargeness) / searchButtonSide
-    val searchPressCorrection = animateFloatAsState(
-        targetValue = if (searchPressed) (79f / 62f) / nativePressScale else 1f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.8f, stiffness = 438.6f),
-        label = "searchPressScale",
-    )
     val targetScale = if (visible) 1f else 0.5f
     val targetAlpha = if (visible) 1f else 0f
 
@@ -184,13 +168,6 @@ fun TopRightPersistentChrome(
             contentDescription = "Search",
             enabled = visible,
             onClick = onSearchClick,
-            onPressedChanged = { searchPressed = it },
-            modifier = Modifier
-                .graphicsLayer {
-                    scaleX = searchPressCorrection.value
-                    scaleY = searchPressCorrection.value
-                }
-                .onGloballyPositioned { onSearchBoundsChanged(it.boundsInWindow()) },
         )
         LiquidumGlassButton(
             icon = AppIcons.Menu,
@@ -204,7 +181,6 @@ fun TopRightPersistentChrome(
 @Composable
 fun SearchOverlayPanel(
     visible: Boolean,
-    searchOriginBoundsWindow: Rect?,
     queryState: TextFieldState,
     listState: LazyListState,
     reduceMotion: Boolean,
@@ -229,9 +205,6 @@ fun SearchOverlayPanel(
     onOpenSongMore: (Song) -> Unit,
 ) {
     val backdrop = LocalGlassBackdrop.current
-    val searchThemeEnv = LocalGlassThemeEnv.current
-    val searchIsDark = searchThemeEnv?.appearanceSnapshot?.isDark ?: false
-    val searchReduceTransparency = searchThemeEnv?.reduceTransparency ?: false
     val openProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 438.6f),
@@ -293,18 +266,6 @@ fun SearchOverlayPanel(
     }
 
     val searchInteractionSource = remember { MutableInteractionSource() }
-    var searchGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
-    var searchHeaderBoundsWindow by remember { mutableStateOf<Rect?>(null) }
-    var searchFieldBoundsWindow by remember { mutableStateOf<Rect?>(null) }
-
-    DisposableEffect(backdrop, searchGlassView) {
-        val view = searchGlassView
-        if (backdrop != null && view != null) backdrop.registerGlassView(view)
-        onDispose {
-            if (backdrop != null && view != null) backdrop.unregisterGlassView(view)
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -326,104 +287,23 @@ fun SearchOverlayPanel(
             .statusBarsPadding()
             .padding(top = DesignTokens.SPACE_SM_DP.dp),
     ) {
-        Box(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { searchHeaderBoundsWindow = it.boundsInWindow() },
-        ) {
-            AndroidView(
-                factory = { ctx -> BatterySafeLiquidGlassView(ctx).also { searchGlassView = it } },
-                update = { glass ->
-                    searchGlassView = glass
-                    val host = searchHeaderBoundsWindow
-                    val field = searchFieldBoundsWindow
-                    if (host != null && field != null && host.height > 0f) {
-                        val scale = (0.88f + 0.12f * openProgress).coerceAtLeast(0.01f)
-                        fun localRect(bounds: Rect): RectF = RectF(
-                            (bounds.left - host.left) / scale,
-                            (bounds.top - host.top) / scale,
-                            (bounds.right - host.left) / scale,
-                            (bounds.bottom - host.top) / scale,
-                        )
-                        val target = localRect(field)
-                        val source = searchOriginBoundsWindow?.let(::localRect) ?: RectF(
-                            target.right - target.height(),
-                            target.top,
-                            target.right,
-                            target.bottom,
-                        )
-                        // Liquidum minimize.dart:53-59 uses searchOpen response 0.3 / damping 0.78.
-                        // QWEA0 setSecondaryShape() routes blendK to the GPU smin (LiquidGlassView.kt:1111-15,1579; GlassLensRenderer.kt:97-108).
-                        val moving = abs(openProgress - (if (visible) 1f else 0f)) > 0.002f
-                        val config = Qwea0GlassConfigs.configKey(
-                            shortSidePx = (host.height / scale).coerceAtLeast(32f),
-                            isDark = searchIsDark,
-                            reduceTransparency = searchReduceTransparency,
-                            isForeground = backdrop?.isForeground ?: true,
-                            isDynamic = backdrop?.isDynamicActive ?: false,
-                            backdropSource = backdrop?.backdropView,
-                        )
-                        if (glass.appliedConfigKey != config) {
-                            glass.appliedConfigKey = config
-                            Qwea0GlassConfigs.applyClearButton(
-                                view = glass,
-                                shortSidePx = (host.height / scale).coerceAtLeast(32f),
-                                isDark = searchIsDark,
-                                reduceTransparency = searchReduceTransparency,
-                                isForeground = backdrop?.isForeground ?: true,
-                                isDynamic = backdrop?.isDynamicActive ?: false,
-                                backdropSource = backdrop?.backdropView,
-                            )
-                        }
-                        var shapeKey = config
-                        shapeKey = shapeKey * 31 + source.left.toBits()
-                        shapeKey = shapeKey * 31 + source.top.toBits()
-                        shapeKey = shapeKey * 31 + source.right.toBits()
-                        shapeKey = shapeKey * 31 + source.bottom.toBits()
-                        shapeKey = shapeKey * 31 + target.left.toBits()
-                        shapeKey = shapeKey * 31 + target.top.toBits()
-                        shapeKey = shapeKey * 31 + target.right.toBits()
-                        shapeKey = shapeKey * 31 + target.bottom.toBits()
-                        shapeKey = shapeKey * 31 + (if (moving) openProgress.toBits() else 0)
-                        if (glass.appliedShapeKey != shapeKey) {
-                            if (moving) {
-                                val p = openProgress.coerceIn(0f, 1f)
-                                val morph = RectF(
-                                    source.left + (target.left - source.left) * p,
-                                    source.top + (target.top - source.top) * p,
-                                    source.right + (target.right - source.right) * p,
-                                    source.bottom + (target.bottom - source.bottom) * p,
-                                )
-                                glass.setPrimaryShape(source, source.height() * 0.5f)
-                                glass.setSecondaryShape(morph, morph.height() * 0.5f, 48f)
-                            } else {
-                                val settled = if (visible) target else source
-                                glass.setPrimaryShape(settled, settled.height() * 0.5f)
-                                glass.setSecondaryShape(null)
-                            }
-                            glass.appliedShapeKey = shapeKey
-                        }
-                    }
+                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(1f, 0.5f)
+                    scaleX = focusScale
                 },
-                modifier = Modifier.matchParentSize(),
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(1f, 0.5f)
-                        scaleX = focusScale
-                    },
-            ) {
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
                     .clip(RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
-                    .onGloballyPositioned { searchFieldBoundsWindow = it.boundsInWindow() }
+                    .background(surface)
                     .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
                     .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
             ) {
@@ -481,7 +361,6 @@ fun SearchOverlayPanel(
                 contentColor = accent,
                 onClick = onDismiss,
             )
-            }
         }
 
         val resultChevronInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)

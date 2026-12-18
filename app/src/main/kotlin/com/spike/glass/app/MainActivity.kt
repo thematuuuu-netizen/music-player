@@ -126,7 +126,6 @@ private class MusicPlayerAppState(
     var selectedTab by mutableStateOf(GlassTab.HOME)
     var detailRoute by mutableStateOf<DetailRoute>(DetailRoute.None)
     var searchOpen by mutableStateOf(false)
-    var searchOriginBoundsWindow by mutableStateOf<Rect?>(null)
     var searchOriginDetailRoute by mutableStateOf<DetailRoute?>(null)
     var detailOpenedFromSearch by mutableStateOf(false)
     var drawerSettingsOpen by mutableStateOf(false)
@@ -767,7 +766,6 @@ private fun BackdropCoordinatorAndContent(
 
                     SearchOverlayPanel(
                         visible = state.searchOpen,
-                        searchOriginBoundsWindow = state.searchOriginBoundsWindow,
                         queryState = searchQueryState,
                         listState = searchListState,
                         reduceMotion = state.reduceMotion,
@@ -875,9 +873,6 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                             state.detailOpenedFromSearch = false
                             state.searchOpen = true
                             state.drawerSettingsOpen = false
-                        },
-                        onSearchBoundsChanged = { bounds ->
-                            if (!state.searchOpen) state.searchOriginBoundsWindow = bounds
                         },
                         onMenuClick = {
                             state.drawerSettingsOpen = !state.drawerSettingsOpen

@@ -41,13 +41,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -121,6 +120,11 @@ private data class TabContentRenderSnapshot(
     val tabs: List<GlassTab>,
     val selectedIndex: Int,
     val showLabels: Boolean,
+    val pillLeftDp: Float,
+    val pillTopDp: Float,
+    val pillWidthDp: Float,
+    val pillHeightDp: Float,
+    val restingWeight: Float,
     val isDark: Boolean,
     val accentColor: Color,
     val fontFamily: FontFamily,
@@ -188,9 +192,6 @@ fun FloatingGlassDock(
         )
     }
     val miniPressPhysics = remember { GlassPressPhysics(360.0, DesignTokens.CAPSULE_HEIGHT_DP.toDouble()) }
-    val miniGlowProgress = remember { Animatable(0f) }
-    var miniGlowActive by remember { mutableStateOf(false) }
-    var miniGlowCenter by remember { mutableStateOf(Offset.Zero) }
     tabPhysics.reduceMotion = reduceMotion
     miniPhysics.reduceMotion = reduceMotion
     miniPressPhysics.reduceMotion = reduceMotion
@@ -247,13 +248,6 @@ fun FloatingGlassDock(
     DisposableEffect(backdrop, runningTicker) {
         val endMotion = if (runningTicker) backdrop?.beginAnimationMotion() else null
         onDispose { endMotion?.invoke() }
-    }
-
-    LaunchedEffect(miniGlowActive) {
-        miniGlowProgress.animateTo(
-            targetValue = if (miniGlowActive) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f),
-        )
     }
 
     LaunchedEffect(runningTicker) {
@@ -324,6 +318,11 @@ fun FloatingGlassDock(
                 tabs = tabs,
                 selectedIndex = tabPhysics.selectedIndex,
                 showLabels = showTabLabels,
+                pillLeftDp = 0f,
+                pillTopDp = 0f,
+                pillWidthDp = 0f,
+                pillHeightDp = 0f,
+                restingWeight = 1f,
                 isDark = snap.isDark,
                 accentColor = accentColor,
                 fontFamily = appFont,
@@ -353,8 +352,10 @@ fun FloatingGlassDock(
             @Suppress("UNUSED_VARIABLE")
             val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
 
+            val pillRectDp = tabPhysics.pillRectDp
             val lensRectDp = tabPhysics.lensRectDp
             val lift = tabPhysics.liftProgress
+            val restingWeight = (1f - lift).coerceIn(0f, 1f)
             val isDark = snap.isDark
             val isDynamic = backdrop?.isDynamicActive ?: false
             val isForeground = backdrop?.isForeground ?: true
@@ -363,6 +364,11 @@ fun FloatingGlassDock(
                 tabs = tabs,
                 selectedIndex = tabPhysics.selectedIndex,
                 showLabels = showTabLabels,
+                pillLeftDp = pillRectDp.left,
+                pillTopDp = pillRectDp.top,
+                pillWidthDp = pillRectDp.width,
+                pillHeightDp = pillRectDp.height,
+                restingWeight = restingWeight,
                 isDark = isDark,
                 accentColor = accentColor,
                 fontFamily = appFont,
@@ -432,39 +438,18 @@ fun FloatingGlassDock(
                             targetCenter = nowPlayingTargetCenterOffset,
                             entryMorph = nowPlayingEntryActive,
                         )
-                        .drawWithContent {
-                            drawContent()
-                            val progress = miniGlowProgress.value.coerceIn(0f, 1f)
-                            if (progress > 0f) {
-                                drawRect(Color.White.copy(alpha = 0.08f * progress), blendMode = BlendMode.Plus)
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(Color.White.copy(alpha = 0.15f * progress), Color.Transparent),
-                                        center = Offset(
-                                            miniGlowCenter.x.coerceIn(0f, size.width),
-                                            miniGlowCenter.y.coerceIn(0f, size.height),
-                                        ),
-                                        radius = size.minDimension * 1.5f,
-                                    ),
-                                    blendMode = BlendMode.Plus,
-                                )
-                            }
-                        }
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = true)
                                 if (!miniPhysics.targetVisible) return@awaitEachGesture
                                 val d = density.density
                                 miniPressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
-                                miniGlowCenter = down.position
-                                miniGlowActive = true
                                 runningTicker = true
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                     if (change == null || !change.pressed) {
                                         miniPressPhysics.pointerUp()
-                                        miniGlowActive = false
                                         val hit = change != null &&
                                             change.position.x in -12f..(size.width + 12f) &&
                                             change.position.y in -12f..(size.height + 12f)
@@ -477,7 +462,6 @@ fun FloatingGlassDock(
                                             change.position.x.toDouble() / d,
                                             change.position.y.toDouble() / d,
                                         )
-                                        miniGlowCenter = change.position
                                     }
                                 }
                             }
@@ -609,7 +593,14 @@ fun FloatingGlassDock(
 
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(DesignTokens.MIN_TOUCH_TARGET_DP.dp),
+                            modifier = Modifier
+                                .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                .clip(CircleShape)
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = if (miniPlayer.isPlaying) "Pause" else "Play"
+                                }
+                                .clickable(onClick = onTogglePlayPause),
                         ) {
                             Canvas(modifier = Modifier.size(36.dp)) {
                                 val strokePx = 2.2.dp.toPx()
@@ -631,26 +622,32 @@ fun FloatingGlassDock(
                                     )
                                 }
                             }
-                            LiquidumPressIconButton(
-                                icon = if (miniPlayer.isPlaying) AppIcons.Pause else AppIcons.Play,
-                                contentDescription = if (miniPlayer.isPlaying) "Pause" else "Play",
-                                onClick = onTogglePlayPause,
-                                buttonWidth = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
-                                buttonHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
-                                iconSize = 18.dp,
-                                tintOverride = strictInk,
+                            Image(
+                                imageVector = if (miniPlayer.isPlaying) AppIcons.Pause else AppIcons.Play,
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(strictInk),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
 
-                        LiquidumPressIconButton(
-                            icon = AppIcons.Next,
-                            contentDescription = "Next track",
-                            onClick = onNextTrack,
-                            buttonWidth = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
-                            buttonHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
-                            iconSize = 20.dp,
-                            tintOverride = strictInk,
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                .clip(CircleShape)
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "Next track"
+                                }
+                                .clickable(onClick = onNextTrack),
+                        ) {
+                            Image(
+                                imageVector = AppIcons.Next,
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(strictInk),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -744,54 +741,35 @@ fun FloatingGlassDock(
                         rootGlass.translationY = platterDy
 
                         val droplet = hosts.dropletGlass
-                        if (dockWidthPx > 0) {
+                        if (lift > 0.001f && dockWidthPx > 0) {
                             val wPx = (lensRectDp.width.toFloat() * pxPerDp).roundToInt().coerceAtLeast(2)
                             val hPx = (lensRectDp.height.toFloat() * pxPerDp).roundToInt().coerceAtLeast(2)
                             val lp = droplet.layoutParams as FrameLayout.LayoutParams
-                            val sizeChanged = lp.width != wPx || lp.height != hPx
-                            if (sizeChanged) {
+                            if (lp.width != wPx || lp.height != hPx) {
                                 lp.width = wPx
                                 lp.height = hPx
                                 droplet.layoutParams = lp
                             }
-                            // Configuration is stable across the live lens-size spring. Reapplying
-                            // QWEA0's material config each tick would redo unnecessary view work.
-                            val lensConfigKey = Qwea0GlassConfigs.configKey(
-                                shortSidePx = capsuleHeightPx,
+                            Qwea0GlassConfigs.applySelectionLens(
+                                view = droplet,
+                                shortSidePx = hPx.toFloat(),
                                 isDark = isDark,
                                 reduceTransparency = reduceTransparency,
                                 isForeground = isForeground,
-                                isDynamic = isDynamic,
+                                // §6.3 layer truth: L1 = page (list text); L2 = the QWEA0 glass
+                                // capsule (this rootGlass); L3 = crisp tab icons in their slots
+                                // (contentView); L4 = this selection lens ABOVE the capsule,
+                                // sampling L2 + L3 (the capsule glass and the icon under it) via
+                                // its own parent's rendered draw — NEVER L1. QWEA0's BackdropCapture
+                                // hides only the droplet while capturing its direct parent.
                                 backdropSource = hosts.rootGlass,
                             )
-                            val configChanged = droplet.appliedConfigKey != lensConfigKey
-                            if (configChanged) {
-                                droplet.appliedConfigKey = lensConfigKey
-                                Qwea0GlassConfigs.applySelectionLens(
-                                    view = droplet,
-                                    shortSidePx = capsuleHeightPx,
-                                    isDark = isDark,
-                                    reduceTransparency = reduceTransparency,
-                                    isForeground = isForeground,
-                                    // §6.3 layer truth: L1 = page (list text); L2 = the QWEA0 glass
-                                    // capsule (this rootGlass); L3 = crisp tab icons in their slots
-                                    // (contentView); L4 = this selection lens ABOVE the capsule,
-                                    // sampling L2 + L3 (the capsule glass and the icon under it) via
-                                    // its own parent's rendered draw — NEVER L1. QWEA0's BackdropCapture
-                                    // hides only the droplet while capturing its direct parent.
-                                    backdropSource = hosts.rootGlass,
-                                )
-                            }
-                            val becameVisible = droplet.visibility != View.VISIBLE
                             droplet.visibility = View.VISIBLE
                             droplet.translationX = lensRectDp.left * pxPerDp
                             droplet.translationY = lensRectDp.top * pxPerDp
-                            // Liquidum keeps a resting selection visible; use clear QWEA0 refraction
-                            // rather than a painted oval, then move/grow this same lens with lift.
-                            droplet.alpha = maxOf(1f - lift, (lift * 4f).coerceIn(0f, 1f))
-                            if (configChanged || sizeChanged || becameVisible || tabPhysics.isActive) {
-                                droplet.invalidate()
-                            }
+                            droplet.alpha = (lift * 4f).coerceIn(0f, 1f)
+                            hosts.contentView.invalidate()
+                            droplet.invalidate()
                         } else if (droplet.visibility != View.GONE) {
                             droplet.visibility = View.GONE
                         }
@@ -868,6 +846,25 @@ private fun TabBarCrispContent(snapshot: TabContentRenderSnapshot) {
     val inkColor = strictIconInk(snapshot.isDark)
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // Resting indicator pill (drawn beneath crisp icons while resting; crossfades out when lens lifts)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (snapshot.restingWeight > 0.002f && snapshot.pillWidthDp > 0f && snapshot.pillHeightDp > 0f) {
+                val pxPerDp = density
+                val pillFill = if (snapshot.isDark) {
+                    Color.White.copy(alpha = 0.16f * snapshot.restingWeight)
+                } else {
+                    Color.Black.copy(alpha = 0.10f * snapshot.restingWeight)
+                }
+                val r = (snapshot.pillHeightDp * pxPerDp) * 0.5f
+                drawRoundRect(
+                    color = pillFill,
+                    topLeft = Offset(snapshot.pillLeftDp * pxPerDp, snapshot.pillTopDp * pxPerDp),
+                    size = Size(snapshot.pillWidthDp * pxPerDp, snapshot.pillHeightDp * pxPerDp),
+                    cornerRadius = CornerRadius(r, r),
+                )
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxSize()
