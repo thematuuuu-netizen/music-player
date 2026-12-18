@@ -77,7 +77,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -113,8 +112,6 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
-import com.spike.glass.app.glass.PrismalSearchGlassButton
-import com.styropyr0.prismal.sources.PrismalGlassLayer
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.util.Locale
@@ -127,21 +124,18 @@ enum class SettingsSectionTab(val label: String) {
 }
 
 /**
- * Persistent top-right Prismal Search prototype plus QWEA0 Settings button, within Liquidum
- * `_BarMotion` enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
+ * Persistent top-right Search & Settings `CLEAR` glass buttons with Liquidum `_BarMotion`
+ * enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
  */
 @Composable
 fun TopRightPersistentChrome(
     visible: Boolean,
     reduceMotion: Boolean,
-    prismalBackdrop: PrismalGlassLayer?,
     onSearchClick: () -> Unit,
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val backdrop = LocalGlassBackdrop.current
-    @Suppress("UNUSED_VARIABLE")
-    val sceneRead = backdrop?.sceneDrawTick?.intValue ?: 0
     val targetScale = if (visible) 1f else 0.5f
     val targetAlpha = if (visible) 1f else 0f
 
@@ -184,32 +178,12 @@ fun TopRightPersistentChrome(
                 alpha = animAlpha.coerceIn(0f, 1f)
             },
     ) {
-        val searchButtonSize = DesignTokens.TOP_ACTION_BUTTON_DP.dp
-        val searchIsDark = LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false
-        if (prismalBackdrop != null) {
-            PrismalSearchGlassButton(
-                backdrop = prismalBackdrop,
-                isDark = searchIsDark,
-                enabled = visible,
-                onClick = { if (visible) onSearchClick() },
-                modifier = Modifier
-                    .size(searchButtonSize)
-                    .graphicsLayer { alpha = if (visible) 1f else 0.5f }
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = "Search"
-                        if (!visible) disabled()
-                    },
-            ) {
-                Image(
-                    imageVector = AppIcons.Search,
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(strictIconInk(searchIsDark)),
-                    modifier = Modifier.size(DesignTokens.TOP_ACTION_ICON_DP.dp),
-                )
-            }
-        } else {
-            Spacer(Modifier.size(searchButtonSize))
-        }
+        LiquidumGlassButton(
+            icon = AppIcons.Search,
+            contentDescription = "Search",
+            enabled = visible,
+            onClick = onSearchClick,
+        )
         LiquidumGlassButton(
             icon = AppIcons.Menu,
             contentDescription = "Settings and navigation menu",

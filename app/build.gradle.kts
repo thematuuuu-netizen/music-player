@@ -46,5 +46,4 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
     implementation(libs.qwea0.liquidglass)
-    implementation("com.github.styropyr0.PrismalAGSL:Prismal:v1.0.8")
 }

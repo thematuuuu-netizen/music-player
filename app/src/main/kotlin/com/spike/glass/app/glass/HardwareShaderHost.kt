@@ -100,7 +100,7 @@ class HaloUniforms(
 
 /**
  * Single centralized hardware-only shader gate & factory (`KNOWN-BUGS.md` §1) for app-owned
- * AGSL effects (`HALO_AGSL`; interactive glass buttons use Prismal `:Prismal`).
+ * AGSL effects (`HALO_AGSL`; glass chrome uses QWEA0 `:liquidglass`).
  * No other file in `:app` constructs `RuntimeShader` or `RenderEffect.createRuntimeShaderEffect`.
  *
  * `KNOWN-BUGS.md` §24 fix: Halo effects are memoized per surface key and rebuilt only when the

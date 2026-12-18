@@ -1,12 +1,11 @@
 package com.spike.glass.design.glass
 
 /**
- * AGSL 1.0 source strings for Android API 33+ `RuntimeShader`; construction and hardware gating
- * are centralized in the app's `HardwareShaderHost`.
+ * AGSL 1.0 shaders for Android API 33+ (`RuntimeShader` + `RenderEffect.createRuntimeShaderEffect`).
  *
- * Interactive glass uses Prismal for the top-right Search prototype and QWEA0 `:liquidglass`
- * elsewhere. Artwork backgrounds use static cover-palette gradients; only the app-owned Halo shader
- * remains here.
+ * Interactive glass chrome uses real `QWEA0/Liquid-Glass-Android` (`GlassMaterial.REGULAR` /
+ * `GlassMaterial.CLEAR`), and artwork backgrounds use static cover-palette gradients. Only the
+ * animated coverless/lyrics Halo shader (`HALO_AGSL`) remains here.
  */
 object AgslShaders {
 
