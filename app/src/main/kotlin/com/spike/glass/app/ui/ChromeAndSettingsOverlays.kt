@@ -68,7 +68,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -1002,7 +1001,7 @@ fun PlaybackSpeedRulerCard(
     val secondary = Color(tokens.textSecondaryArgb)
     val accent = Color(tokens.accentArgb)
     val backdrop = LocalGlassBackdrop.current
-    val bubbleBackdropSource = LocalView.current
+    val bubbleBackdropSource = backdrop?.backdropView
     val glassTheme = LocalGlassThemeEnv.current
     val fontFamily = LocalAppFontFamily.current
     val bubbleTypeface = remember(fontFamily) {

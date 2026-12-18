@@ -91,9 +91,9 @@ class PlaybackAndLibraryMathTest {
         val speedCard = settings.substringAfter("fun PlaybackSpeedRulerCard(")
             .substringBefore("private const val SPEED_RULER_VALUE_PER_TICK")
 
-        assertTrue(speedCard.contains("val bubbleBackdropSource = LocalView.current"))
+        assertTrue(speedCard.contains("val bubbleBackdropSource = backdrop?.backdropView"))
+        assertFalse(speedCard.contains("LocalView.current"), "the modal host contains the bubble and must not be sampled")
         assertTrue(speedCard.contains("backdropSource = bubbleBackdropSource"))
-        assertFalse(speedCard.contains("backdropSource = backdrop?.backdropView"))
         assertTrue(speedCard.contains("Qwea0GlassConfigs.applyClearButton("))
         assertTrue(speedCard.contains("glassView.addView("))
         assertTrue(speedCard.contains("FrameLayout.LayoutParams.MATCH_PARENT"))
