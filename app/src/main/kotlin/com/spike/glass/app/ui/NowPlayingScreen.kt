@@ -1,5 +1,6 @@
 package com.spike.glass.app.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -49,15 +50,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -90,6 +95,9 @@ import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.glass.AnimatedHaloSurface
 import com.spike.glass.app.glass.BatterySafeLiquidGlassView
+import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
+import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
+import com.spike.glass.app.glass.CapsulePressHaloRenderer
 import com.spike.glass.app.glass.HaloFrameStepper
 import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
@@ -109,13 +117,23 @@ import com.spike.glass.design.tokens.ArtworkScrimTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
+import kotlin.math.hypot
 import kotlin.math.min
+import kotlinx.coroutines.launch
 
 /**
  * Pause-gradient ease duration (`§4`). The prompt mandates an ease but states no duration —
  * 450 ms is a CHOSEN constant, flagged as such; `FastOutSlowInEasing` is the standard ease.
  */
 private const val NP_PAUSE_EASE_MS = 450
+
+/**
+ * Output damping for the Now Playing control capsule's `GlassPressPhysics` transform so it
+ * stretches and drifts noticeably less on finger drag with the same spring feel.
+ * (`GlassPressPhysics.kt` is outside the editable sources here; buttons are untouched.)
+ */
+private const val NP_CAPSULE_SCALE_RESPONSE = 0.40f
+private const val NP_CAPSULE_DRIFT_RESPONSE = 0.40f
 
 /** `§4`: eases one gradient palette colour toward dark monochrome as the pause factor rises. */
 private fun Color.pauseAdjusted(factor: Float): Color =
@@ -354,6 +372,7 @@ fun NowPlayingGlassOverlay(
     val themeEnv = LocalGlassThemeEnv.current
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: true
+    val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
     val strictInk = strictIconInk(isDark)
     val primaryInk = strictInk
@@ -391,6 +410,13 @@ fun NowPlayingGlassOverlay(
     var capsuleTick by remember { mutableIntStateOf(0) }
     var capsuleHeightPx by remember { mutableIntStateOf(0) }
     var npCapsuleGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+
+    val haloScope = rememberCoroutineScope()
+    val capsuleHaloProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val capsuleHaloRenderer = remember { CapsulePressHaloRenderer() }
+    var capsuleHaloDownPos by remember { mutableStateOf(Offset.Zero) }
+    var capsuleHaloPos by remember { mutableStateOf(Offset.Zero) }
+    var capsuleHaloDragDist by remember { mutableFloatStateOf(0f) }
 
     DisposableEffect(backdrop, npCapsuleGlassRef) {
         val view = npCapsuleGlassRef
@@ -506,10 +532,10 @@ fun NowPlayingGlassOverlay(
         @Suppress("UNUSED_VARIABLE")
         val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
         val pxPerDp = density.density
-        val pressSx = capsulePress.scaleX
-        val pressSy = capsulePress.scaleY
-        val pressDx = capsulePress.driftXDp * pxPerDp
-        val pressDy = capsulePress.driftYDp * pxPerDp
+        val pressSx = 1f + (capsulePress.scaleX - 1f) * NP_CAPSULE_SCALE_RESPONSE
+        val pressSy = 1f + (capsulePress.scaleY - 1f) * NP_CAPSULE_SCALE_RESPONSE
+        val pressDx = capsulePress.driftXDp * NP_CAPSULE_DRIFT_RESPONSE * pxPerDp
+        val pressDy = capsulePress.driftYDp * NP_CAPSULE_DRIFT_RESPONSE * pxPerDp
 
         Box(
             modifier = Modifier
@@ -524,16 +550,32 @@ fun NowPlayingGlassOverlay(
                         val d = density.density
                         capsulePress.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
                         capsuleTicker = true
+                        capsuleHaloDownPos = down.position
+                        capsuleHaloPos = down.position
+                        capsuleHaloDragDist = 0f
+                        haloScope.launch {
+                            if (currentReduceMotion) capsuleHaloProgress.snapTo(1f)
+                            else capsuleHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                        }
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id }
                             if (change == null || !change.pressed) {
                                 capsulePress.pointerUp()
+                                haloScope.launch {
+                                    if (currentReduceMotion) capsuleHaloProgress.snapTo(0f)
+                                    else capsuleHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                }
                                 break
                             } else {
                                 capsulePress.pointerMove(
                                     change.position.x.toDouble() / d,
                                     change.position.y.toDouble() / d,
+                                )
+                                capsuleHaloPos = change.position
+                                capsuleHaloDragDist = hypot(
+                                    change.position.x - capsuleHaloDownPos.x,
+                                    change.position.y - capsuleHaloDownPos.y,
                                 )
                             }
                         }
@@ -592,6 +634,32 @@ fun NowPlayingGlassOverlay(
                     glassView.translationY = pressDy
                 },
                 modifier = Modifier.matchParentSize(),
+            )
+
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = pressSx
+                        scaleY = pressSy
+                        translationX = pressDx
+                        translationY = pressDy
+                        shape = RoundedCornerShape(28.dp)
+                        clip = true
+                    }
+                    .drawBehind {
+                        val p = capsuleHaloProgress.value.coerceIn(0f, 1f)
+                        if (p > 0.001f) {
+                            capsuleHaloRenderer.draw(
+                                scope = this,
+                                cornerRadiusPx = 28f * pxPerDp,
+                                position = capsuleHaloPos,
+                                dragDistancePx = capsuleHaloDragDist,
+                                isDark = isDark,
+                                progress = p,
+                            )
+                        }
+                    },
             )
 
             Column(

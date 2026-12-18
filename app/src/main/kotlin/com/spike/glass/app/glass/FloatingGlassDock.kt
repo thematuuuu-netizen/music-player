@@ -4,6 +4,7 @@ import android.graphics.Color as AndroidColor
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,15 +33,18 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -85,7 +89,9 @@ import com.spike.glass.design.physics.TabBarPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 data class MiniPlayerDisplayState(
     val song: Song?,
@@ -157,6 +163,20 @@ fun FloatingGlassDock(
 
     val reduceMotion = themeEnv?.reduceMotion ?: false
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
+    val currentReduceMotion by rememberUpdatedState(reduceMotion)
+    val haloScope = rememberCoroutineScope()
+    val miniHaloProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val miniHaloRenderer = remember { CapsulePressHaloRenderer() }
+    var miniHaloDownPos by remember { mutableStateOf(Offset.Zero) }
+    var miniHaloPos by remember { mutableStateOf(Offset.Zero) }
+    var miniHaloDragDist by remember { mutableFloatStateOf(0f) }
+
+    val tabHaloProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val tabHaloRenderer = remember { CapsulePressHaloRenderer() }
+    var tabHaloDownPos by remember { mutableStateOf(Offset.Zero) }
+    var tabHaloPos by remember { mutableStateOf(Offset.Zero) }
+    var tabHaloDragDist by remember { mutableFloatStateOf(0f) }
+
     val fallbackAppearance = remember { GlassAppearance(initialDark = false) }
     val snap = themeEnv?.appearanceSnapshot ?: fallbackAppearance.snapshot()
     val tokens = themeEnv?.tokens ?: AppColorPalettes.tokensFor(snap.isDark)
@@ -213,6 +233,13 @@ fun FloatingGlassDock(
     }
 
     val isMiniMounted = miniPhysics.isMounted && lastRetainedSong != null
+
+    LaunchedEffect(isMiniMounted) {
+        if (!isMiniMounted) {
+            miniHaloProgress.snapTo(0f)
+            miniHaloDragDist = 0f
+        }
+    }
 
     val dockBottomPadDp = DesignTokens.BOTTOM_OFFSET_DP
     val miniGapDp = DesignTokens.CAPSULE_GAP_DP
@@ -406,11 +433,22 @@ fun FloatingGlassDock(
                                 val d = density.density
                                 miniPressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
                                 runningTicker = true
+                                miniHaloDownPos = down.position
+                                miniHaloPos = down.position
+                                miniHaloDragDist = 0f
+                                haloScope.launch {
+                                    if (currentReduceMotion) miniHaloProgress.snapTo(1f)
+                                    else miniHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                }
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                     if (change == null || !change.pressed) {
                                         miniPressPhysics.pointerUp()
+                                        haloScope.launch {
+                                            if (currentReduceMotion) miniHaloProgress.snapTo(0f)
+                                            else miniHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                        }
                                         val hit = change != null &&
                                             change.position.x in -12f..(size.width + 12f) &&
                                             change.position.y in -12f..(size.height + 12f)
@@ -422,6 +460,11 @@ fun FloatingGlassDock(
                                         miniPressPhysics.pointerMove(
                                             change.position.x.toDouble() / d,
                                             change.position.y.toDouble() / d,
+                                        )
+                                        miniHaloPos = change.position
+                                        miniHaloDragDist = hypot(
+                                            change.position.x - miniHaloDownPos.x,
+                                            change.position.y - miniHaloDownPos.y,
                                         )
                                     }
                                 }
@@ -481,6 +524,33 @@ fun FloatingGlassDock(
                             glassView.alpha = miniAlpha
                         },
                         modifier = Modifier.fillMaxSize(),
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = totalSx
+                                scaleY = totalSy
+                                translationX = pressDx
+                                translationY = pressDy
+                                alpha = miniAlpha
+                                shape = CircleShape
+                                clip = true
+                            }
+                            .drawBehind {
+                                val p = miniHaloProgress.value.coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    miniHaloRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.height * 0.5f,
+                                        position = miniHaloPos,
+                                        dragDistancePx = miniHaloDragDist,
+                                        isDark = isDark,
+                                        progress = p,
+                                    )
+                                }
+                            },
                     )
 
                     Row(
@@ -737,6 +807,33 @@ fun FloatingGlassDock(
                     modifier = Modifier.fillMaxSize(),
                 )
 
+                // Purely visual subtle halo overlay kept outside rootGlass so droplet capture never self-samples it
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = platterSx
+                            scaleY = platterSy
+                            translationX = platterDx
+                            translationY = platterDy
+                            shape = CircleShape
+                            clip = true
+                        }
+                        .drawBehind {
+                            val p = tabHaloProgress.value.coerceIn(0f, 1f)
+                            if (p > 0.001f) {
+                                tabHaloRenderer.draw(
+                                    scope = this,
+                                    cornerRadiusPx = size.height * 0.5f,
+                                    position = tabHaloPos,
+                                    dragDistancePx = tabHaloDragDist,
+                                    isDark = isDark,
+                                    progress = p,
+                                )
+                            }
+                        },
+                )
+
                 // Touch & semantics overlay matching untouched TabBarPhysics
                 Row(
                     modifier = Modifier
@@ -747,12 +844,23 @@ fun FloatingGlassDock(
                                 val d = density.density
                                 tabPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d, clockSec)
                                 runningTicker = true
+                                tabHaloDownPos = down.position
+                                tabHaloPos = down.position
+                                tabHaloDragDist = 0f
+                                haloScope.launch {
+                                    if (currentReduceMotion) tabHaloProgress.snapTo(1f)
+                                    else tabHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                }
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                     if (change == null || !change.pressed) {
                                         val chosenIdx = tabPhysics.pointerUp(clockSec)
                                         val chosenTab = tabs[chosenIdx]
+                                        haloScope.launch {
+                                            if (currentReduceMotion) tabHaloProgress.snapTo(0f)
+                                            else tabHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                        }
                                         currentOnTabSelected(chosenTab)
                                         break
                                     } else {
@@ -760,6 +868,11 @@ fun FloatingGlassDock(
                                             change.position.x.toDouble() / d,
                                             change.position.y.toDouble() / d,
                                             clockSec,
+                                        )
+                                        tabHaloPos = change.position
+                                        tabHaloDragDist = hypot(
+                                            change.position.x - tabHaloDownPos.x,
+                                            change.position.y - tabHaloDownPos.y,
                                         )
                                     }
                                 }

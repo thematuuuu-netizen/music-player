@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,7 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,7 +101,9 @@ fun LiquidumGlassButton(
     val lightRenderer = remember(pressLight) {
         if (pressLight) SearchPressLightRenderer() else null
     }
+    var lightDownPosition by remember(pressLight) { mutableStateOf(Offset.Zero) }
     var lightPosition by remember(pressLight) { mutableStateOf(Offset.Zero) }
+    var lightDragDistance by remember(pressLight) { mutableFloatStateOf(0f) }
 
     val pressPhysics = remember { GlassPressPhysics(widthDp, heightDp) }.apply {
         setSize(widthDp, heightDp)
@@ -176,7 +181,9 @@ fun LiquidumGlassButton(
                     runningTicker = true
                     val activeLight = currentLightProgress
                     if (activeLight != null) {
+                        lightDownPosition = down.position
                         lightPosition = down.position
+                        lightDragDistance = 0f
                         lightScope.launch {
                             if (currentReduceMotion) activeLight.snapTo(1f)
                             else activeLight.animateTo(1f, SEARCH_PRESS_LIGHT_IN_SPRING)
@@ -202,7 +209,13 @@ fun LiquidumGlassButton(
                             break
                         } else {
                             pressPhysics.pointerMove(change.position.x.toDouble() / d, change.position.y.toDouble() / d)
-                            if (activeLight != null) lightPosition = change.position
+                            if (activeLight != null) {
+                                lightPosition = change.position
+                                lightDragDistance = hypot(
+                                    change.position.x - lightDownPosition.x,
+                                    change.position.y - lightDownPosition.y,
+                                )
+                            }
                         }
                     }
                 }
@@ -301,6 +314,7 @@ fun LiquidumGlassButton(
                             lightRenderer.draw(
                                 scope = this,
                                 position = lightPosition,
+                                dragDistancePx = lightDragDistance,
                                 isDark = isDark,
                                 progress = p,
                                 scalePeak = max(sX, sY),
@@ -338,6 +352,18 @@ private val SEARCH_PRESS_LIGHT_IN_SPRING = spring<Float>(
 private val SEARCH_PRESS_LIGHT_OUT_SPRING = spring<Float>(
     dampingRatio = 0.95f,
     stiffness = 200f,
+    visibilityThreshold = 0.001f,
+)
+
+internal val CAPSULE_HALO_IN_SPRING = spring<Float>(
+    dampingRatio = 0.92f,
+    stiffness = 1000f,
+    visibilityThreshold = 0.001f,
+)
+
+internal val CAPSULE_HALO_OUT_SPRING = spring<Float>(
+    dampingRatio = 0.95f,
+    stiffness = 220f,
     visibilityThreshold = 0.001f,
 )
 
@@ -426,6 +452,111 @@ half4 main(float2 coord) {
 }
 """
 
+private const val CAPSULE_HALO_AGSL = """
+uniform float2 size;
+uniform float cornerRadius;
+uniform float2 position;
+uniform float glowRadius;
+uniform float glowAlpha;
+uniform float rimAlpha;
+uniform float meniscusAlpha;
+uniform float edgeContrastAlpha;
+
+float sdRoundBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+half4 main(float2 coord) {
+    float2 halfSize = max(size * 0.5, float2(1.0));
+    float maxR = min(halfSize.x, halfSize.y);
+    float r = clamp(cornerRadius, 0.0, maxR);
+    float2 center = halfSize;
+    float2 rel = coord - center;
+
+    // Negative inside rounded rect, 0 on boundary, positive outside
+    float d = sdRoundBox(rel, halfSize, r);
+    if (d > 1.5) {
+        return half4(0.0);
+    }
+
+    float2 q = abs(rel) - (halfSize - r);
+    float2 cornerVec = max(q, 0.0);
+    float2 rawNormal;
+    if (length(cornerVec) > 0.001) {
+        rawNormal = normalize(cornerVec) * sign(rel);
+    } else if (q.x > q.y) {
+        rawNormal = float2(sign(rel.x), 0.0);
+    } else {
+        rawNormal = float2(0.0, sign(rel.y));
+    }
+    if (length(rawNormal) < 0.5) {
+        rawNormal = float2(0.0, -1.0);
+    }
+
+    float2 touchRel = position - center;
+    float touchLen = length(touchRel);
+    float2 touchDir = touchLen > 0.5 ? (touchRel / touchLen) : float2(-0.502, -0.865);
+    float safeGlowR = max(glowRadius, 1.0);
+    float u = clamp(distance(coord, position) / safeGlowR, 0.0, 1.0);
+    float fq = 1.0 - u * u;
+    float mist = fq * sqrt(max(fq, 0.0));
+    float touchProximity = exp(-u * u * 3.0);
+
+    float sdIn = -d;
+    float inset = max(sdIn, 0.0);
+    float outerAA = smoothstep(-0.75, 0.75, sdIn);
+
+    // 1. Crisp Fresnel inner rim specular
+    float rimWidth = clamp(maxR * 0.075, 2.2, 4.5);
+    float rimBand = outerAA * (1.0 - smoothstep(rimWidth * 0.45, rimWidth * 1.45, inset));
+
+    float rimAlign = dot(rawNormal, touchDir);
+    float nearCatch = smoothstep(-0.15, 0.95, rimAlign) * 0.55 + touchProximity * 0.85;
+    float farCaustic = smoothstep(-0.10, 0.95, -rimAlign) * 0.28;
+    float topKey = smoothstep(-0.2, 0.95, dot(rawNormal, float2(-0.502, -0.865))) * 0.24;
+    float rimProfile = clamp(0.18 + nearCatch * 0.72 + farCaustic + topKey, 0.0, 1.45);
+    float rim = rimBand * rimProfile;
+
+    // 2. Soft internal edge meniscus halo (fades quickly inward so content stays crisp)
+    float meniscusWidth = clamp(maxR * 0.42, 16.0, 36.0);
+    float meniscus = outerAA * exp(-inset / (meniscusWidth * 0.48)) * (1.0 - smoothstep(meniscusWidth * 0.5, meniscusWidth, inset));
+    float meniscusLit = meniscus * (0.20 + 0.55 * touchProximity + 0.25 * clamp(nearCatch, 0.0, 1.0));
+
+    // 3. Subtle edge-biased touch glow
+    float edgeMask = 0.22 + 0.78 * exp(-inset / (meniscusWidth * 0.85));
+    float touchGlow = mist * edgeMask;
+
+    float whiteA = clamp(
+        rimAlpha * rim + meniscusAlpha * meniscusLit + glowAlpha * touchGlow,
+        0.0,
+        0.82
+    );
+
+    // 4. Outermost subtle glass bevel hairline (light mode only)
+    float edgeBand = outerAA * (1.0 - smoothstep(0.0, 1.8, inset));
+    float edgeDarkA = clamp(edgeContrastAlpha * edgeBand, 0.0, 1.0);
+
+    float dither = (fract(sin(dot(coord, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 / 255.0);
+    float finalWhiteA = clamp(whiteA + dither, 0.0, 1.0);
+
+    float outA = clamp(edgeDarkA + finalWhiteA * (1.0 - edgeDarkA), 0.0, 1.0);
+    if (outA <= 0.0005) {
+        return half4(0.0);
+    }
+
+    float tintMix = clamp(rim * 0.85 + touchProximity * 0.35, 0.0, 1.0);
+    float3 whiteColor = mix(float3(0.94, 0.97, 1.0), float3(1.0, 1.0, 1.0), tintMix);
+    float3 bevelColor = float3(0.18, 0.20, 0.24);
+    float3 outRgb = clamp(
+        bevelColor * edgeDarkA + whiteColor * finalWhiteA * (1.0 - edgeDarkA),
+        float3(0.0),
+        float3(outA)
+    );
+    return half4(outRgb, outA);
+}
+"""
+
 private class SearchPressLightRenderer {
     private val shader: Any? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -441,6 +572,7 @@ private class SearchPressLightRenderer {
     fun draw(
         scope: DrawScope,
         position: Offset,
+        dragDistancePx: Float,
         isDark: Boolean,
         progress: Float,
         scalePeak: Float,
@@ -467,15 +599,21 @@ private class SearchPressLightRenderer {
 
         val dragNorm = (dist / (discRadius * 1.35f)).coerceIn(0f, 1f)
         val swellNorm = ((scalePeak - 1f) / 0.12f).coerceIn(0f, 1f)
+
+        // Smoothstep deadzone below 0.25 (~6dp on a 48dp button) preserves approved v3 normal-press look exactly
+        val dragRatio = (dragDistancePx / (discRadius * 1.45f)).coerceIn(0f, 1f)
+        val dragT = ((dragRatio - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        val dragBoost = dragT * dragT * (3f - 2f * dragT)
+
         val centerCoreAlpha = if (isDark) {
-            (0.04f + (0.04f * swellNorm + 0.09f * dragNorm) * p) * p
+            (0.04f + (0.04f * swellNorm + 0.09f * dragNorm) * p + 0.16f * dragBoost) * p
         } else {
-            (0.08f + (0.08f * swellNorm + 0.20f * dragNorm) * p) * p
+            (0.08f + (0.08f * swellNorm + 0.20f * dragNorm) * p + 0.18f * dragBoost) * p
         }
 
         val bodyAlpha = (if (isDark) 0.08f else 0.16f) * p
-        val glowAlpha = (if (isDark) 0.20f else 0.28f) * p
-        val rimAlpha = (if (isDark) 0.50f else 0.80f) * p
+        val glowAlpha = (if (isDark) 0.20f + 0.10f * dragBoost else 0.28f + 0.08f * dragBoost) * p
+        val rimAlpha = (if (isDark) 0.50f + 0.30f * dragBoost else 0.80f + 0.16f * dragBoost) * p
         val edgeContrastAlpha = (if (isDark) 0f else 0.16f) * p
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -545,6 +683,120 @@ private class SearchPressLightRenderer {
                 color = Color(0xFF2E333D).copy(alpha = edgeContrastAlpha),
                 radius = discRadius - 0.75f,
                 center = center,
+                style = Stroke(width = 1.5f),
+            )
+        }
+    }
+}
+
+internal class CapsulePressHaloRenderer {
+    private val shader: Any? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                RuntimeShader(CAPSULE_HALO_AGSL)
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+
+    fun draw(
+        scope: DrawScope,
+        cornerRadiusPx: Float,
+        position: Offset,
+        dragDistancePx: Float,
+        isDark: Boolean,
+        progress: Float,
+    ) {
+        val p = progress.coerceIn(0f, 1f)
+        if (p <= 0.001f) return
+        val w = scope.size.width
+        val h = scope.size.height
+        val minDim = min(w, h)
+        if (minDim <= 1f) return
+
+        val clampedPos = Offset(
+            x = position.x.coerceIn(0f, w),
+            y = position.y.coerceIn(0f, h),
+        )
+        val glowRadius = max(minDim * 1.15f, max(w, h) * 0.42f)
+
+        val dragRatio = (dragDistancePx / (minDim * 0.90f)).coerceIn(0f, 1f)
+        val dragT = ((dragRatio - 0.06f) / 0.94f).coerceIn(0f, 1f)
+        val dragBoost = dragT * dragT * (3f - 2f * dragT)
+
+        // Subtle rim/halo + soft edge-biased touch glow (less light than buttons; no body wash / center core)
+        val glowAlpha = (if (isDark) 0.045f + 0.040f * dragBoost else 0.06f + 0.05f * dragBoost) * p
+        val rimAlpha = (if (isDark) 0.20f + 0.22f * dragBoost else 0.34f + 0.26f * dragBoost) * p
+        val meniscusAlpha = (if (isDark) 0.055f + 0.050f * dragBoost else 0.09f + 0.07f * dragBoost) * p
+        val edgeContrastAlpha = (if (isDark) 0f else 0.08f + 0.04f * dragBoost) * p
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val runtimeShader = shader as? RuntimeShader
+            if (runtimeShader != null) {
+                runtimeShader.setFloatUniform("size", w, h)
+                runtimeShader.setFloatUniform("cornerRadius", cornerRadiusPx)
+                runtimeShader.setFloatUniform("position", clampedPos.x, clampedPos.y)
+                runtimeShader.setFloatUniform("glowRadius", glowRadius)
+                runtimeShader.setFloatUniform("glowAlpha", glowAlpha)
+                runtimeShader.setFloatUniform("rimAlpha", rimAlpha)
+                runtimeShader.setFloatUniform("meniscusAlpha", meniscusAlpha)
+                runtimeShader.setFloatUniform("edgeContrastAlpha", edgeContrastAlpha)
+                scope.drawRect(
+                    brush = ShaderBrush(runtimeShader),
+                    blendMode = BlendMode.SrcOver,
+                )
+                return
+            }
+        }
+
+        // API < 33 fallback: subtle touch glow + edge meniscus + crisp inner specular rim
+        val cr = cornerRadiusPx.coerceIn(0f, minDim * 0.5f)
+        val cornerRadius = CornerRadius(cr, cr)
+        scope.drawRoundRect(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = glowAlpha),
+                    0.55f to Color(0xFFF0F7FF).copy(alpha = glowAlpha * 0.35f),
+                    1.0f to Color.Transparent,
+                ),
+                center = clampedPos,
+                radius = glowRadius,
+            ),
+            cornerRadius = cornerRadius,
+        )
+        val meniscusStroke = (minDim * 0.14f).coerceIn(6f, 22f)
+        scope.drawRoundRect(
+            color = Color(0xFFF0F7FF).copy(alpha = meniscusAlpha * 0.45f),
+            topLeft = Offset(meniscusStroke * 0.5f, meniscusStroke * 0.5f),
+            size = Size(
+                (w - meniscusStroke).coerceAtLeast(1f),
+                (h - meniscusStroke).coerceAtLeast(1f),
+            ),
+            cornerRadius = CornerRadius((cr - meniscusStroke * 0.5f).coerceAtLeast(0f)),
+            style = Stroke(width = meniscusStroke),
+        )
+        val strokePx = (minDim * 0.03f).coerceIn(1.5f, 3.5f)
+        scope.drawRoundRect(
+            color = Color.White.copy(alpha = rimAlpha * 0.70f),
+            topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+            size = Size(
+                (w - strokePx).coerceAtLeast(1f),
+                (h - strokePx).coerceAtLeast(1f),
+            ),
+            cornerRadius = CornerRadius((cr - strokePx * 0.5f).coerceAtLeast(0f)),
+            style = Stroke(width = strokePx),
+        )
+        if (edgeContrastAlpha > 0.001f) {
+            scope.drawRoundRect(
+                color = Color(0xFF2E333D).copy(alpha = edgeContrastAlpha),
+                topLeft = Offset(0.75f, 0.75f),
+                size = Size(
+                    (w - 1.5f).coerceAtLeast(1f),
+                    (h - 1.5f).coerceAtLeast(1f),
+                ),
+                cornerRadius = CornerRadius((cr - 0.75f).coerceAtLeast(0f)),
                 style = Stroke(width = 1.5f),
             )
         }
