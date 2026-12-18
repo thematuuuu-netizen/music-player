@@ -511,7 +511,7 @@ private fun SearchGroupLabel(title: String, tokens: AppColorTokens) {
 
 /**
  * Combined Navigation Drawer + Searchable Settings Panel (`§5`: hamburger drawer + Appearance,
- * Tab Labels toggle [OFF default], Theme/Palette, Whole-app Font, Music Pitch/Speed/EQ).
+ * Tab Labels toggle [OFF default], Theme/Palette, Whole-app Font, Music Pitch/EQ).
  * Every toggle uses `LiquidumSwitch` — zero Material switches anywhere.
  */
 @Composable
@@ -526,7 +526,6 @@ fun DrawerAndSettingsPanel(
     onSetPalette: (AccentPalette) -> Unit,
     onSetFontChoice: (String) -> Unit,
     onSetMotionStyle: (String) -> Unit,
-    onSetSpeed: (Float) -> Unit,
     onSetPitch: (Float) -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
     onSetEqBands: (List<Float>) -> Unit,
@@ -807,15 +806,6 @@ fun DrawerAndSettingsPanel(
                 }
 
                 if (showAudio) {
-                    if (matchesFilter("speed", "tempo", "audio", "playback")) {
-                        PlaybackSpeedRulerCard(
-                            value = settings.playbackSpeed,
-                            tokens = tokens,
-                            onValueChange = onSetSpeed,
-                            onReset = { onSetSpeed(1.0f) },
-                        )
-                    }
-
                     if (matchesFilter("pitch", "tone", "audio", "playback")) {
                         AudioParameterStepperCard(
                             title = "Pitch Shift",
@@ -1001,7 +991,7 @@ fun PlaybackSpeedRulerCard(
     val secondary = Color(tokens.textSecondaryArgb)
     val accent = Color(tokens.accentArgb)
     val backdrop = LocalGlassBackdrop.current
-    val bubbleBackdropSource = backdrop?.backdropView
+    val bubbleSurfaceColor = Color(tokens.surfaceArgb)
     val glassTheme = LocalGlassThemeEnv.current
     val fontFamily = LocalAppFontFamily.current
     val bubbleTypeface = remember(fontFamily) {
@@ -1052,70 +1042,99 @@ fun PlaybackSpeedRulerCard(
                     }
                 },
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .size(width = 72.dp, height = 32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                AndroidView(
-                    factory = { ctx ->
-                        BatterySafeLiquidGlassView(ctx).also { glassView ->
-                            val valueText = TextView(ctx).apply {
-                                gravity = Gravity.CENTER
-                                textAlignment = View.TEXT_ALIGNMENT_CENTER
-                                includeFontPadding = false
-                                maxLines = 1
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                                typeface = bubbleTypeface
-                                setTextColor(primary.toArgb())
-                                text = display
-                            }
-                            glassView.addView(
-                                valueText,
-                                FrameLayout.LayoutParams(
-                                    FrameLayout.LayoutParams.MATCH_PARENT,
-                                    FrameLayout.LayoutParams.MATCH_PARENT,
-                                    Gravity.CENTER,
-                                ),
-                            )
-                            qweaBubble = glassView
+            // QWEA0 v2.0.11 LiquidGlassButton.kt:48-60 keeps content inside the glass view;
+            // LiquidGlassView.kt:756-768,772-805 captures an explicitly supplied View and documents
+            // the source/host relationship. Keep the
+            // source a same-sheet sibling surface, never the modal host or global page backdrop.
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        val surfaceView = View(ctx).apply {
+                            val color = bubbleSurfaceColor.toArgb()
+                            setBackgroundColor(color)
+                            tag = color
                         }
-                    },
-                    update = { glassView ->
-                        qweaBubble = glassView
-                        (glassView.getChildAt(0) as? TextView)?.apply {
-                            text = display
+                        addView(
+                            surfaceView,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                        val glassView = BatterySafeLiquidGlassView(ctx).apply {
+                            backdropSource = surfaceView
+                        }
+                        val valueText = TextView(ctx).apply {
+                            gravity = Gravity.CENTER
+                            textAlignment = View.TEXT_ALIGNMENT_CENTER
+                            includeFontPadding = false
+                            maxLines = 1
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                            typeface = bubbleTypeface
                             setTextColor(primary.toArgb())
+                            text = display
                         }
-                        val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
-                        val reduced = glassTheme?.reduceTransparency ?: false
-                        val shortSidePx = with(density) { 32.dp.toPx() }
-                        val cfg = Qwea0GlassConfigs.configKey(
+                        glassView.addView(
+                            valueText,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                Gravity.CENTER,
+                            ),
+                        )
+                        addView(
+                            glassView,
+                            FrameLayout.LayoutParams(
+                                with(density) { 72.dp.roundToPx() },
+                                with(density) { 32.dp.roundToPx() },
+                                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                            ),
+                        )
+                        qweaBubble = glassView
+                    }
+                },
+                update = { host ->
+                    val surfaceView = host.getChildAt(0)
+                    val glassView = host.getChildAt(1) as? BatterySafeLiquidGlassView
+                        ?: return@AndroidView
+                    qweaBubble = glassView
+                    val color = bubbleSurfaceColor.toArgb()
+                    if (surfaceView.tag != color) {
+                        surfaceView.setBackgroundColor(color)
+                        surfaceView.tag = color
+                    }
+                    (glassView.getChildAt(0) as? TextView)?.apply {
+                        text = display
+                        setTextColor(primary.toArgb())
+                    }
+                    if (glassView.backdropSource !== surfaceView) glassView.backdropSource = surfaceView
+                    val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
+                    val reduced = glassTheme?.reduceTransparency ?: false
+                    val shortSidePx = with(density) { 32.dp.toPx() }
+                    val cfg = Qwea0GlassConfigs.configKey(
+                        shortSidePx = shortSidePx,
+                        isDark = isDark,
+                        reduceTransparency = reduced,
+                        isForeground = backdrop?.isForeground ?: true,
+                        isDynamic = backdrop?.isDynamicActive ?: false,
+                        backdropSource = surfaceView,
+                    )
+                    if (glassView.appliedConfigKey != cfg) {
+                        glassView.appliedConfigKey = cfg
+                        Qwea0GlassConfigs.applyClearButton(
+                            view = glassView,
                             shortSidePx = shortSidePx,
                             isDark = isDark,
                             reduceTransparency = reduced,
                             isForeground = backdrop?.isForeground ?: true,
                             isDynamic = backdrop?.isDynamicActive ?: false,
-                            backdropSource = bubbleBackdropSource,
+                            backdropSource = surfaceView,
                         )
-                        if (glassView.appliedConfigKey != cfg) {
-                            glassView.appliedConfigKey = cfg
-                            Qwea0GlassConfigs.applyClearButton(
-                                view = glassView,
-                                shortSidePx = shortSidePx,
-                                isDark = isDark,
-                                reduceTransparency = reduced,
-                                isForeground = backdrop?.isForeground ?: true,
-                                isDynamic = backdrop?.isDynamicActive ?: false,
-                                backdropSource = bubbleBackdropSource,
-                            )
-                            glassView.invalidate()
-                        }
-                    },
-                    modifier = Modifier.matchParentSize(),
-                )
-            }
+                        glassView.invalidate()
+                    }
+                },
+                modifier = Modifier.matchParentSize(),
+            )
 
             Canvas(
                 modifier = Modifier

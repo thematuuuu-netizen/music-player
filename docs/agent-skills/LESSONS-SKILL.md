@@ -81,6 +81,13 @@ Repeating a lesson below is a defect, not bad luck.
   the cap is discarded, never accumulated.
 - Guard: hard-fling test to both edges in the phone checklist.
 
+## 2026-12-17 — tempo bubble sampled the Songs page, tempo was misplaced
+- Phone verdict: Stage 2 fixed the hamburger crash and overscroll, but the tempo bubble still showed the Songs list through it and Playback Speed remained in the wrong place.
+- Proven root cause: `PlaybackSpeedRulerCard` used `backdrop?.backdropView`, which is `backdropContentView` behind the modal. The Now Playing music-settings sheet is drawn in `modalOverlayView`, so the bubble sampled the page instead of the card surface beneath it. The same ruler was also composed in the hamburger drawer and the separate audio sheet.
+- Rule: a modal glass element samples a dedicated sibling surface inside that sheet, behind the glass; never the modal host containing it and never the global page backdrop. Tempo appears only in the intended Now Playing Music Settings sheet.
+- QWEA0 structure: tag `v2.0.11`, `LiquidGlassButton.kt:48-60` embeds its label in the glass view; `LiquidGlassView.kt:756-768,780-805` captures an explicitly assigned source view and warns against self/descendant sources.
+- Guard: source-contract test asserts a sheet-card sibling is created before the QWEA0 view, only one `PlaybackSpeedRulerCard` call remains in Now Playing, and neither the Drawer nor standalone audio sheet contains a speed ruler. Phone checklist checks the sheet-surface refraction and drawer placement.
+
 ## Method lesson — 2026-12-18
 Six fixes shipped with no phone gate between them and the whole round
 had to be selectively rolled back. Binding method now: one

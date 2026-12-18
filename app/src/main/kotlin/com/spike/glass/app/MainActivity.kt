@@ -972,11 +972,6 @@ private fun ModalOverlayLayer(
                         state.prefsStore.setMotionStyle(m)
                         state.settings = state.settings.copy(motionStyleId = m)
                     },
-                    onSetSpeed = { sp ->
-                        state.prefsStore.setPlaybackSpeed(sp)
-                        state.player.setAudioSpeed(sp)
-                        state.settings = state.settings.copy(playbackSpeed = sp)
-                    },
                     onSetPitch = { pt ->
                         state.prefsStore.setPlaybackPitch(pt)
                         state.player.setAudioPitch(pt)
@@ -1131,11 +1126,6 @@ private fun ModalOverlayLayer(
                 NowPlayingAudioSheet(
                     settings = state.settings,
                     tokens = tokens,
-                    onSetSpeed = { sp ->
-                        state.prefsStore.setPlaybackSpeed(sp)
-                        state.player.setAudioSpeed(sp)
-                        state.settings = state.settings.copy(playbackSpeed = sp)
-                    },
                     onSetPitch = { pt ->
                         state.prefsStore.setPlaybackPitch(pt)
                         state.player.setAudioPitch(pt)

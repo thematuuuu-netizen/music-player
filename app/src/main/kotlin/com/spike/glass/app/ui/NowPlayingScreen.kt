@@ -1555,7 +1555,6 @@ private fun NowPlayingMusicSettingsSheet(
 fun NowPlayingAudioSheet(
     settings: AppSettingsState,
     tokens: AppColorTokens,
-    onSetSpeed: (Float) -> Unit,
     onSetPitch: (Float) -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
     onSetEqBands: (List<Float>) -> Unit,
@@ -1586,14 +1585,8 @@ fun NowPlayingAudioSheet(
             verticalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
         ) {
             BasicText(
-                text = "Audio EQ, Pitch & Speed",
+                text = "Audio EQ & Pitch",
                 style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-            )
-            PlaybackSpeedRulerCard(
-                value = settings.playbackSpeed,
-                tokens = tokens,
-                onValueChange = onSetSpeed,
-                onReset = { onSetSpeed(1.0f) },
             )
             AudioParameterStepperCard(
                 title = "Pitch",
