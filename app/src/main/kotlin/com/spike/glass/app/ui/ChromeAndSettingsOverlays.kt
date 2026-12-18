@@ -137,6 +137,7 @@ enum class SettingsSectionTab(val label: String) {
 private object SearchMorphAnchor {
     var buttonWindowRect: Rect? by mutableStateOf(null)
     var morphActive: Boolean by mutableStateOf(false)
+    var capsuleReady: Boolean by mutableStateOf(false)
 }
 
 private fun morphLerp(a: Float, b: Float, f: Float): Float = a + (b - a) * f
@@ -196,6 +197,8 @@ fun TopRightPersistentChrome(
                 }
                 .graphicsLayer {
                     val hideForMerge = SearchMorphAnchor.morphActive &&
+                        SearchMorphAnchor.buttonWindowRect != null &&
+                        SearchMorphAnchor.capsuleReady &&
                         !reduceMotion &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     if (hideForMerge) {
@@ -262,19 +265,28 @@ fun SearchOverlayPanel(
     reduceTransparency: Boolean = false,
 ) {
     val backdrop = LocalGlassBackdrop.current
+    val glassTheme = LocalGlassThemeEnv.current
     val openProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 438.6f),
+        animationSpec = if (reduceMotion) snap() else if (visible) {
+            spring(dampingRatio = 0.80f, stiffness = 438.6f)
+        } else {
+            spring(dampingRatio = 1f, stiffness = 520f)
+        },
         label = "searchOpen",
     )
     val fadeProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 607.1f),
+        animationSpec = if (reduceMotion) snap() else if (visible) {
+            spring(dampingRatio = 1f, stiffness = 620f)
+        } else {
+            spring(dampingRatio = 1f, stiffness = 750f)
+        },
         label = "searchFade",
     )
     val focusScale by animateFloatAsState(
         targetValue = if (visible) 1f else 0.92f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.80f, stiffness = 438.6f),
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.85f, stiffness = 438.6f),
         label = "searchFocus",
     )
 
@@ -283,15 +295,34 @@ fun SearchOverlayPanel(
         (!visible && (fadeProgress > 0.002f || openProgress > 0.002f))
     val isMergeActive = useLiquidMerge && (visible || openProgress > 0.002f || fadeProgress > 0.002f)
 
+    var morphGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+    var restGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+
     DisposableEffect(isMergeActive) {
         SearchMorphAnchor.morphActive = isMergeActive
+        if (!isMergeActive) {
+            SearchMorphAnchor.capsuleReady = false
+        }
         onDispose {
-            if (isMergeActive) SearchMorphAnchor.morphActive = false
+            if (isMergeActive) {
+                SearchMorphAnchor.morphActive = false
+                SearchMorphAnchor.capsuleReady = false
+            }
         }
     }
     DisposableEffect(backdrop, isTransitioning) {
         val endMotion = if (isTransitioning) backdrop?.beginAnimationMotion() else null
         onDispose { endMotion?.invoke() }
+    }
+    DisposableEffect(backdrop, morphGlassView) {
+        val view = morphGlassView
+        if (backdrop != null && view != null) backdrop.registerGlassView(view)
+        onDispose { if (backdrop != null && view != null) backdrop.unregisterGlassView(view) }
+    }
+    DisposableEffect(backdrop, restGlassView) {
+        val view = restGlassView
+        if (backdrop != null && view != null) backdrop.registerGlassView(view)
+        onDispose { if (backdrop != null && view != null) backdrop.unregisterGlassView(view) }
     }
 
     if (!visible && fadeProgress <= 0.002f && openProgress <= 0.002f) return
@@ -302,7 +333,6 @@ fun SearchOverlayPanel(
     val textPrimary = Color(tokens.textPrimaryArgb)
     val textSecondary = Color(tokens.textSecondaryArgb)
     val accent = Color(tokens.accentArgb)
-    val divider = Color(tokens.dividerArgb)
 
     val query = queryState.text.toString().trim()
 
@@ -340,7 +370,8 @@ fun SearchOverlayPanel(
     }
     val density = LocalDensity.current
     val densityPx = density.density
-    val isDark = LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false
+    val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
+    val effectiveReduceTransparency = reduceTransparency || (glassTheme?.reduceTransparency ?: false)
     val radiusMdPx = with(density) { DesignTokens.RADIUS_MD_DP.dp.toPx() }
     var morphOriginX by remember { mutableStateOf(0f) }
     var morphOriginY by remember { mutableStateOf(0f) }
@@ -348,15 +379,40 @@ fun SearchOverlayPanel(
     var headerHeightPx by remember { mutableStateOf(0) }
 
     val tClamped = openProgress.coerceIn(0f, 1f)
+    val scrimAlpha = fadeProgress.coerceIn(0f, 1f)
+    val resultsAlpha = if (useLiquidMerge) {
+        ((scrimAlpha - 0.55f) / 0.45f).coerceIn(0f, 1f)
+    } else {
+        scrimAlpha
+    }
     val capsuleTextAlpha = if (useLiquidMerge) {
-        ((tClamped - 0.38f) / 0.40f).coerceIn(0f, 1f)
+        ((tClamped - 0.55f) / 0.30f).coerceIn(0f, 1f)
     } else {
         1f
     }
-    val capsuleRestAlpha = if (useLiquidMerge) {
-        ((tClamped - 0.80f) / 0.20f).coerceIn(0f, 1f)
-    } else {
-        1f
+
+    val capWin = capsuleWindowRect
+    val btnWin = SearchMorphAnchor.buttonWindowRect
+    val capLocal = capWin?.let {
+        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+    }
+    val btnLocal = btnWin?.let {
+        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+    }
+
+    val hasMorphRects = btnLocal != null && capLocal != null
+    val fallbackNoBtnAnchor = useLiquidMerge && btnLocal == null && capLocal != null
+    val isAtRest = visible && openProgress >= 0.995f
+    val showMorphOverlay = useLiquidMerge &&
+        isMergeActive &&
+        !isAtRest &&
+        hasMorphRects
+    val capsuleRestAlpha = if (!useLiquidMerge || isAtRest || fallbackNoBtnAnchor) 1f else 0f
+    val morphAlpha = if (showMorphOverlay) 1f else 0f
+
+    DisposableEffect(isMergeActive, hasMorphRects) {
+        SearchMorphAnchor.capsuleReady = isMergeActive && hasMorphRects
+        onDispose {}
     }
 
     Box(
@@ -373,7 +429,7 @@ fun SearchOverlayPanel(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = fadeProgress.coerceIn(0f, 1f)
+                    alpha = scrimAlpha
                 }
                 .background(bg)
                 .clickable(
@@ -395,8 +451,8 @@ fun SearchOverlayPanel(
                         scaleX = s
                         scaleY = s
                     }
-                    translationY = (1f - openProgress) * 14.dp.toPx()
-                    alpha = fadeProgress.coerceIn(0f, 1f)
+                    translationY = (1f - tClamped) * 14.dp.toPx()
+                    alpha = resultsAlpha
                 },
         ) {
             Spacer(modifier = Modifier.padding(top = with(density) { headerHeightPx.toDp() }))
@@ -518,33 +574,22 @@ fun SearchOverlayPanel(
                             }
                         }
                     }
-
-
-
-
-
                 }
             }
         }
 
         // Layer 3: true QWEA0 Liquid Merge (setPrimaryShape + setSecondaryShape smin blend, API 33+)
-        if (useLiquidMerge && capsuleRestAlpha < 0.999f) {
-            val capWin = capsuleWindowRect
-            val btnWin = SearchMorphAnchor.buttonWindowRect
-            val capLocal = capWin?.let {
-                Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
-            }
-            val btnLocal = btnWin?.let {
-                Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
-            }
-            val morphHeightPx = (maxOf(capLocal?.bottom ?: 0f, btnLocal?.bottom ?: 0f) + 32f * densityPx)
+        if (showMorphOverlay) {
+            val btn = btnLocal!!
+            val cap = capLocal!!
+            val morphHeightPx = (maxOf(cap.bottom, btn.bottom) + 40f * densityPx)
                 .coerceAtLeast(120f * densityPx)
-            val morphAlpha = (1f - capsuleRestAlpha).coerceIn(0f, 1f)
+            val isFg = backdrop?.isForeground ?: true
             val configKey = Qwea0GlassConfigs.configKey(
-                shortSidePx = (btnLocal?.height ?: capLocal?.height ?: (48f * densityPx)),
+                shortSidePx = btn.height,
                 isDark = isDark,
-                reduceTransparency = reduceTransparency,
-                isForeground = true,
+                reduceTransparency = effectiveReduceTransparency,
+                isForeground = isFg,
                 isDynamic = true,
                 backdropSource = backdropSource,
             )
@@ -554,24 +599,26 @@ fun SearchOverlayPanel(
                     BatterySafeLiquidGlassView(ctx).also { view ->
                         Qwea0GlassConfigs.applyClearButton(
                             view = view,
-                            shortSidePx = (btnLocal?.height ?: capLocal?.height ?: (48f * densityPx)),
+                            shortSidePx = btn.height,
                             isDark = isDark,
-                            reduceTransparency = reduceTransparency,
-                            isForeground = true,
+                            reduceTransparency = effectiveReduceTransparency,
+                            isForeground = isFg,
                             isDynamic = true,
                             backdropSource = backdropSource,
                         )
                         view.appliedConfigKey = configKey
+                        morphGlassView = view
                     }
                 },
                 update = { view ->
+                    morphGlassView = view
                     if (view.appliedConfigKey != configKey) {
                         Qwea0GlassConfigs.applyClearButton(
                             view = view,
-                            shortSidePx = (btnLocal?.height ?: capLocal?.height ?: (48f * densityPx)),
+                            shortSidePx = btn.height,
                             isDark = isDark,
-                            reduceTransparency = reduceTransparency,
-                            isForeground = true,
+                            reduceTransparency = effectiveReduceTransparency,
+                            isForeground = isFg,
                             isDynamic = true,
                             backdropSource = backdropSource,
                         )
@@ -579,46 +626,40 @@ fun SearchOverlayPanel(
                     }
                     view.alpha = morphAlpha
 
-                    val cap = capLocal
-                    val btn = btnLocal
-                    if (cap != null && btn != null) {
-                        val p = openProgress
-                        val rawLeft = morphLerp(btn.left, cap.left, p)
-                        val rawRight = morphLerp(btn.right, cap.right, p)
-                        val left = rawLeft.coerceAtMost(rawRight - 2f)
-                        val right = rawRight.coerceAtLeast(left + 2f)
-                        val rawTop = morphLerp(btn.top, cap.top, p)
-                        val rawBottom = morphLerp(btn.bottom, cap.bottom, p)
-                        val bottom = rawBottom.coerceAtLeast(rawTop + 2f)
-                        val btnRadius = minOf(btn.width, btn.height) / 2f
-                        val capRadius = minOf(cap.height / 2f, radiusMdPx)
-                        val primaryCorner = morphLerp(btnRadius, capRadius, tClamped)
+                    val p = openProgress
+                    val rawLeft = morphLerp(btn.left, cap.left, p)
+                    val rawRight = morphLerp(btn.right, cap.right, p)
+                    val left = rawLeft.coerceAtMost(rawRight - 2f)
+                    val right = rawRight.coerceAtLeast(left + 2f)
+                    val rawTop = morphLerp(btn.top, cap.top, p)
+                    val rawBottom = morphLerp(btn.bottom, cap.bottom, p)
+                    val bottom = rawBottom.coerceAtLeast(rawTop + 2f)
+                    val btnRadius = minOf(btn.width, btn.height) / 2f
+                    val capRadius = minOf(cap.height / 2f, radiusMdPx)
+                    val primaryCorner = morphLerp(btnRadius, capRadius, tClamped)
 
-                        view.setPrimaryShape(RectF(left, rawTop, right, bottom), primaryCorner)
+                    view.setPrimaryShape(RectF(left, rawTop, right, bottom), primaryCorner)
 
-                        if (tClamped > 0.005f && tClamped < 0.995f) {
-                            val btnCx = (btn.left + btn.right) / 2f
-                            val btnCy = (btn.top + btn.bottom) / 2f
-                            val secCx = morphLerp(btnCx, cap.right - btnRadius, (tClamped * 0.45f).coerceIn(0f, 1f))
-                            val secHalf = btnRadius * (1f - tClamped * 0.72f).coerceAtLeast(0.08f)
-                            val smoothingPx = (sin(tClamped * PI.toFloat()) * 28f * densityPx).coerceIn(0f, 200f)
-                            view.setSecondaryShape(
-                                rect = RectF(secCx - secHalf, btnCy - secHalf, secCx + secHalf, btnCy + secHalf),
-                                cornerRadiusPx = 999f,
-                                smoothing = smoothingPx,
-                            )
-                        } else {
-                            view.setSecondaryShape(null, 999f, 0f)
-                        }
-                    } else if (cap != null) {
-                        val capRadius = minOf(cap.height / 2f, radiusMdPx)
-                        view.setPrimaryShape(RectF(cap.left, cap.top, cap.right, cap.bottom), capRadius)
+                    if (tClamped > 0.005f && tClamped < 0.995f) {
+                        val btnCx = (btn.left + btn.right) / 2f
+                        val btnCy = (btn.top + btn.bottom) / 2f
+                        val secCx = morphLerp(btnCx, cap.right - btnRadius, (tClamped * 0.45f).coerceIn(0f, 1f))
+                        val secHalf = btnRadius * (1f - tClamped * 0.72f).coerceAtLeast(0.08f)
+                        val smoothingPx = (sin(tClamped * PI.toFloat()) * 28f * densityPx).coerceIn(0f, 200f)
+                        view.setSecondaryShape(
+                            rect = RectF(secCx - secHalf, btnCy - secHalf, secCx + secHalf, btnCy + secHalf),
+                            cornerRadiusPx = 999f,
+                            smoothing = smoothingPx,
+                        )
+                    } else {
                         view.setSecondaryShape(null, 999f, 0f)
                     }
                 },
+                onRelease = { view ->
+                    if (morphGlassView === view) morphGlassView = null
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 0.dp)
                     .height(with(density) { morphHeightPx.toDp() }),
             )
         }
@@ -643,68 +684,181 @@ fun SearchOverlayPanel(
                         }
                     },
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
                         .onGloballyPositioned { coords ->
                             capsuleWindowRect = coords.boundsInWindow()
-                        }
-                        .clip(RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
-                        .background(surface.copy(alpha = surface.alpha * capsuleRestAlpha))
-                        .border(
-                            1.dp,
-                            divider.copy(alpha = divider.alpha * capsuleRestAlpha),
-                            RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp),
-                        )
-                        .graphicsLayer { alpha = capsuleTextAlpha }
-                        .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
-                ) {
-                    val iconInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
-                    Image(
-                        imageVector = AppIcons.Search,
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(iconInk),
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
-                    BasicTextField(
-                        state = queryState,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        textStyle = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                        cursorBrush = SolidColor(accent),
-                        decorator = TextFieldDecorator { inner ->
-                            Box(modifier = Modifier.padding(vertical = 10.dp)) {
-                                if (queryState.text.isEmpty()) {
-                                    BasicText(
-                                        text = "Search songs, albums, artists...",
-                                        style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 16.sp),
-                                    )
-                                }
-                                inner()
-                            }
                         },
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (query.isNotEmpty()) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                .clip(CircleShape)
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = "Clear search"
+                ) {
+                    // Resting search capsule uses the exact same QWEA0 glass material as the Home button.
+                    // Always composed so onGloballyPositioned measures frame 0; hard handoff via alpha 0f/1f.
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = capsuleRestAlpha },
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                FrameLayout(ctx).apply {
+                                    val surfaceView = View(ctx).apply {
+                                        val color = bg.toArgb()
+                                        setBackgroundColor(color)
+                                        tag = color
+                                        visibility = if (backdropSource != null) View.GONE else View.VISIBLE
+                                    }
+                                    addView(
+                                        surfaceView,
+                                        FrameLayout.LayoutParams(
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                        ),
+                                    )
+                                    val glassView = BatterySafeLiquidGlassView(ctx)
+                                    val effectiveSource = backdropSource ?: surfaceView
+                                    val initShortSidePx = with(density) { DesignTokens.MIN_TOUCH_TARGET_DP.dp.toPx() }
+                                    val isFg = backdrop?.isForeground ?: true
+                                    val isDyn = backdrop?.isDynamicActive ?: false
+                                    val initKey = Qwea0GlassConfigs.configKey(
+                                        shortSidePx = initShortSidePx,
+                                        isDark = isDark,
+                                        reduceTransparency = effectiveReduceTransparency,
+                                        isForeground = isFg,
+                                        isDynamic = isDyn,
+                                        backdropSource = effectiveSource,
+                                    )
+                                    Qwea0GlassConfigs.applyClearButton(
+                                        view = glassView,
+                                        shortSidePx = initShortSidePx,
+                                        isDark = isDark,
+                                        reduceTransparency = effectiveReduceTransparency,
+                                        isForeground = isFg,
+                                        isDynamic = isDyn,
+                                        backdropSource = effectiveSource,
+                                    )
+                                    glassView.appliedConfigKey = initKey
+                                    addView(
+                                        glassView,
+                                        FrameLayout.LayoutParams(
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                        ),
+                                    )
+                                    restGlassView = glassView
                                 }
-                                .clickable { queryState.clearText() },
-                        ) {
-                            Image(
-                                imageVector = AppIcons.Close,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(iconInk),
-                                modifier = Modifier.size(16.dp),
-                            )
+                            },
+                            update = { host ->
+                                val surfaceView = host.getChildAt(0)
+                                val glassView = host.getChildAt(1) as? BatterySafeLiquidGlassView
+                                    ?: return@AndroidView
+                                restGlassView = glassView
+                                val bgColor = bg.toArgb()
+                                if (surfaceView.tag != bgColor) {
+                                    surfaceView.setBackgroundColor(bgColor)
+                                    surfaceView.tag = bgColor
+                                }
+                                val desiredVis = if (backdropSource == null) View.VISIBLE else View.GONE
+                                if (surfaceView.visibility != desiredVis) {
+                                    surfaceView.visibility = desiredVis
+                                }
+                                val effectiveSource = backdropSource ?: surfaceView
+                                if (glassView.backdropSource !== effectiveSource) {
+                                    glassView.backdropSource = effectiveSource
+                                }
+                                val measuredW = if (host.width > 0) host.width.toFloat() else (capsuleWindowRect?.width ?: 0f)
+                                val measuredH = if (host.height > 0) host.height.toFloat() else (capsuleWindowRect?.height ?: 0f)
+                                val shortSidePx = (if (measuredH > 1f) measuredH else with(density) { DesignTokens.MIN_TOUCH_TARGET_DP.dp.toPx() })
+                                val isFg = backdrop?.isForeground ?: true
+                                val isDyn = backdrop?.isDynamicActive ?: false
+                                val cfg = Qwea0GlassConfigs.configKey(
+                                    shortSidePx = shortSidePx,
+                                    isDark = isDark,
+                                    reduceTransparency = effectiveReduceTransparency,
+                                    isForeground = isFg,
+                                    isDynamic = isDyn,
+                                    backdropSource = effectiveSource,
+                                )
+                                if (glassView.appliedConfigKey != cfg) {
+                                    Qwea0GlassConfigs.applyClearButton(
+                                        view = glassView,
+                                        shortSidePx = shortSidePx,
+                                        isDark = isDark,
+                                        reduceTransparency = effectiveReduceTransparency,
+                                        isForeground = isFg,
+                                        isDynamic = isDyn,
+                                        backdropSource = effectiveSource,
+                                    )
+                                    glassView.appliedConfigKey = cfg
+                                    glassView.invalidate()
+                                }
+                                if (measuredW > 1f && measuredH > 1f) {
+                                    val capRadius = minOf(measuredH / 2f, radiusMdPx)
+                                    glassView.setPrimaryShape(RectF(0f, 0f, measuredW, measuredH), capRadius)
+                                    glassView.setSecondaryShape(null, 999f, 0f)
+                                }
+                            },
+                            onRelease = { host ->
+                                val glassView = host.getChildAt(1) as? BatterySafeLiquidGlassView
+                                if (glassView != null && restGlassView === glassView) restGlassView = null
+                            },
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                            .graphicsLayer { alpha = capsuleTextAlpha }
+                            .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
+                    ) {
+                        val iconInk = strictIconInk(isDark)
+                        Image(
+                            imageVector = AppIcons.Search,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(iconInk),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
+                        BasicTextField(
+                            state = queryState,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            textStyle = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                            cursorBrush = SolidColor(accent),
+                            decorator = TextFieldDecorator { inner ->
+                                Box(modifier = Modifier.padding(vertical = 10.dp)) {
+                                    if (queryState.text.isEmpty()) {
+                                        BasicText(
+                                            text = "Search songs, albums, artists...",
+                                            style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 16.sp),
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (query.isNotEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                    .clip(CircleShape)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Clear search"
+                                    }
+                                    .clickable { queryState.clearText() },
+                            ) {
+                                Image(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = null,
+                                    colorFilter = ColorFilter.tint(iconInk),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                 }
