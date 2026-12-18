@@ -113,7 +113,7 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
-import com.styropyr0.prismal.components.PrismalGlassButton
+import com.spike.glass.app.glass.PrismalSearchGlassButton
 import com.styropyr0.prismal.sources.PrismalGlassLayer
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -187,11 +187,11 @@ fun TopRightPersistentChrome(
         val searchButtonSize = DesignTokens.TOP_ACTION_BUTTON_DP.dp
         val searchIsDark = LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false
         if (prismalBackdrop != null) {
-            PrismalGlassButton(
-                onClick = { if (visible) onSearchClick() },
+            PrismalSearchGlassButton(
                 backdrop = prismalBackdrop,
-                isInteractive = visible,
-                height = searchButtonSize,
+                isDark = searchIsDark,
+                enabled = visible,
+                onClick = { if (visible) onSearchClick() },
                 modifier = Modifier
                     .size(searchButtonSize)
                     .graphicsLayer { alpha = if (visible) 1f else 0.5f }
@@ -199,8 +199,6 @@ fun TopRightPersistentChrome(
                         contentDescription = "Search"
                         if (!visible) disabled()
                     },
-                contentPadding = PaddingValues(0.dp),
-                hapticFeedback = visible,
             ) {
                 Image(
                     imageVector = AppIcons.Search,

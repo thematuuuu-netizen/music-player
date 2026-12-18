@@ -9,32 +9,35 @@ only from evidence — a phone verdict, a crash trace, a proven root
 cause — never speculation, never the agent grading its own work.
 Repeating a lesson below is a defect, not bad luck.
 
-## 2026-12-17 — a ripple overlay cannot substitute for Prismal glass
-- Phone verdict: Stage 3 (`4947e15`) and Stage 3C were REJECTED. The user
-  reported a uniform white disc first, then a flat 2D circle rather than
-  the blurred glass demo look; dragging did not make the desired light
-  visible. Stage 3E phone verdict is pending.
-- Proven root cause: Stage 3's centered-finger highlight sat entirely on
-  the shader's full-intensity plateau (50.33dp button; 1.5× radius gave a
-  37.7475dp plateau against a 25.165dp disc reach). Stage 3C's authorized
-  0.6× radius narrowed that footprint, but the user's video established
-  that the look they want is not the ripple alone: it is Prismal's full
-  backdrop blur/refraction, specular, press-lift and ripple stack. Verified
-  against PrismalAGSL `v1.0.8` commit
-  `0970141d2a77f2e7fc5ce9f5acd2cd82aead7e04`, especially
-  `PrismalGlassButton.kt:124-208`, `PrismalGlassSurface.kt:81-158`,
-  and the page-layer pattern in `README.md:481-493`. Stage 3E removes the
-  QWEA0-disc overlay implementation rather than stacking a second ripple.
-- Rule: when the reference depends on a library's composed glass stack,
-  use its pinned component and official backdrop layer; do not imitate the
-  appearance with an app-side overlay. Prototype on one button and phone
-  test before generalizing.
-- Guard: `NowPlayingAndHaloTest` keeps the app-owned shader registry at
-  Halo-only; the Stage 3 overlay guard is removed with its implementation.
-  The page's official `prismalGlassLayer` is shared to the sibling overlay,
-  whose scene-tick read refreshes sampling on scroll. Repo-wide search must
-  find no app-side press-ripple symbols. The phone checklist remains the
-  visual/performance acceptance gate.
+## 2026-12-17 — Stage 3 Search required Prismal glass, then a Search-only interaction exception
+- Phone verdicts: Stage 3 (`4947e15`) and Stage 3C were REJECTED for a
+  uniform white disc / flat circle and an ineffective drag light. Stage 3E
+  opened Search, but its disc looked white/clear instead of grey like the
+  QWEA0 hamburger and its press light washed the whole button.
+- Proven root causes: early app-side discs lacked Prismal's backdrop
+  blur/refraction/specular stack. Stage 3E used that glass stack, but left
+  the tint absent and inherited Prismal's internal `PrismalPressRipple`
+  fixed full-surface wash plus 1.5× radius. Verified against PrismalAGSL
+  `v1.0.8` commit `0970141d2a77f2e7fc5ce9f5acd2cd82aead7e04`, especially
+  `PrismalGlassButton.kt:124-208`, `PrismalGlassSurface.kt:81-158`, and
+  `interactive/PrismalPressRipple.kt:66-99`. QWEA0's actual clear-button
+  tint is white at alpha 0.14 in dark mode / 0.24 in light mode
+  (`Qwea0GlassHost.kt:182`); this is the source for Search, not an invented
+  grey.
+- Rule: retain Prismal's public glass draw/effect/specular stack and backdrop.
+  For Search only, the user's Stage 3F2 authorization permits an app-side
+  interaction/ripple composition: no whole-disc wash, 0.6× radius with
+  continuously transparent-ended mist, source spring (0.5/300), tracked
+  drag, and a stationary glow center through release fade. Do not generalize
+  this exception or restore the prior QWEA0 overlay.
+- Guard: `TopRightPersistentChrome` routes only Search to
+  `PrismalSearchGlassButton`; the hamburger remains `LiquidumGlassButton`.
+  `scripts/check-pitfalls.sh` passes its 24 checks and `build-spike` compiles
+  the release APK. `test-design` remains red; its exact failing test names
+  could not be recovered from the CI log/artifact endpoints. The phone
+  checklist remains the visual/performance acceptance gate for grey match,
+  local drag light, release behavior, repeated presses, and Search opening
+  the console. Stage 3F2 has not yet received a phone verdict.
 
 ## 2026-12-18 — press glow rendered as a raw white square
 - Phone verdict: REJECTED (build `362855f`). Pressing a glass button
