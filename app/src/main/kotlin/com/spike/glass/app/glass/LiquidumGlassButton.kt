@@ -1,5 +1,8 @@
 package com.spike.glass.app.glass
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -21,8 +24,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,6 +69,7 @@ fun LiquidumGlassButton(
     iconSize: Dp = DesignTokens.TOP_ACTION_ICON_DP.dp,
     tintOverride: Color? = null,
     enabled: Boolean = true,
+    searchPressLight: Boolean = false,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -77,6 +85,21 @@ fun LiquidumGlassButton(
     val pressPhysics = remember { GlassPressPhysics(widthDp, heightDp) }.apply {
         setSize(widthDp, heightDp)
         this.reduceMotion = reduceMotion
+    }
+    val searchLight = remember(searchPressLight) {
+        if (searchPressLight) SearchPressLightState() else null
+    }
+    val searchLightSpring = remember(searchPressLight) {
+        if (searchPressLight) {
+            spring<Float>(dampingRatio = 0.5f, stiffness = 300f, visibilityThreshold = 0.001f)
+        } else {
+            null
+        }
+    }
+    LaunchedEffect(searchPressLight, searchLight?.pressed) {
+        val light = searchLight ?: return@LaunchedEffect
+        val springSpec = searchLightSpring ?: return@LaunchedEffect
+        light.progress.animateTo(if (light.pressed) 1f else 0f, springSpec)
     }
 
     val fallbackAppearance = remember { GlassAppearance(initialDark = false, heightDp = heightDp) }
@@ -141,17 +164,25 @@ fun LiquidumGlassButton(
                     }
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(searchPressLight) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!currentEnabled) return@awaitEachGesture
                     val d = density.density
                     pressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
                     runningTicker = true
+                    searchLight?.let { light ->
+                        light.center = down.position.clampTo(size.width, size.height)
+                        light.pressed = true
+                    }
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null || !change.pressed) {
+                            searchLight?.let { light ->
+                                change?.let { light.center = it.position.clampTo(size.width, size.height) }
+                                light.pressed = false
+                            }
                             pressPhysics.pointerUp()
                             val hit = change != null &&
                                 change.position.x in -12f..(size.width + 12f) &&
@@ -161,6 +192,9 @@ fun LiquidumGlassButton(
                             }
                             break
                         } else {
+                            searchLight?.let { light ->
+                                light.center = change.position.clampTo(size.width, size.height)
+                            }
                             pressPhysics.pointerMove(change.position.x.toDouble() / d, change.position.y.toDouble() / d)
                         }
                     }
@@ -234,6 +268,27 @@ fun LiquidumGlassButton(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+
+        searchLight?.let { light ->
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .graphicsLayer {
+                        scaleX = sX
+                        scaleY = sY
+                        translationX = driftXPx
+                        translationY = driftYPx
+                    },
+            ) {
+                drawSearchPressMist(
+                    center = light.center,
+                    size = size,
+                    progress = light.progress.value.coerceIn(0f, 1f),
+                    discAlpha = viewAlpha,
+                )
+            }
         }
 
         val iconColor = (tintOverride ?: strictIconInk(isDark))
@@ -369,4 +424,42 @@ fun LiquidumPressIconButton(
                 },
         )
     }
+}
+
+/** Allocated only for the Search CLEAR disc; other QWEA0 buttons have no added light state. */
+private class SearchPressLightState {
+    val progress = Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) }
+    var center by mutableStateOf(Offset.Zero)
+    var pressed by mutableStateOf(false)
+}
+
+private fun Offset.clampTo(width: Int, height: Int): Offset = Offset(
+    x = x.coerceIn(0f, width.toFloat()),
+    y = y.coerceIn(0f, height.toFloat()),
+)
+
+/** Search-only QWEA0 disc light: a clipped, Gaussian-shaped radial brush under the icon. */
+private fun DrawScope.drawSearchPressMist(
+    center: Offset,
+    size: androidx.compose.ui.geometry.Size,
+    progress: Float,
+    discAlpha: Float,
+) {
+    val p = progress.coerceIn(0f, 1f)
+    if (p <= 0f || discAlpha <= 0f) return
+
+    val radius = size.minDimension * 0.55f
+    val peakAlpha = 0.22f * p * discAlpha
+    val mist = Brush.radialGradient(
+        colorStops = arrayOf(
+            0f to Color.White.copy(alpha = peakAlpha),
+            0.15f to Color.White.copy(alpha = peakAlpha * 0.90f),
+            0.32f to Color.White.copy(alpha = peakAlpha * 0.63f),
+            0.58f to Color.White.copy(alpha = peakAlpha * 0.22f),
+            1f to Color.Transparent,
+        ),
+        center = center,
+        radius = radius,
+    )
+    drawCircle(brush = mist, center = center, radius = radius)
 }

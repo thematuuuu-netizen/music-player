@@ -9,35 +9,31 @@ only from evidence — a phone verdict, a crash trace, a proven root
 cause — never speculation, never the agent grading its own work.
 Repeating a lesson below is a defect, not bad luck.
 
-## 2026-12-17 — Stage 3 Search required Prismal glass, then a Search-only interaction exception
-- Phone verdicts: Stage 3 (`4947e15`) and Stage 3C were REJECTED for a
-  uniform white disc / flat circle and an ineffective drag light. Stage 3E
-  opened Search, but its disc looked white/clear instead of grey like the
-  QWEA0 hamburger and its press light washed the whole button.
-- Proven root causes: early app-side discs lacked Prismal's backdrop
-  blur/refraction/specular stack. Stage 3E used that glass stack, but left
-  the tint absent and inherited Prismal's internal `PrismalPressRipple`
-  fixed full-surface wash plus 1.5× radius. Verified against PrismalAGSL
-  `v1.0.8` commit `0970141d2a77f2e7fc5ce9f5acd2cd82aead7e04`, especially
-  `PrismalGlassButton.kt:124-208`, `PrismalGlassSurface.kt:81-158`, and
-  `interactive/PrismalPressRipple.kt:66-99`. QWEA0's actual clear-button
-  tint is white at alpha 0.14 in dark mode / 0.24 in light mode
-  (`Qwea0GlassHost.kt:182`); this is the source for Search, not an invented
-  grey.
-- Rule: retain Prismal's public glass draw/effect/specular stack and backdrop.
-  For Search only, the user's Stage 3F2 authorization permits an app-side
-  interaction/ripple composition: no whole-disc wash, 0.6× radius with
-  continuously transparent-ended mist, source spring (0.5/300), tracked
-  drag, and a stationary glow center through release fade. Do not generalize
-  this exception or restore the prior QWEA0 overlay.
-- Guard: `TopRightPersistentChrome` routes only Search to
-  `PrismalSearchGlassButton`; the hamburger remains `LiquidumGlassButton`.
-  `scripts/check-pitfalls.sh` passes its 24 checks and `build-spike` compiles
-  the release APK. `test-design` remains red; its exact failing test names
-  could not be recovered from the CI log/artifact endpoints. The phone
-  checklist remains the visual/performance acceptance gate for grey match,
-  local drag light, release behavior, repeated presses, and Search opening
-  the console. Stage 3F2 has not yet received a phone verdict.
+## 2026-12-18 — Search press-light restart: preserve QWEA0 grey, draw a contrasty local spot
+- Phone verdict: the full Stage 3–3F2 phase was rejected. At `ec9d9de`,
+  Search's disc was white rather than grey like the hamburger, and its press
+  light was effectively invisible.
+- Proven root cause: Stage 3F2 painted a white tint at light-mode alpha
+  0.24 over a light page, turning the disc white; its white press spot peaked
+  at only 0.20, so white over white had no visible contrast. The QWEA0
+  material itself is the accepted grey source. The restart restores the
+  exact Search construction from `0bd2a04` before adding only an under-icon
+  local light; no tint, glass config, geometry, backdrop, or other button is
+  changed.
+- Rule: keep the Search CLEAR disc identical to hamburger at rest. For this
+  Search-only spot, use white peak alpha 0.22, radius 0.55× the disc's
+  minimum dimension, monotonically fading Gaussian-style stops ending at
+  transparent, spring damping 0.5/stiffness 300, bounded progress [0,1],
+  snap-to-finger drag tracking, and freeze the center during release fade.
+  Draw nothing at zero progress; never add an all-disc wash or fallback fill.
+- Guard: Step 1 restores `TopRightPersistentChrome` and the relevant glass
+  implementation files to `0bd2a04` and removes all Prismal references from
+  `app/` and `design/`. Step 2 opts in only the Search call via
+  `searchPressLight`; the hamburger and all other buttons retain the default
+  no-light path. `scripts/check-pitfalls.sh` passes 24 checks; phone testing
+  remains the visual/performance gate for grey identity, visibility, local
+  drag/release behavior, scroll/repeated presses, and Search action.
+
 
 ## 2026-12-18 — press glow rendered as a raw white square
 - Phone verdict: REJECTED (build `362855f`). Pressing a glass button
@@ -57,9 +53,9 @@ Repeating a lesson below is a defect, not bad luck.
   replacement.
 - Historical guard: the Stage 3 `PrismalPressGlowTest` asserted that
   overlay's source values and Search-only opt-in. It was intentionally
-  deleted in Stage 3E with the rejected overlay implementation; the current
-  guard is the pinned Prismal component/backdrop integration and one-button
-  phone gate.
+  deleted in Stage 3E with the rejected overlay implementation. The later
+  Prismal integration was removed in restart commit `466a990`; the current
+  implementation is the isolated QWEA0 Search spot documented above.
 
 ## 2026-12-18 — every glass disc displaced from its icon
 - Phone verdict: REJECTED (build `362855f`). All glass discs sat
