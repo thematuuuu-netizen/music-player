@@ -83,6 +83,28 @@ class PlaybackAndLibraryMathTest {
     }
 
     @Test
+    fun tempoValueBubbleUsesQweaClearGlassAndItsOwnCenteredContent() {
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("repo root not found")
+        val settings = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt").readText()
+        val speedCard = settings.substringAfter("fun PlaybackSpeedRulerCard(")
+            .substringBefore("private const val SPEED_RULER_VALUE_PER_TICK")
+
+        assertTrue(speedCard.contains("val bubbleBackdropSource = LocalView.current"))
+        assertTrue(speedCard.contains("backdropSource = bubbleBackdropSource"))
+        assertFalse(speedCard.contains("backdropSource = backdrop?.backdropView"))
+        assertTrue(speedCard.contains("Qwea0GlassConfigs.applyClearButton("))
+        assertTrue(speedCard.contains("glassView.addView("))
+        assertTrue(speedCard.contains("FrameLayout.LayoutParams.MATCH_PARENT"))
+        assertTrue(speedCard.contains("Gravity.CENTER"))
+        assertTrue(speedCard.contains("textAlignment = View.TEXT_ALIGNMENT_CENTER"))
+        assertTrue(speedCard.contains("text = display"))
+        assertTrue(speedCard.contains(".size(width = 72.dp, height = 32.dp)"))
+        assertFalse(speedCard.contains("BasicText(\n                    text = display"))
+    }
+
+    @Test
     fun haloPhaseClockEasesVelocityToRestWithoutReseedingOnTrackSelection() {
         var rate = 0f
         repeat(18) { rate = HaloPhaseMotion.approachRate(rate, 1f, 0.05, reduceMotion = false) }

@@ -1,5 +1,12 @@
 package com.spike.glass.app.ui
 
+import android.graphics.Typeface
+import android.os.Build
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -58,13 +65,16 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -992,7 +1002,22 @@ fun PlaybackSpeedRulerCard(
     val secondary = Color(tokens.textSecondaryArgb)
     val accent = Color(tokens.accentArgb)
     val backdrop = LocalGlassBackdrop.current
+    val bubbleBackdropSource = LocalView.current
     val glassTheme = LocalGlassThemeEnv.current
+    val fontFamily = LocalAppFontFamily.current
+    val bubbleTypeface = remember(fontFamily) {
+        val familyTypeface = when (fontFamily) {
+            FontFamily.Serif -> Typeface.SERIF
+            FontFamily.Monospace -> Typeface.MONOSPACE
+            FontFamily.SansSerif -> Typeface.SANS_SERIF
+            else -> Typeface.DEFAULT
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Typeface.create(familyTypeface, 600, false)
+        } else {
+            Typeface.create(familyTypeface, Typeface.BOLD)
+        }
+    }
     var qweaBubble by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
 
     DisposableEffect(backdrop, qweaBubble) {
@@ -1035,9 +1060,35 @@ fun PlaybackSpeedRulerCard(
                 contentAlignment = Alignment.Center,
             ) {
                 AndroidView(
-                    factory = { ctx -> BatterySafeLiquidGlassView(ctx).also { qweaBubble = it } },
+                    factory = { ctx ->
+                        BatterySafeLiquidGlassView(ctx).also { glassView ->
+                            val valueText = TextView(ctx).apply {
+                                gravity = Gravity.CENTER
+                                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                                includeFontPadding = false
+                                maxLines = 1
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                                typeface = bubbleTypeface
+                                setTextColor(primary.toArgb())
+                                text = display
+                            }
+                            glassView.addView(
+                                valueText,
+                                FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    Gravity.CENTER,
+                                ),
+                            )
+                            qweaBubble = glassView
+                        }
+                    },
                     update = { glassView ->
                         qweaBubble = glassView
+                        (glassView.getChildAt(0) as? TextView)?.apply {
+                            text = display
+                            setTextColor(primary.toArgb())
+                        }
                         val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
                         val reduced = glassTheme?.reduceTransparency ?: false
                         val shortSidePx = with(density) { 32.dp.toPx() }
@@ -1047,7 +1098,7 @@ fun PlaybackSpeedRulerCard(
                             reduceTransparency = reduced,
                             isForeground = backdrop?.isForeground ?: true,
                             isDynamic = backdrop?.isDynamicActive ?: false,
-                            backdropSource = backdrop?.backdropView,
+                            backdropSource = bubbleBackdropSource,
                         )
                         if (glassView.appliedConfigKey != cfg) {
                             glassView.appliedConfigKey = cfg
@@ -1058,22 +1109,12 @@ fun PlaybackSpeedRulerCard(
                                 reduceTransparency = reduced,
                                 isForeground = backdrop?.isForeground ?: true,
                                 isDynamic = backdrop?.isDynamicActive ?: false,
-                                backdropSource = backdrop?.backdropView,
+                                backdropSource = bubbleBackdropSource,
                             )
                             glassView.invalidate()
                         }
                     },
                     modifier = Modifier.matchParentSize(),
-                )
-                BasicText(
-                    text = display,
-                    style = TextStyle(
-                        fontFamily = LocalAppFontFamily.current,
-                        color = primary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                    ),
                 )
             }
 
