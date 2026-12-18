@@ -575,7 +575,7 @@ private class SearchPressLightRenderer {
         dragDistancePx: Float,
         isDark: Boolean,
         progress: Float,
-        scalePeak: Float,
+        @Suppress("UNUSED_PARAMETER") scalePeak: Float,
     ) {
         val p = progress.coerceIn(0f, 1f)
         if (p <= 0.001f) return
@@ -597,24 +597,18 @@ private class SearchPressLightRenderer {
             position
         }
 
-        val dragNorm = (dist / (discRadius * 1.35f)).coerceIn(0f, 1f)
-        val swellNorm = ((scalePeak - 1f) / 0.12f).coerceIn(0f, 1f)
+        // Low deadzone (0.06, ~2.4dp on a 48dp button) and blended linear+smoothstep curve
+        // so normal presses stay soft like capsules while even small drags respond immediately.
+        val dragRatio = (dragDistancePx / (discRadius * 1.65f)).coerceIn(0f, 1f)
+        val dragT = ((dragRatio - 0.06f) / 0.94f).coerceIn(0f, 1f)
+        val dragSmooth = dragT * dragT * (3f - 2f * dragT)
+        val dragBoost = dragSmooth * 0.65f + dragT * 0.35f
 
-        // Smoothstep deadzone below 0.25 (~6dp on a 48dp button) preserves approved v3 normal-press look exactly
-        val dragRatio = (dragDistancePx / (discRadius * 1.45f)).coerceIn(0f, 1f)
-        val dragT = ((dragRatio - 0.25f) / 0.75f).coerceIn(0f, 1f)
-        val dragBoost = dragT * dragT * (3f - 2f * dragT)
-
-        val centerCoreAlpha = if (isDark) {
-            (0.04f + (0.04f * swellNorm + 0.09f * dragNorm) * p + 0.16f * dragBoost) * p
-        } else {
-            (0.08f + (0.08f * swellNorm + 0.20f * dragNorm) * p + 0.18f * dragBoost) * p
-        }
-
-        val bodyAlpha = (if (isDark) 0.08f else 0.16f) * p
-        val glowAlpha = (if (isDark) 0.20f + 0.10f * dragBoost else 0.28f + 0.08f * dragBoost) * p
-        val rimAlpha = (if (isDark) 0.50f + 0.30f * dragBoost else 0.80f + 0.16f * dragBoost) * p
-        val edgeContrastAlpha = (if (isDark) 0f else 0.16f) * p
+        val bodyAlpha = (if (isDark) 0.015f + 0.045f * dragBoost else 0.030f + 0.095f * dragBoost) * p
+        val glowAlpha = (if (isDark) 0.045f + 0.205f * dragBoost else 0.060f + 0.225f * dragBoost) * p
+        val centerCoreAlpha = (if (isDark) 0.015f + 0.245f * dragBoost else 0.025f + 0.395f * dragBoost) * p
+        val rimAlpha = (if (isDark) 0.200f + 0.480f * dragBoost else 0.340f + 0.480f * dragBoost) * p
+        val edgeContrastAlpha = (if (isDark) 0f else 0.080f + 0.060f * dragBoost) * p
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val runtimeShader = shader as? RuntimeShader
