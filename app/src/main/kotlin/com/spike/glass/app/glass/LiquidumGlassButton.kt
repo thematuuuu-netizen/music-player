@@ -1,9 +1,5 @@
 package com.spike.glass.app.glass
 
-import android.graphics.RuntimeShader
-import android.os.Build
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,21 +15,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.changedToUp
@@ -52,7 +42,6 @@ import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.DesignTokens
 import kotlin.math.min
-import kotlinx.coroutines.launch
 
 /**
  * Real QWEA0 `CLEAR` (low-blur) glass circular/capsule action button with Liquidum
@@ -73,7 +62,6 @@ fun LiquidumGlassButton(
     iconSize: Dp = DesignTokens.TOP_ACTION_ICON_DP.dp,
     tintOverride: Color? = null,
     enabled: Boolean = true,
-    pressLight: Boolean = false,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -85,16 +73,6 @@ fun LiquidumGlassButton(
     val heightDp = buttonHeight.value.toDouble()
     val reduceMotion = themeEnv?.reduceMotion ?: false
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
-    val currentReduceMotion by rememberUpdatedState(reduceMotion)
-    val lightScope = rememberCoroutineScope()
-    val lightProgress = remember(pressLight) {
-        if (pressLight) Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } else null
-    }
-    val currentLightProgress by rememberUpdatedState(lightProgress)
-    val lightRenderer = remember(pressLight) {
-        if (pressLight) SearchPressLightRenderer() else null
-    }
-    var lightPosition by remember(pressLight) { mutableStateOf(Offset.Zero) }
 
     val pressPhysics = remember { GlassPressPhysics(widthDp, heightDp) }.apply {
         setSize(widthDp, heightDp)
@@ -170,25 +148,11 @@ fun LiquidumGlassButton(
                     val d = density.density
                     pressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
                     runningTicker = true
-                    val activeLight = currentLightProgress
-                    if (activeLight != null) {
-                        lightPosition = down.position
-                        lightScope.launch {
-                            if (currentReduceMotion) activeLight.snapTo(1f)
-                            else activeLight.animateTo(1f, SEARCH_PRESS_LIGHT_SPRING)
-                        }
-                    }
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null || !change.pressed) {
                             pressPhysics.pointerUp()
-                            if (activeLight != null) {
-                                lightScope.launch {
-                                    if (currentReduceMotion) activeLight.snapTo(0f)
-                                    else activeLight.animateTo(0f, SEARCH_PRESS_LIGHT_SPRING)
-                                }
-                            }
                             val hit = change != null &&
                                 change.position.x in -12f..(size.width + 12f) &&
                                 change.position.y in -12f..(size.height + 12f)
@@ -198,7 +162,6 @@ fun LiquidumGlassButton(
                             break
                         } else {
                             pressPhysics.pointerMove(change.position.x.toDouble() / d, change.position.y.toDouble() / d)
-                            if (activeLight != null) lightPosition = change.position
                         }
                     }
                 }
@@ -273,33 +236,6 @@ fun LiquidumGlassButton(
             )
         }
 
-        if (lightProgress != null && lightRenderer != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = sX
-                        scaleY = sY
-                        translationX = driftXPx
-                        translationY = driftYPx
-                        alpha = viewAlpha
-                        shape = CircleShape
-                        clip = true
-                    }
-                    .drawBehind {
-                        val p = lightProgress.value.coerceIn(0f, 1f)
-                        if (p > 0.001f) {
-                            lightRenderer.draw(
-                                scope = this,
-                                position = lightPosition,
-                                radiusPx = size.minDimension * 0.65f,
-                                alpha = (if (isDark) 0.28f else 0.74f) * p,
-                            )
-                        }
-                    },
-            )
-        }
-
         val iconColor = (tintOverride ?: strictIconInk(isDark))
             .copy(alpha = viewAlpha)
         Image(
@@ -315,68 +251,6 @@ fun LiquidumGlassButton(
                     translationX = driftXPx
                     translationY = driftYPx
                 },
-        )
-    }
-}
-
-private val SEARCH_PRESS_LIGHT_SPRING = spring<Float>(
-    dampingRatio = 0.5f,
-    stiffness = 300f,
-    visibilityThreshold = 0.001f,
-)
-
-private const val SEARCH_PRESS_LIGHT_AGSL = """
-uniform float2 position;
-uniform float radius;
-uniform float alpha;
-
-half4 main(float2 coord) {
-    float safeR = max(radius, 1.0);
-    float u = clamp(distance(coord, position) / safeR, 0.0, 1.0);
-    float q = 1.0 - u * u;
-    float mist = q * q * q;
-    float core = exp(-u * u * 7.0) * q;
-    float intensity = clamp(mist * 0.72 + core * 0.28, 0.0, 1.0);
-    if (intensity <= 0.0005) {
-        return half4(0.0);
-    }
-    float dither = (fract(sin(dot(coord, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 / 255.0);
-    float a = clamp(alpha * intensity + dither, 0.0, 1.0);
-    return half4(a, a, a, a);
-}
-"""
-
-private class SearchPressLightRenderer {
-    private val shader: Any? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            try {
-                RuntimeShader(SEARCH_PRESS_LIGHT_AGSL)
-            } catch (_: Throwable) {
-                null
-            }
-        } else {
-            null
-        }
-
-    fun draw(
-        scope: DrawScope,
-        position: Offset,
-        radiusPx: Float,
-        alpha: Float,
-    ) {
-        if (alpha <= 0.001f || radiusPx <= 1f) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val runtimeShader = shader as? RuntimeShader ?: return
-        runtimeShader.setFloatUniform(
-            "position",
-            position.x.coerceIn(0f, scope.size.width),
-            position.y.coerceIn(0f, scope.size.height),
-        )
-        runtimeShader.setFloatUniform("radius", radiusPx)
-        runtimeShader.setFloatUniform("alpha", alpha.coerceIn(0f, 1f))
-        scope.drawRect(
-            brush = ShaderBrush(runtimeShader),
-            blendMode = BlendMode.SrcOver,
         )
     }
 }
