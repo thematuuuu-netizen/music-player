@@ -41,10 +41,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -185,6 +188,9 @@ fun FloatingGlassDock(
         )
     }
     val miniPressPhysics = remember { GlassPressPhysics(360.0, DesignTokens.CAPSULE_HEIGHT_DP.toDouble()) }
+    val miniGlowProgress = remember { Animatable(0f) }
+    var miniGlowActive by remember { mutableStateOf(false) }
+    var miniGlowCenter by remember { mutableStateOf(Offset.Zero) }
     tabPhysics.reduceMotion = reduceMotion
     miniPhysics.reduceMotion = reduceMotion
     miniPressPhysics.reduceMotion = reduceMotion
@@ -241,6 +247,13 @@ fun FloatingGlassDock(
     DisposableEffect(backdrop, runningTicker) {
         val endMotion = if (runningTicker) backdrop?.beginAnimationMotion() else null
         onDispose { endMotion?.invoke() }
+    }
+
+    LaunchedEffect(miniGlowActive) {
+        miniGlowProgress.animateTo(
+            targetValue = if (miniGlowActive) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f),
+        )
     }
 
     LaunchedEffect(runningTicker) {
@@ -419,18 +432,39 @@ fun FloatingGlassDock(
                             targetCenter = nowPlayingTargetCenterOffset,
                             entryMorph = nowPlayingEntryActive,
                         )
+                        .drawWithContent {
+                            drawContent()
+                            val progress = miniGlowProgress.value.coerceIn(0f, 1f)
+                            if (progress > 0f) {
+                                drawRect(Color.White.copy(alpha = 0.08f * progress), blendMode = BlendMode.Plus)
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(Color.White.copy(alpha = 0.15f * progress), Color.Transparent),
+                                        center = Offset(
+                                            miniGlowCenter.x.coerceIn(0f, size.width),
+                                            miniGlowCenter.y.coerceIn(0f, size.height),
+                                        ),
+                                        radius = size.minDimension * 1.5f,
+                                    ),
+                                    blendMode = BlendMode.Plus,
+                                )
+                            }
+                        }
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = true)
                                 if (!miniPhysics.targetVisible) return@awaitEachGesture
                                 val d = density.density
                                 miniPressPhysics.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
+                                miniGlowCenter = down.position
+                                miniGlowActive = true
                                 runningTicker = true
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                     if (change == null || !change.pressed) {
                                         miniPressPhysics.pointerUp()
+                                        miniGlowActive = false
                                         val hit = change != null &&
                                             change.position.x in -12f..(size.width + 12f) &&
                                             change.position.y in -12f..(size.height + 12f)
@@ -443,6 +477,7 @@ fun FloatingGlassDock(
                                             change.position.x.toDouble() / d,
                                             change.position.y.toDouble() / d,
                                         )
+                                        miniGlowCenter = change.position
                                     }
                                 }
                             }
@@ -574,14 +609,7 @@ fun FloatingGlassDock(
 
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                .clip(CircleShape)
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = if (miniPlayer.isPlaying) "Pause" else "Play"
-                                }
-                                .clickable(onClick = onTogglePlayPause),
+                            modifier = Modifier.size(DesignTokens.MIN_TOUCH_TARGET_DP.dp),
                         ) {
                             Canvas(modifier = Modifier.size(36.dp)) {
                                 val strokePx = 2.2.dp.toPx()
@@ -603,32 +631,26 @@ fun FloatingGlassDock(
                                     )
                                 }
                             }
-                            Image(
-                                imageVector = if (miniPlayer.isPlaying) AppIcons.Pause else AppIcons.Play,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(strictInk),
-                                modifier = Modifier.size(18.dp),
+                            LiquidumPressIconButton(
+                                icon = if (miniPlayer.isPlaying) AppIcons.Pause else AppIcons.Play,
+                                contentDescription = if (miniPlayer.isPlaying) "Pause" else "Play",
+                                onClick = onTogglePlayPause,
+                                buttonWidth = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
+                                buttonHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
+                                iconSize = 18.dp,
+                                tintOverride = strictInk,
                             )
                         }
 
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                                .clip(CircleShape)
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = "Next track"
-                                }
-                                .clickable(onClick = onNextTrack),
-                        ) {
-                            Image(
-                                imageVector = AppIcons.Next,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(strictInk),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        LiquidumPressIconButton(
+                            icon = AppIcons.Next,
+                            contentDescription = "Next track",
+                            onClick = onNextTrack,
+                            buttonWidth = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
+                            buttonHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
+                            iconSize = 20.dp,
+                            tintOverride = strictInk,
+                        )
                     }
                 }
             }

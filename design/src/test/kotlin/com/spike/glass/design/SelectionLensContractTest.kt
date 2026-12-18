@@ -137,6 +137,21 @@ class SelectionLensContractTest {
     }
 
     @Test
+    fun miniPlayerCapsuleGlowAndActionsUseSharedPressPhysicsWithoutGlassCaptures() {
+        val dock = File(
+            repoRoot(),
+            "app/src/main/kotlin/com/spike/glass/app/glass/FloatingGlassDock.kt",
+        ).readText()
+        val mini = dock.substringAfter("// 1. Mini-Player Capsule").substringBefore("// 2. Stationary Floating")
+        assertTrue(mini.contains("drawWithContent"), "mini-player capsule glow is draw-phase only")
+        assertTrue(mini.contains("Color.White.copy(alpha = 0.08f * progress)"), "mini-player Prismal flat wash")
+        assertTrue(mini.contains("Color.White.copy(alpha = 0.15f * progress)"), "mini-player Prismal radial glow")
+        assertTrue(mini.contains("radius = size.minDimension * 1.5f"), "Prismal glow radius")
+        assertTrue(mini.contains("LiquidumPressIconButton("), "mini-player actions receive shared press transforms")
+        assertTrue(mini.split("BatterySafeLiquidGlassView(ctx)").size - 1 == 1, "one capsule glass remains; no per-action glass view is added")
+    }
+
+    @Test
     fun draggableSheetsUseOneStaticBlurSnapshotAndDrawLayerProgress() {
         val screen = File(
             repoRoot(),
