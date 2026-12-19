@@ -18,18 +18,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -55,6 +55,7 @@ import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.PrefsStore
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.glass.DockScrollCompactState
 import com.spike.glass.app.glass.FloatingGlassDock
 import com.spike.glass.app.glass.GlassBackdropState
 import com.spike.glass.app.glass.GlassThemeEnv
@@ -105,6 +106,7 @@ private class MusicPlayerAppState(
     val prefsStore: PrefsStore,
     val player: AudioPlaybackController,
     val backdropState: GlassBackdropState,
+    val npBackdropState: GlassBackdropState,
     initialSettings: AppSettingsState,
     initialPermission: Boolean,
     initialSystemDark: Boolean,
@@ -139,6 +141,7 @@ private class MusicPlayerAppState(
     var bottomInsetDp by mutableStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
 
     val npAnimatable = Animatable(0f)
+    val dockCompactState = DockScrollCompactState(initialCompact = false)
 
     val appearance = GlassAppearance(
         initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
@@ -200,6 +203,7 @@ private class MusicPlayerAppState(
         appearance.sample(backdropLumaEstimate(tokensNow), snapImmediately = true)
         onSystemBarsChanged?.invoke(darkNow)
         backdropState.notifySceneChanged()
+        npBackdropState.notifySceneChanged()
     }
 }
 
@@ -254,12 +258,37 @@ class MainActivity : ComponentActivity() {
             clipToPadding = false
         }
 
-        // Single Compose host using GlasmioBackdropHost so sampledContent records the page
-        // backdrop and overlayContent draws glass chrome and modals above it with the shared
-        // LayerBackdrop provided via LocalGlassBackdrop and LocalBlurBackdrop.
+        // Layer 0: GlasmioBackdropHost owns the main screen sampledContent + floating tab bar.
         val hostComposeView = ComposeView(this).apply { id = View.generateViewId() }
         rootFrame.addView(
             hostComposeView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+
+        // Layer 1: Dedicated Now Playing backdrop view (no overlay glass inside -> zero feedback loop).
+        val npBackdropComposeView = ComposeView(this).apply {
+            id = View.generateViewId()
+            visibility = View.GONE
+        }
+        rootFrame.addView(
+            npBackdropComposeView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+
+        // Layer 2: Now Playing glass overlay sampling npBackdropComposeView directly for bright light glass.
+        val npOverlayComposeView = ComposeView(this).apply {
+            id = View.generateViewId()
+            visibility = View.GONE
+        }
+        rootFrame.addView(
+            npOverlayComposeView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+
+        // Layer 3: Modals and sheets always render above Now Playing and the tab bar.
+        val modalComposeView = ComposeView(this).apply { id = View.generateViewId() }
+        rootFrame.addView(
+            modalComposeView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
@@ -297,10 +326,21 @@ class MainActivity : ComponentActivity() {
             hostView = rootFrame,
         )
 
+        // Dedicated Now Playing backdrop state backed strictly by npBackdropComposeView.
+        val npBackdropState = GlassBackdropState(
+            shaderHost = HardwareShaderHost(),
+            frameVersion = mutableIntStateOf(0),
+            sceneDrawTick = mutableIntStateOf(0),
+            hostView = npBackdropComposeView,
+        ).apply {
+            backdropView = npBackdropComposeView
+        }
+
         val state = MusicPlayerAppState(
             prefsStore = prefsStore,
             player = player,
             backdropState = backdropState,
+            npBackdropState = npBackdropState,
             initialSettings = initialSettings,
             initialPermission = initialPermission,
             initialSystemDark = systemDarkNow,
@@ -367,6 +407,7 @@ class MainActivity : ComponentActivity() {
                 when (event) {
                     Lifecycle.Event.ON_START -> {
                         state.backdropState.updateForeground(true)
+                        state.npBackdropState.updateForeground(true)
                         val grantedNow = LocalMusicRepository.hasAudioPermission(this)
                         if (grantedNow != state.hasAudioPermission) {
                             state.hasAudioPermission = grantedNow
@@ -384,6 +425,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Lifecycle.Event.ON_STOP -> {
                         state.backdropState.updateForeground(false)
+                        state.npBackdropState.updateForeground(false)
                         unregisterObserver?.invoke()
                         unregisterObserver = null
                     }
@@ -391,6 +433,7 @@ class MainActivity : ComponentActivity() {
                         unregisterObserver?.invoke()
                         unregisterObserver = null
                         state.backdropState.dispose()
+                        state.npBackdropState.dispose()
                         state.player.release()
                     }
                     else -> Unit
@@ -411,14 +454,29 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 overlayContent = {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        GlassChromeLayer(state = state)
-                        ModalOverlayLayer(
-                            state = state,
-                            onGrantAudioPermission = requestPermissionFromBanner,
-                        )
-                    }
+                    GlassChromeLayer(state = state)
                 },
+            )
+        }
+
+        npBackdropComposeView.setContent {
+            NowPlayingBackdropHost(
+                state = state,
+                hostView = npBackdropComposeView,
+            )
+        }
+
+        npOverlayComposeView.setContent {
+            NowPlayingOverlayHost(
+                state = state,
+                hostView = npOverlayComposeView,
+            )
+        }
+
+        modalComposeView.setContent {
+            ModalOverlayLayer(
+                state = state,
+                onGrantAudioPermission = requestPermissionFromBanner,
             )
         }
     }
@@ -451,6 +509,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ProvideAppLocals(
     state: MusicPlayerAppState,
+    backdropOverride: GlassBackdropState = state.backdropState,
     content: @Composable () -> Unit,
 ) {
     val isDark = state.isDark
@@ -480,7 +539,7 @@ private fun ProvideAppLocals(
     )
 
     CompositionLocalProvider(
-        LocalGlassBackdrop provides state.backdropState,
+        LocalGlassBackdrop provides backdropOverride,
         LocalGlassThemeEnv provides themeEnv,
         LocalAppFontFamily provides appFontFamily,
         LocalMotionStyle provides motionStyle,
@@ -498,7 +557,17 @@ private fun BackdropCoordinatorAndContent(
     // preserves the query and grouped-result scroll position.
     val searchQueryState = rememberTextFieldState()
     val searchListState = rememberLazyListState()
+    val densityPx = LocalDensity.current.density
     val systemDark = isSystemInDarkTheme()
+
+    SideEffect {
+        state.dockCompactState.bind(
+            enabled = true,
+            densityPx = densityPx,
+            viewportProvider = { null },
+        )
+    }
+
     LaunchedEffect(systemDark) {
         if (state.systemDark != systemDark) {
             state.systemDark = systemDark
@@ -545,6 +614,7 @@ private fun BackdropCoordinatorAndContent(
     }
     LaunchedEffect(npTarget, state.reduceMotion, motionStyle) {
         val endMotion = state.backdropState.beginAnimationMotion()
+        val endNpMotion = state.npBackdropState.beginAnimationMotion()
         try {
             if (state.reduceMotion) {
                 state.npAnimatable.snapTo(npTarget)
@@ -557,6 +627,7 @@ private fun BackdropCoordinatorAndContent(
                 )
             }
         } finally {
+            endNpMotion()
             endMotion()
         }
     }
@@ -608,6 +679,7 @@ private fun BackdropCoordinatorAndContent(
         npProgress < 0.99f,
     ) {
         state.backdropState.notifySceneChanged()
+        state.npBackdropState.notifySceneChanged()
     }
 
     ProvideAppLocals(state) {
@@ -622,7 +694,8 @@ private fun BackdropCoordinatorAndContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) }
-                        .nestedScroll(state.backdropState.scrollInvalidator),
+                        .nestedScroll(state.backdropState.scrollInvalidator)
+                        .nestedScroll(state.dockCompactState.nestedScrollConnection),
                 ) {
                     LibraryScreenHost(
                         selectedTab = state.selectedTab,
@@ -743,20 +816,84 @@ private fun BackdropCoordinatorAndContent(
                     )
                 }
             }
-
-            if (npProgress > 0.001f && loadedSong != null) {
-                NowPlayingBackdropLayer(
-                    song = loadedSong,
-                    resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
-                    showLyrics = state.nowPlayingShowLyrics,
-                    player = state.player,
-                    settings = state.settings,
-                    reduceMotion = state.reduceMotion,
-                    tokens = tokens,
-                    transitionProgress = npProgress,
-                )
-            }
         }
+    }
+}
+
+@Composable
+private fun NowPlayingBackdropHost(
+    state: MusicPlayerAppState,
+    hostView: ComposeView,
+) {
+    val loadedSong = state.player.currentSong
+    val npProgress = state.npAnimatable.value
+    val showNp = npProgress > 0.001f && loadedSong != null
+
+    LaunchedEffect(showNp) {
+        hostView.visibility = if (showNp) View.VISIBLE else View.GONE
+    }
+
+    LaunchedEffect(npProgress, loadedSong?.id, state.nowPlayingShowLyrics, state.isDark, state.settings) {
+        if (showNp) {
+            state.npBackdropState.notifySceneChanged()
+        }
+    }
+
+    if (!showNp || loadedSong == null) return
+
+    ProvideAppLocals(state, backdropOverride = state.npBackdropState) {
+        NowPlayingBackdropLayer(
+            song = loadedSong,
+            resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
+            showLyrics = state.nowPlayingShowLyrics,
+            player = state.player,
+            settings = state.settings,
+            reduceMotion = state.reduceMotion,
+            tokens = state.tokens,
+            transitionProgress = npProgress,
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingOverlayHost(
+    state: MusicPlayerAppState,
+    hostView: ComposeView,
+) {
+    val loadedSong = state.player.currentSong
+    val npProgress = state.npAnimatable.value
+    val showNp = npProgress > 0.001f && loadedSong != null
+
+    LaunchedEffect(showNp) {
+        hostView.visibility = if (showNp) View.VISIBLE else View.GONE
+    }
+
+    if (!showNp || loadedSong == null) return
+
+    ProvideAppLocals(state, backdropOverride = state.npBackdropState) {
+        NowPlayingGlassOverlay(
+            song = loadedSong,
+            resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
+            resolvedArtist = CoverLoader.resolvedArtist(loadedSong, state.settings.songArtistOverrides),
+            isFavorite = loadedSong.id in state.settings.favoriteSongIds,
+            showLyrics = state.nowPlayingShowLyrics,
+            onToggleLyrics = { state.nowPlayingShowLyrics = !state.nowPlayingShowLyrics },
+            onOpenSheet = { state.nowPlayingSheet = it },
+            player = state.player,
+            reduceMotion = state.reduceMotion,
+            tokens = state.tokens,
+            transitionProgress = npProgress,
+            onCollapse = { state.nowPlayingOpen = false },
+            onToggleFavorite = {
+                val next = if (loadedSong.id in state.settings.favoriteSongIds) {
+                    state.settings.favoriteSongIds - loadedSong.id
+                } else {
+                    state.settings.favoriteSongIds + loadedSong.id
+                }
+                state.prefsStore.setFavorites(next)
+                state.settings = state.settings.copy(favoriteSongIds = next)
+            },
+        )
     }
 }
 
@@ -765,7 +902,6 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
     ProvideAppLocals(state) {
         val loadedSong = state.player.currentSong
         val npProgress = state.npAnimatable.value
-        val tokens = state.tokens
 
         val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
             loadedSong?.let { CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides) }
@@ -814,6 +950,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                             state.searchOriginDetailRoute = null
                             state.drawerSettingsOpen = false
                             state.searchOpen = false
+                            state.dockCompactState.onTabSwitched()
                         },
                         showTabLabels = state.settings.showTabLabels,
                         miniPlayer = MiniPlayerDisplayState(
@@ -843,35 +980,10 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                             if (loadedSong != null) state.nowPlayingOpen = true
                         },
                         onBottomInsetDpChanged = { state.bottomInsetDp = it },
+                        compactState = state.dockCompactState,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
-            }
-
-            if (npProgress > 0.001f && loadedSong != null) {
-                NowPlayingGlassOverlay(
-                    song = loadedSong,
-                    resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
-                    resolvedArtist = CoverLoader.resolvedArtist(loadedSong, state.settings.songArtistOverrides),
-                    isFavorite = loadedSong.id in state.settings.favoriteSongIds,
-                    showLyrics = state.nowPlayingShowLyrics,
-                    onToggleLyrics = { state.nowPlayingShowLyrics = !state.nowPlayingShowLyrics },
-                    onOpenSheet = { state.nowPlayingSheet = it },
-                    player = state.player,
-                    reduceMotion = state.reduceMotion,
-                    tokens = tokens,
-                    transitionProgress = npProgress,
-                    onCollapse = { state.nowPlayingOpen = false },
-                    onToggleFavorite = {
-                        val next = if (loadedSong.id in state.settings.favoriteSongIds) {
-                            state.settings.favoriteSongIds - loadedSong.id
-                        } else {
-                            state.settings.favoriteSongIds + loadedSong.id
-                        }
-                        state.prefsStore.setFavorites(next)
-                        state.settings = state.settings.copy(favoriteSongIds = next)
-                    },
-                )
             }
         }
     }
@@ -925,7 +1037,13 @@ private fun ModalOverlayLayer(
         state.addTracksPlaylistId != null || state.showAudioRationale
     if (!anyModalOpen) return
 
-    ProvideAppLocals(state) {
+    val activeBackdrop = if (state.npAnimatable.value > 0.001f && state.player.currentSong != null) {
+        state.npBackdropState
+    } else {
+        state.backdropState
+    }
+
+    ProvideAppLocals(state, backdropOverride = activeBackdrop) {
         val tokens = state.tokens
         val loadedSong = state.player.currentSong
 

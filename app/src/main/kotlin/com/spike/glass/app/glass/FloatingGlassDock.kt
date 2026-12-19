@@ -1,15 +1,9 @@
 package com.spike.glass.app.glass
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,7 +59,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -78,6 +71,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -130,6 +124,7 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
     var compactTarget by mutableStateOf(initialCompact)
         private set
 
+    internal var animationBoundExternally = false
     internal var compactAnimation: State<Float> = mutableFloatStateOf(if (initialCompact) 1f else 0f)
     /** Unclamped so GlasmioNavigationBar retains spring overshoot for material geometry. */
     val compactProgress: State<Float> = object : State<Float> {
@@ -159,6 +154,11 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
             source: NestedScrollSource,
         ): Offset {
             if (!enabled) return Offset.Zero
+            // Expand immediately when user scrolls up against the very top of a list.
+            if (available.y > 0f && consumed.y == 0f && compactTarget) {
+                trySetCompact(false)
+                return Offset.Zero
+            }
             val dy = -consumed.y
             if (dy == 0f) return Offset.Zero
             val vp = viewportProvider()
@@ -172,8 +172,10 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
             val vp = viewportProvider()
             if (
                 compactTarget &&
-                vp != null &&
-                (vp.atStart || (vp.distanceToStartPx.isFinite() && vp.distanceToStartPx <= expandTopOffsetPx))
+                (
+                    (vp != null && (vp.atStart || (vp.distanceToStartPx.isFinite() && vp.distanceToStartPx <= expandTopOffsetPx))) ||
+                        (available.y > 0f && consumed.y == 0f)
+                    )
             ) {
                 trySetCompact(false)
             }
@@ -202,7 +204,8 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
         upAccumPx = 0f
         val vp = viewportProvider()
         val distance = vp?.distanceToStartPx ?: Float.POSITIVE_INFINITY
-        if (compactTarget && ((vp?.atStart == true) || (distance.isFinite() && distance <= expandTopOffsetPx))) {
+        val shouldExpand = vp == null || vp.atStart || (distance.isFinite() && distance <= expandTopOffsetPx)
+        if (compactTarget && shouldExpand) {
             compactTarget = false
             lastFlipNanos = System.nanoTime()
         }
@@ -311,7 +314,10 @@ fun rememberDockScrollCompactState(
     }
     val densityPx = LocalDensity.current.density
     val reduceMotion = LocalGlassThemeEnv.current?.reduceMotion ?: false
-    SideEffect { state.bind(enabled, densityPx, viewportProvider) }
+    SideEffect {
+        state.animationBoundExternally = true
+        state.bind(enabled, densityPx, viewportProvider)
+    }
     DisposableEffect(state) {
         DockScrollBridge.activeState = state
         onDispose {
@@ -383,14 +389,12 @@ private const val OUTER_HORIZONTAL_INSET_DP = 16f
 private const val LIST_CLEARANCE_PADDING_DP = 16f
 
 private const val EXPANDED_GAP_H_DP = 10f
-private const val EXPANDED_GAP_V_DP = 8f
+private const val EXPANDED_GAP_V_DP = 12f
 private const val MINIMIZED_GAP_H_DP = 8f
 
 private const val EXPANDED_MINI_HEIGHT_DP = 56f
 private const val MINIMIZED_HEIGHT_DP = 48f
 private const val NARROW_SCREEN_WIDTH_DP = 340f
-
-private const val HALO_CYCLE_DURATION_MS = 6500
 
 // Glasmio native compact spring: dampingRatio = 0.8, response = 0.3s -> k = (2*pi / 0.3)^2 ~= 438.65f
 private val NAV_COMPACT_SPRING = spring<Float>(
@@ -406,37 +410,38 @@ private val VISIBLE_DOCK_TABS: List<GlassTab> = listOf(
     GlassTab.FAVORITES,
 )
 
-private fun buildDockTabItems(): List<GlasmioTabItem<GlassTab>> = VISIBLE_DOCK_TABS.map { tab ->
-    when (tab) {
-        GlassTab.HOME -> GlasmioTabItem(
-            key = GlassTab.HOME,
-            label = "Home",
-            symbol = SfSymbol.House,
-        )
-        GlassTab.SONGS -> GlasmioTabItem(
-            key = GlassTab.SONGS,
-            label = "Songs",
-            symbol = SfSymbol.MusicNote,
-        )
-        GlassTab.PLAYLISTS -> GlasmioTabItem(
-            key = GlassTab.PLAYLISTS,
-            label = "Playlists",
-            symbol = SfSymbol.MusicNoteList,
-        )
-        GlassTab.FAVORITES -> GlasmioTabItem(
-            key = GlassTab.FAVORITES,
-            label = "Favorites",
-            symbol = SfSymbol.Heart,
-        )
-        GlassTab.ARTISTS -> error("Hidden tab: $tab")
-        GlassTab.ALBUMS -> error("Hidden tab: $tab")
+private fun buildDockTabItems(showLabels: Boolean): List<GlasmioTabItem<GlassTab>> =
+    VISIBLE_DOCK_TABS.map { tab ->
+        when (tab) {
+            GlassTab.HOME -> GlasmioTabItem(
+                key = GlassTab.HOME,
+                label = if (showLabels) "Home" else "",
+                symbol = SfSymbol.House,
+            )
+            GlassTab.SONGS -> GlasmioTabItem(
+                key = GlassTab.SONGS,
+                label = if (showLabels) "Songs" else "",
+                symbol = SfSymbol.MusicNote,
+            )
+            GlassTab.PLAYLISTS -> GlasmioTabItem(
+                key = GlassTab.PLAYLISTS,
+                label = if (showLabels) "Playlists" else "",
+                symbol = SfSymbol.MusicNoteList,
+            )
+            GlassTab.FAVORITES -> GlasmioTabItem(
+                key = GlassTab.FAVORITES,
+                label = if (showLabels) "Favorites" else "",
+                symbol = SfSymbol.Heart,
+            )
+            GlassTab.ARTISTS -> error("Hidden tab: $tab")
+            GlassTab.ALBUMS -> error("Hidden tab: $tab")
+        }
     }
-}
 
 /**
- * Foreground-only tokens for non-glass dock chrome (text, progress arc, art placeholder,
- * optional music-reactive outer halo). All glass faces, rims, refraction and shadows come
- * exclusively from Glasmio native `GlassSurface` / `GlasmioNavigationBar`.
+ * Foreground-only tokens for non-glass dock chrome (text, progress arc, art placeholder).
+ * All glass faces, rims, refraction and shadows come exclusively from Glasmio native
+ * `GlassSurface` / `GlasmioNavigationBar`.
  * Icon ink uses `strictIconInk(isDark)` from `LiquidumGlassButton.kt`.
  */
 private data class DockForegroundPalette(
@@ -448,7 +453,6 @@ private data class DockForegroundPalette(
     val artPlaceholder: Color,
     val artShadowAmbient: Color,
     val artShadowSpot: Color,
-    val haloColors: List<Color>,
 )
 
 private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
@@ -463,13 +467,6 @@ private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
             artPlaceholder = Color(0xFF2B3242),
             artShadowAmbient = Color(0x5C000000),
             artShadowSpot = Color(0x48000000),
-            haloColors = listOf(
-                Color(0xFF3A9CFF),
-                Color(0xFF00E5FF),
-                Color(0xFFA56EFF),
-                Color(0xFFFF5EA8),
-                Color(0xFF3A9CFF),
-            ),
         )
     } else {
         DockForegroundPalette(
@@ -481,13 +478,6 @@ private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
             artPlaceholder = Color(0xFFD9E2EF),
             artShadowAmbient = Color(0x221B2B45),
             artShadowSpot = Color(0x1A0D1B33),
-            haloColors = listOf(
-                Color(0xFF2B84FF),
-                Color(0xFF00CCF5),
-                Color(0xFF9361FF),
-                Color(0xFFFF59A4),
-                Color(0xFF2B84FF),
-            ),
         )
     }
 }
@@ -691,70 +681,11 @@ private fun DockGlassSurface(
     }
 }
 
-/**
- * Music-reactive outer halo drawn strictly underneath the mini-player's native `GlassSurface`.
- * Never paints over or alters the Glasmio glass refraction plane.
- */
-@Composable
-private fun MiniPlayerHaloLayer(
-    palette: DockForegroundPalette,
-    isPlaying: Boolean,
-    isDark: Boolean,
-    phase: Float,
-    brightness: Float,
-    bassLift: Float,
-    modifier: Modifier = Modifier,
-) {
-    val safeBrightness = brightness.coerceIn(0.35f, 2.0f)
-    val safeBass = bassLift.coerceIn(0f, 1f)
-    val baseAlpha = if (isPlaying) {
-        (if (isDark) 0.42f else 0.30f) * (safeBrightness / 1.3f).coerceIn(0.45f, 1.35f)
-    } else {
-        if (isDark) 0.16f else 0.12f
-    }
-    val spreadDp = 4.dp + (safeBass * 3f).dp
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        if (w <= 4f || h <= 4f) return@Canvas
-        val rad = phase * (2.0 * PI).toFloat()
-        val cx = w * 0.5f
-        val cy = h * 0.5f
-        val rx = w * 0.55f
-        val ry = h * 0.9f
-        val start = Offset(cx + cos(rad) * rx, cy + sin(rad) * ry)
-        val end = Offset(cx - cos(rad) * rx, cy - sin(rad) * ry)
-        val haloBrush = Brush.linearGradient(
-            colors = palette.haloColors.map { it.copy(alpha = baseAlpha.coerceIn(0f, 0.85f)) },
-            start = start,
-            end = end,
-        )
-        val spreadPx = spreadDp.toPx()
-        val cornerRadius = (h * 0.5f) + spreadPx * 0.4f
-
-        drawRoundRect(
-            brush = haloBrush,
-            topLeft = Offset(-spreadPx * 0.45f, -spreadPx * 0.35f),
-            size = Size(w + spreadPx * 0.9f, h + spreadPx * 0.7f),
-            cornerRadius = CornerRadius(cornerRadius, cornerRadius),
-            style = Stroke(width = spreadPx * 1.15f),
-        )
-        drawRoundRect(
-            brush = haloBrush,
-            topLeft = Offset(-spreadPx * 0.8f, -spreadPx * 0.6f),
-            size = Size(w + spreadPx * 1.6f, h + spreadPx * 1.2f),
-            cornerRadius = CornerRadius(cornerRadius + spreadPx * 0.35f),
-            alpha = 0.28f,
-        )
-    }
-}
-
 @Composable
 fun FloatingGlassDock(
     selectedTab: GlassTab,
     onTabSelected: (GlassTab) -> Unit,
-    @Suppress("UNUSED_PARAMETER") showTabLabels: Boolean,
+    showTabLabels: Boolean,
     miniPlayer: MiniPlayerDisplayState,
     progressProvider: () -> Float,
     onTogglePlayPause: () -> Unit,
@@ -763,7 +694,7 @@ fun FloatingGlassDock(
     onBottomInsetDpChanged: (Float) -> Unit,
     modifier: Modifier = Modifier,
     backdrop: Backdrop? = null,
-    tabItems: List<GlasmioTabItem<GlassTab>> = remember { buildDockTabItems() },
+    tabItems: List<GlasmioTabItem<GlassTab>> = remember(showTabLabels) { buildDockTabItems(showTabLabels) },
     symbols: DockSymbols = remember { DockSymbols() },
     onMenuClick: (() -> Unit)? = null,
     onExpandOverride: (() -> Unit)? = null,
@@ -784,6 +715,13 @@ fun FloatingGlassDock(
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
     val palette = remember(isDark) { dockForegroundPalette(isDark) }
+    val effectiveTabItems = remember(tabItems, showTabLabels) {
+        if (showTabLabels) {
+            tabItems
+        } else {
+            tabItems.map { it.copy(label = "") }
+        }
+    }
 
     val navBarStyle = glasmioNavigationBarStyle()
     val bottomSafeInsets = WindowInsets.navigationBars.union(
@@ -800,6 +738,21 @@ fun FloatingGlassDock(
 
     val activeCompactState = compactState ?: DockScrollBridge.activeState
     val hasActiveTrack = miniPlayer.hasLoadedTrack && miniPlayer.song != null
+
+    if (activeCompactState != null && !activeCompactState.animationBoundExternally) {
+        SideEffect {
+            activeCompactState.bind(
+                enabled = true,
+                densityPx = pxPerDp,
+                viewportProvider = { null },
+            )
+        }
+        activeCompactState.compactAnimation = animateFloatAsState(
+            targetValue = if (activeCompactState.compactTarget) 1f else 0f,
+            animationSpec = if (reduceMotion) snap() else NAV_COMPACT_SPRING,
+            label = "DockCompactProgressLocal",
+        )
+    }
 
     LaunchedEffect(selectedTab, activeCompactState) {
         activeCompactState?.onTabSwitched()
@@ -839,24 +792,9 @@ fun FloatingGlassDock(
     var miniLightPos by remember { mutableStateOf(Offset.Zero) }
     var miniLightDrag by remember { mutableFloatStateOf(0f) }
 
-    val ambientPhase = if (miniPlayer.isPlaying && !reduceMotion) {
-        val transition = rememberInfiniteTransition(label = "DockHaloTransition")
-        val drift by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = HALO_CYCLE_DURATION_MS, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "DockHaloPhase",
-        )
-        drift
-    } else {
-        0f
-    }
-    val effectiveHaloPhase = if (miniPlayer.haloPhase != 0f) miniPlayer.haloPhase else ambientPhase
-
-    val barExpandedHeightDp = navBarStyle.surfaceHeight.value
+    // Track the real measured height of GlasmioNavigationBar so the mini player never overlaps it.
+    var measuredBarHeightDp by remember { mutableFloatStateOf(navBarStyle.surfaceHeight.value) }
+    val barExpandedHeightDp = max(navBarStyle.surfaceHeight.value, measuredBarHeightDp)
     val expandedTotalHeightDp = EXPANDED_MINI_HEIGHT_DP + EXPANDED_GAP_V_DP + barExpandedHeightDp
 
     LaunchedEffect(hasActiveTrack, barExpandedHeightDp, bottomSafeInsetDp) {
@@ -922,34 +860,41 @@ fun FloatingGlassDock(
         ) {
             // Native Glasmio tab bar (selection lens + material + symbols all owned by Glasmio).
             // compactItem = null preserves the real selected tab state through compact/expand transitions.
+            val navBarModifier = Modifier
+                .align(Alignment.BottomStart)
+                .width(expandedBarWidthDp.dp)
+                .onSizeChanged { size ->
+                    if (morphProgress < 0.05f && size.height > 0) {
+                        val hDp = size.height / pxPerDp
+                        if (hDp > 1f) {
+                            measuredBarHeightDp = hDp
+                        }
+                    }
+                }
             if (backdrop != null) {
                 GlasmioNavigationBar(
-                    items = tabItems,
+                    items = effectiveTabItems,
                     selectedKey = selectedTab,
                     onSelected = onTabSelected,
                     onReselect = null,
                     onExpand = expandAction,
                     compactProgress = barCompactState,
                     compactSize = compactSizeDp,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .width(expandedBarWidthDp.dp),
+                    modifier = navBarModifier,
                     backdrop = backdrop,
                     compactItem = null,
                     style = navBarStyle,
                 )
             } else {
                 GlasmioNavigationBar(
-                    items = tabItems,
+                    items = effectiveTabItems,
                     selectedKey = selectedTab,
                     onSelected = onTabSelected,
                     onReselect = null,
                     onExpand = expandAction,
                     compactProgress = barCompactState,
                     compactSize = compactSizeDp,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .width(expandedBarWidthDp.dp),
+                    modifier = navBarModifier,
                     compactItem = null,
                     style = navBarStyle,
                 )
@@ -1044,13 +989,11 @@ fun FloatingGlassDock(
                 }
             }
 
-            // Native Glasmio glass Mini-Player capsule + press-light halo + Canvas control glyphs.
+            // Native Glasmio glass Mini-Player capsule (matches tab bar glass, clean above bar, compacts on scroll).
             val activeSong = miniPlayer.song
             if (hasActiveTrack && activeSong != null) {
-                val miniCornerDp = (miniHeightDp * 0.5f).dp
-                val miniShape = RoundedCornerShape(miniCornerDp)
                 val coverSizeDp = lerpF(40f, 32f, morphProgress)
-                val coverRadiusDp = lerpF(8f, 6f, morphProgress)
+                val coverRadiusDp = lerpF(10f, 8f, morphProgress)
                 val titleSizeSp = lerpF(14f, 13f, morphProgress)
                 val playHitDp = lerpF(40f, 36f, morphProgress)
                 val playIconDp = lerpF(19f, 17f, morphProgress)
@@ -1061,28 +1004,10 @@ fun FloatingGlassDock(
                 val artistText = miniPlayer.resolvedArtist.ifBlank { activeSong.artist }
                 val miniStartPadDp = 8f
                 val miniEndPadDp = lerpF(8f, 6f, morphProgress)
-                val miniScale = 1f + 0.018f * miniLightProgress.value
-
-                MiniPlayerHaloLayer(
-                    palette = palette,
-                    isPlaying = miniPlayer.isPlaying,
-                    isDark = isDark,
-                    phase = effectiveHaloPhase,
-                    brightness = miniPlayer.haloBrightness,
-                    bassLift = miniPlayer.haloBassLift,
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = (miniLeftDp * pxPerDp).roundToInt(),
-                                y = (miniTopDp * pxPerDp).roundToInt(),
-                            )
-                        }
-                        .width(miniWidthDp.dp)
-                        .height(miniHeightDp.dp),
-                )
+                val miniScale = 1f + 0.015f * miniLightProgress.value
 
                 DockGlassSurface(
-                    shape = miniShape,
+                    shape = CircleShape,
                     backdrop = backdrop,
                     modifier = Modifier
                         .offset {
@@ -1157,7 +1082,7 @@ fun FloatingGlassDock(
                             modifier = Modifier
                                 .size(coverSizeDp.dp)
                                 .shadow(
-                                    elevation = 4.dp,
+                                    elevation = 3.dp,
                                     shape = RoundedCornerShape(coverRadiusDp.dp),
                                     clip = false,
                                     ambientColor = palette.artShadowAmbient,
@@ -1225,7 +1150,7 @@ fun FloatingGlassDock(
                                 ),
                         ) {
                             Canvas(modifier = Modifier.size((playHitDp - 6f).dp)) {
-                                val strokePx = 2.dp.toPx()
+                                val strokePx = 1.75.dp.toPx()
                                 val p = progressProvider().coerceIn(0f, 1f)
                                 drawArc(
                                     color = palette.progressTrack,
