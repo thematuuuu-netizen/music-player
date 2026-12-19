@@ -216,7 +216,7 @@ private fun applyUnifiedSearchGlass(
 
 /**
  * Persistent top-right Search `CLEAR` glass circle with Liquidum `_BarMotion` enter/exit
- * springs. The Hamburger menu button now lives in a separate glass circle at the right of
+ * springs. The Settings gear button lives in a separate glass circle at the right of
  * the bottom tab bar; `onMenuClick` is forwarded via [GlassDockChromeBridge].
  */
 @Composable
@@ -227,13 +227,14 @@ fun TopRightPersistentChrome(
     onMenuClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val currentOnMenuClick by rememberUpdatedState(onMenuClick)
+    val currentOnMenuClickState = rememberUpdatedState(onMenuClick)
+    val bridgeMenuCallback = remember { { currentOnMenuClickState.value.invoke() } }
     SideEffect {
-        GlassDockChromeBridge.onMenuClick = currentOnMenuClick
+        GlassDockChromeBridge.onMenuClick = bridgeMenuCallback
     }
-    DisposableEffect(Unit) {
+    DisposableEffect(bridgeMenuCallback) {
         onDispose {
-            if (GlassDockChromeBridge.onMenuClick === currentOnMenuClick) {
+            if (GlassDockChromeBridge.onMenuClick === bridgeMenuCallback) {
                 GlassDockChromeBridge.onMenuClick = null
             }
         }
@@ -1197,7 +1198,7 @@ fun SearchOverlayPanel(
 
                 Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
 
-                // Circular X Close glass button matching the Search & Hamburger glass circles.
+                // Circular X Close glass button matching the Search & Settings glass circles.
                 val closeLightValue = closeLightProgress.value.coerceIn(0f, 1f)
 
                 Box(
