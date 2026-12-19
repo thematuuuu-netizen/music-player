@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -51,8 +52,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -68,6 +69,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -80,6 +82,7 @@ import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.PrefsStore
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.glass.BatterySafeLiquidGlassView
 import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
 import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
 import com.spike.glass.app.glass.CapsulePressHaloRenderer
@@ -94,6 +97,7 @@ import com.spike.glass.app.glass.HardwareShaderHost
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.MiniPlayerDisplayState
+import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.backdropLumaEstimate
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.player.AudioPlaybackController
@@ -118,17 +122,14 @@ import com.spike.glass.app.ui.SongMoreActionsSheet
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.permission.AudioPermissionAction
 import com.spike.glass.design.permission.AudioPermissionFlow
+import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
-import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
-import io.github.neoruaa.glasmio.glass.GlassSurface
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import kotlin.math.hypot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -139,6 +140,8 @@ private class MusicPlayerAppState(
     val prefsStore: PrefsStore,
     val player: AudioPlaybackController,
     val backdropState: GlassBackdropState,
+    val mainFrameVersion: MutableIntState,
+    val mainSceneDrawTick: MutableIntState,
     val npBackdropState: GlassBackdropState,
     initialSettings: AppSettingsState,
     initialPermission: Boolean,
@@ -291,14 +294,21 @@ class MainActivity : ComponentActivity() {
             clipToPadding = false
         }
 
-        // Layer 0: GlasmioBackdropHost owns the main screen sampledContent + floating chrome.
-        val hostComposeView = ComposeView(this).apply { id = View.generateViewId() }
+        // Layer 0: Dedicated main screen backdrop view (NO overlay glass inside -> zero feedback loop).
+        val mainBackdropComposeView = ComposeView(this).apply { id = View.generateViewId() }
         rootFrame.addView(
-            hostComposeView,
+            mainBackdropComposeView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
-        // Layer 1: Dedicated Now Playing backdrop view (no overlay glass inside -> zero feedback loop).
+        // Layer 1: QWEA0 glass chrome overlay sampling mainBackdropComposeView directly.
+        val mainOverlayComposeView = ComposeView(this).apply { id = View.generateViewId() }
+        rootFrame.addView(
+            mainOverlayComposeView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+
+        // Layer 2: Dedicated Now Playing backdrop view (no overlay glass inside -> zero feedback loop).
         val npBackdropComposeView = ComposeView(this).apply {
             id = View.generateViewId()
             visibility = View.GONE
@@ -308,7 +318,7 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
-        // Layer 2: Now Playing glass overlay sampling npBackdropComposeView directly for bright light glass.
+        // Layer 3: Now Playing glass overlay sampling npBackdropComposeView directly.
         val npOverlayComposeView = ComposeView(this).apply {
             id = View.generateViewId()
             visibility = View.GONE
@@ -318,7 +328,7 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
-        // Layer 3: Modals and sheets always render above Now Playing and the tab bar.
+        // Layer 4: Modals and sheets always render above Now Playing and the tab bar.
         val modalComposeView = ComposeView(this).apply { id = View.generateViewId() }
         rootFrame.addView(
             modalComposeView,
@@ -350,14 +360,16 @@ class MainActivity : ComponentActivity() {
             context = this,
         ).apply { onPlaybackRequested = ::requestNotificationPermission }
 
-        // Do not point backdropView at hostComposeView (which contains glass overlayContent),
-        // to avoid a self-recording feedback loop; GlasmioBackdropHost owns the sampled backdrop.
+        val mainFrameVersion = mutableIntStateOf(0)
+        val mainSceneDrawTick = mutableIntStateOf(0)
         val backdropState = GlassBackdropState(
             shaderHost = HardwareShaderHost(),
-            frameVersion = mutableIntStateOf(0),
-            sceneDrawTick = mutableIntStateOf(0),
-            hostView = rootFrame,
-        )
+            frameVersion = mainFrameVersion,
+            sceneDrawTick = mainSceneDrawTick,
+            hostView = mainBackdropComposeView,
+        ).apply {
+            backdropView = mainBackdropComposeView
+        }
 
         // Dedicated Now Playing backdrop state backed strictly by npBackdropComposeView.
         val npBackdropState = GlassBackdropState(
@@ -373,6 +385,8 @@ class MainActivity : ComponentActivity() {
             prefsStore = prefsStore,
             player = player,
             backdropState = backdropState,
+            mainFrameVersion = mainFrameVersion,
+            mainSceneDrawTick = mainSceneDrawTick,
             npBackdropState = npBackdropState,
             initialSettings = initialSettings,
             initialPermission = initialPermission,
@@ -475,19 +489,18 @@ class MainActivity : ComponentActivity() {
 
         setContentView(rootFrame)
 
-        hostComposeView.setContent {
-            GlasmioBackdropHost(
-                modifier = Modifier.fillMaxSize(),
-                sampledContent = {
-                    BackdropCoordinatorAndContent(
-                        state = state,
-                        onSystemBarsTheme = { dark -> applySystemBarsTheme(dark) },
-                        onGrantAudioPermission = requestPermissionFromBanner,
-                    )
-                },
-                overlayContent = {
-                    GlassChromeLayer(state = state)
-                },
+        mainBackdropComposeView.setContent {
+            BackdropCoordinatorAndContent(
+                state = state,
+                onSystemBarsTheme = { dark -> applySystemBarsTheme(dark) },
+                onGrantAudioPermission = requestPermissionFromBanner,
+            )
+        }
+
+        mainOverlayComposeView.setContent {
+            GlassChromeLayer(
+                state = state,
+                backdropSourceView = mainBackdropComposeView,
             )
         }
 
@@ -585,8 +598,6 @@ private fun BackdropCoordinatorAndContent(
     onSystemBarsTheme: (Boolean) -> Unit,
     onGrantAudioPermission: () -> Unit,
 ) {
-    // Search state lives above the library/Now Playing composition boundary so exact return
-    // preserves the query and grouped-result scroll position.
     val searchQueryState = rememberTextFieldState()
     val searchListState = rememberLazyListState()
     val densityPx = LocalDensity.current.density
@@ -697,7 +708,7 @@ private fun BackdropCoordinatorAndContent(
 
     val npProgress = state.npAnimatable.value
 
-    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes
+    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes.
     LaunchedEffect(
         state.selectedTab,
         state.detailRoute,
@@ -928,15 +939,21 @@ private fun NowPlayingOverlayHost(
     }
 }
 
+private class SearchGlassTickHolder(var lastTick: Int = Int.MIN_VALUE)
+
 /**
- * Native Glasmio glass Search button rendered directly inside `GlasmioBackdropHost.overlayContent`,
- * restored with bright light glass (no redesign).
+ * QWEA0 `CLEAR` Search button (exact §3 config matching Now Playing buttons),
+ * sampling `mainBackdropComposeView` directly with zero feedback loop.
  */
 @Composable
-private fun GlasmioTopSearchButton(
+private fun Qwea0TopSearchButton(
     visible: Boolean,
     isDark: Boolean,
     reduceMotion: Boolean,
+    reduceTransparency: Boolean,
+    isForeground: Boolean,
+    backdropSourceView: View?,
+    backdropTick: Int,
     onSearchClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -956,17 +973,21 @@ private fun GlasmioTopSearchButton(
     val lightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
     var lightPos by remember { mutableStateOf(Offset.Zero) }
     var lightDrag by remember { mutableFloatStateOf(0f) }
+    val tickHolder = remember { SearchGlassTickHolder() }
 
     val iconTint = strictIconInk(isDark)
     val pressScale = 1f + 0.045f * lightProgress.value
+    val buttonSizeDp = 44.dp
+    val buttonSizePx = 44f * pxPerDp
+    val shadowAmbient = if (isDark) Color(0x55000000) else Color(0x18000000)
+    val shadowSpot = if (isDark) Color(0x66000000) else Color(0x20000000)
 
-    GlassSurface(
-        material = NavigationGlassMaterial.RegularSmall,
-        shape = CircleShape,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .statusBarsPadding()
             .padding(top = 12.dp, end = 16.dp)
-            .size(44.dp)
+            .size(buttonSizeDp)
             .graphicsLayer {
                 alpha = visibilityProgress
                 val visScale = 0.85f + 0.15f * visibilityProgress
@@ -974,6 +995,13 @@ private fun GlasmioTopSearchButton(
                 scaleX = s
                 scaleY = s
             }
+            .shadow(
+                elevation = if (isDark) 10.dp else 7.dp,
+                shape = CircleShape,
+                clip = false,
+                ambientColor = shadowAmbient,
+                spotColor = shadowSpot,
+            )
             .semantics {
                 role = Role.Button
                 contentDescription = "Search"
@@ -1017,54 +1045,48 @@ private fun GlasmioTopSearchButton(
                 }
             },
     ) {
+        AndroidView(
+            factory = { ctx ->
+                BatterySafeLiquidGlassView(ctx).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                }
+            },
+            update = { view ->
+                val key = Qwea0GlassConfigs.configKey(
+                    shortSidePx = buttonSizePx,
+                    isDark = isDark,
+                    reduceTransparency = reduceTransparency,
+                    isForeground = isForeground,
+                    isDynamic = false,
+                    backdropSource = backdropSourceView,
+                )
+                if (view.appliedConfigKey != key) {
+                    Qwea0GlassConfigs.applyClearButton(
+                        view = view,
+                        shortSidePx = buttonSizePx,
+                        isDark = isDark,
+                        reduceTransparency = reduceTransparency,
+                        isForeground = isForeground,
+                        isDynamic = false,
+                        backdropSource = backdropSourceView,
+                    )
+                    view.appliedConfigKey = key
+                    tickHolder.lastTick = backdropTick
+                    view.invalidate()
+                } else if (tickHolder.lastTick != backdropTick) {
+                    tickHolder.lastTick = backdropTick
+                    view.invalidate()
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    // Bright, clean light glass glaze matching the previous search button (no redesign).
-                    val glazeBrush = if (isDark) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.12f),
-                                Color.White.copy(alpha = 0.04f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.48f),
-                                Color.White.copy(alpha = 0.26f),
-                            ),
-                        )
-                    }
-                    drawCircle(brush = glazeBrush)
-
-                    val strokeW = 0.9.dp.toPx()
-                    val rimRadius = (size.minDimension - strokeW) * 0.5f
-                    val rimBrush = if (isDark) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.36f),
-                                Color.White.copy(alpha = 0.12f),
-                                Color.White.copy(alpha = 0.18f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.90f),
-                                Color.White.copy(alpha = 0.36f),
-                                Color(0x1C000000),
-                            ),
-                        )
-                    }
-                    drawCircle(
-                        brush = rimBrush,
-                        radius = rimRadius,
-                        style = Stroke(width = strokeW),
-                    )
-
                     val p = lightProgress.value.coerceIn(0f, 1f)
                     if (p > 0.001f) {
                         haloRenderer.draw(
@@ -1107,10 +1129,14 @@ private fun GlasmioTopSearchButton(
 }
 
 @Composable
-private fun GlassChromeLayer(state: MusicPlayerAppState) {
+private fun GlassChromeLayer(
+    state: MusicPlayerAppState,
+    backdropSourceView: View,
+) {
     ProvideAppLocals(state) {
         val loadedSong = state.player.currentSong
         val npProgress = state.npAnimatable.value
+        val backdropTick = state.mainFrameVersion.intValue + state.mainSceneDrawTick.intValue
 
         SideEffect {
             GlassDockChromeBridge.onMenuClick = {
@@ -1141,10 +1167,14 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         .fillMaxSize()
                         .graphicsLayer { alpha = (1f - npProgress * 0.65f).coerceIn(0f, 1f) },
                 ) {
-                    GlasmioTopSearchButton(
+                    Qwea0TopSearchButton(
                         visible = !state.searchOpen,
                         isDark = state.isDark,
                         reduceMotion = state.reduceMotion,
+                        reduceTransparency = state.settings.reduceTransparency,
+                        isForeground = state.backdropState.isForeground,
+                        backdropSourceView = backdropSourceView,
+                        backdropTick = backdropTick,
                         onSearchClick = {
                             state.searchOriginDetailRoute = state.detailRoute
                             state.detailOpenedFromSearch = false
@@ -1197,6 +1227,8 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                             state.drawerSettingsOpen = !state.drawerSettingsOpen
                         },
                         compactState = state.dockCompactState,
+                        backdropSourceView = backdropSourceView,
+                        backdropTick = backdropTick,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }

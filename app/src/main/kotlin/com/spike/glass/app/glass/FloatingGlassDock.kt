@@ -1,5 +1,9 @@
 package com.spike.glass.app.glass
 
+import android.graphics.Color as AndroidColor
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -42,6 +46,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,11 +66,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -73,7 +76,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -81,6 +86,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -88,23 +94,29 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.ui.LocalAppFontFamily
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.GlassTab
-import io.github.neoruaa.glasmio.core.*
-import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.glass.render.Backdrop
-import io.github.neoruaa.glasmio.icons.*
-import io.github.neoruaa.glasmio.scaffold.*
-import io.github.neoruaa.glasmio.ui.*
+import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarStyle
+import io.github.neoruaa.glasmio.scaffold.GlasmioTabItem
+import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarBottomMargin
+import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarStyle
+import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -397,11 +409,24 @@ private const val EXPANDED_MINI_HEIGHT_DP = 56f
 private const val MINIMIZED_HEIGHT_DP = 48f
 private const val MIN_EXPANDED_BAR_HEIGHT_DP = 56f
 private const val NARROW_SCREEN_WIDTH_DP = 340f
+private const val TAB_BAR_INNER_PAD_DP = 4f
 
 // Lighter, faster spring (response ~0.225s) so compact/expand feels crisp and immediate.
 private val NAV_COMPACT_SPRING = spring<Float>(
     dampingRatio = 0.86f,
     stiffness = 780f,
+    visibilityThreshold = 0.002f,
+)
+
+private val LENS_LIFT_IN_SPRING = spring<Float>(
+    dampingRatio = 0.80f,
+    stiffness = 860f,
+    visibilityThreshold = 0.002f,
+)
+
+private val LENS_LIFT_OUT_SPRING = spring<Float>(
+    dampingRatio = 0.88f,
+    stiffness = 520f,
     visibilityThreshold = 0.002f,
 )
 
@@ -452,6 +477,8 @@ private data class DockForegroundPalette(
     val artPlaceholder: Color,
     val artShadowAmbient: Color,
     val artShadowSpot: Color,
+    val glassShadowAmbient: Color,
+    val glassShadowSpot: Color,
 )
 
 private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
@@ -466,6 +493,8 @@ private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
             artPlaceholder = Color(0xFF2B3242),
             artShadowAmbient = Color(0x5C000000),
             artShadowSpot = Color(0x48000000),
+            glassShadowAmbient = Color(0x55000000),
+            glassShadowSpot = Color(0x66000000),
         )
     } else {
         DockForegroundPalette(
@@ -477,6 +506,8 @@ private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
             artPlaceholder = Color(0xFFD9E2EF),
             artShadowAmbient = Color(0x221B2B45),
             artShadowSpot = Color(0x1A0D1B33),
+            glassShadowAmbient = Color(0x18000000),
+            glassShadowSpot = Color(0x20000000),
         )
     }
 }
@@ -519,7 +550,6 @@ private fun CoverlessGradientArt(
         val h = size.height
         val r = size.minDimension
 
-        // Base diagonal gradient (cool slate-blue -> warm blush/peach -> soft dusty sand)
         val baseColors = if (isDark) {
             listOf(
                 Color(0xFF475778),
@@ -541,7 +571,6 @@ private fun CoverlessGradientArt(
             ),
         )
 
-        // Orbiting warm peach highlight driven by haloPhase
         val warmCx = w * (0.58f + 0.22f * cos(p).toFloat())
         val warmCy = h * (0.42f + 0.22f * sin(p * 0.85f).toFloat())
         val warmAlpha = (0.72f * (glow / 1.25f)).coerceIn(0.35f, 0.90f)
@@ -558,7 +587,6 @@ private fun CoverlessGradientArt(
             radius = r * (0.85f + lift * 0.14f),
         )
 
-        // Counter-orbiting cool periwinkle pool for depth
         val coolCx = w * (0.28f + 0.18f * cos(p + PI.toFloat() * 0.9f).toFloat())
         val coolCy = h * (0.64f + 0.18f * sin(p * 1.1f + 1.2f).toFloat())
         val coolAlpha = (0.58f + lift * 0.12f).coerceIn(0.35f, 0.78f)
@@ -575,7 +603,6 @@ private fun CoverlessGradientArt(
             radius = r * 0.78f,
         )
 
-        // Soft upper specular sheen
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -921,115 +948,443 @@ private fun GlasmioNativeSymbol(
     }
 }
 
-/**
- * Draws the cool-neutral QWEA0 smoky translucent glass tint and crisp hairline rim
- * over Glasmio's live blurred `GlassSurface` backdrop.
- */
-private fun DrawScope.drawSmokyGlassFinish(
-    isDark: Boolean,
-    cornerRadiusPx: Float,
-) {
-    val inset = 0.45.dp.toPx()
-    val strokeW = 0.9.dp.toPx()
-    val rectSize = Size(
-        width = (size.width - inset * 2f).coerceAtLeast(0f),
-        height = (size.height - inset * 2f).coerceAtLeast(0f),
-    )
-    val outerCorner = CornerRadius(cornerRadiusPx, cornerRadiusPx)
-    val bodyBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF1E222A).copy(alpha = 0.34f),
-                Color(0xFF14171E).copy(alpha = 0.42f),
-                Color(0xFF0E1116).copy(alpha = 0.48f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF5A6270).copy(alpha = 0.16f),
-                Color(0xFF4B5360).copy(alpha = 0.19f),
-                Color(0xFF3E4652).copy(alpha = 0.24f),
-            ),
-        )
-    }
-    drawRoundRect(
-        brush = bodyBrush,
-        topLeft = Offset.Zero,
-        size = size,
-        cornerRadius = outerCorner,
-    )
-
-    val rimBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.28f),
-                Color.White.copy(alpha = 0.08f),
-                Color.White.copy(alpha = 0.14f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.56f),
-                Color.White.copy(alpha = 0.18f),
-                Color(0x28000000),
-            ),
-        )
-    }
-    drawRoundRect(
-        brush = rimBrush,
-        topLeft = Offset(inset, inset),
-        size = rectSize,
-        cornerRadius = CornerRadius(
-            (cornerRadiusPx - inset).coerceAtLeast(0f),
-            (cornerRadiusPx - inset).coerceAtLeast(0f),
-        ),
-        style = Stroke(width = strokeW),
-    )
-}
+private class Qwea0TickTracker(var lastTick: Int = Int.MIN_VALUE)
 
 /**
- * Delegates to Glasmio's native `GlassSurface` without referencing the app package's
- * shadowing `LocalGlassBackdrop` (`GlassBackdropState`), finished with QWEA0 smoky glass.
+ * Pure QWEA0 glass surface backed by [BatterySafeLiquidGlassView] with exact host configs:
+ * - `clearButton = false` -> [Qwea0GlassConfigs.applyRegularCapsule] (Tab Bar, Mini-Player, compact circle)
+ * - `clearButton = true` -> [Qwea0GlassConfigs.applyClearButton] (Settings gear, Top Search, NP buttons)
+ * Config writes are strictly gated on [Qwea0GlassConfigs.configKey] (`§24`); backdrop ticks only invalidate.
  */
 @Composable
-private fun DockGlassSurface(
-    shape: Shape,
-    backdrop: Backdrop?,
+private fun Qwea0DockGlassSurface(
+    shortSidePx: Float,
     isDark: Boolean,
+    reduceTransparency: Boolean,
+    isForeground: Boolean,
+    backdropSource: View?,
+    backdropTick: Int,
+    visible: Boolean,
+    clearButton: Boolean,
+    palette: DockForegroundPalette,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val smokyContent: @Composable () -> Unit = {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    drawSmokyGlassFinish(
-                        isDark = isDark,
-                        cornerRadiusPx = size.minDimension * 0.5f,
-                    )
-                },
-        ) {
-            content()
-        }
+    val tickTracker = remember { Qwea0TickTracker() }
+    val shadowElevation = if (isDark) 10.dp else 7.dp
+
+    Box(
+        modifier = modifier.shadow(
+            elevation = shadowElevation,
+            shape = CircleShape,
+            clip = false,
+            ambientColor = palette.glassShadowAmbient,
+            spotColor = palette.glassShadowSpot,
+        ),
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                BatterySafeLiquidGlassView(ctx).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                }
+            },
+            update = { view ->
+                val targetVis = if (visible) View.VISIBLE else View.INVISIBLE
+                if (view.visibility != targetVis) {
+                    view.visibility = targetVis
+                }
+                val key = Qwea0GlassConfigs.configKey(
+                    shortSidePx = shortSidePx,
+                    isDark = isDark,
+                    reduceTransparency = reduceTransparency,
+                    isForeground = isForeground,
+                    isDynamic = false,
+                    backdropSource = backdropSource,
+                )
+                if (view.appliedConfigKey != key) {
+                    if (clearButton) {
+                        Qwea0GlassConfigs.applyClearButton(
+                            view = view,
+                            shortSidePx = shortSidePx,
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = isForeground,
+                            isDynamic = false,
+                            backdropSource = backdropSource,
+                        )
+                    } else {
+                        Qwea0GlassConfigs.applyRegularCapsule(
+                            view = view,
+                            shortSidePx = shortSidePx,
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = isForeground,
+                            isDynamic = false,
+                            backdropSource = backdropSource,
+                        )
+                    }
+                    view.appliedConfigKey = key
+                    tickTracker.lastTick = backdropTick
+                    if (visible) view.invalidate()
+                } else if (tickTracker.lastTick != backdropTick) {
+                    tickTracker.lastTick = backdropTick
+                    if (visible) view.invalidate()
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        content()
     }
-    if (backdrop != null) {
-        GlassSurface(
-            material = NavigationGlassMaterial.RegularSmall,
-            shape = shape,
-            backdrop = backdrop,
-            modifier = modifier,
-            content = { smokyContent() },
+}
+
+private class TabBarLensStateHolder {
+    var tabItems by mutableStateOf<List<GlasmioTabItem<GlassTab>>>(emptyList())
+    var selectedTab by mutableStateOf(GlassTab.HOME)
+    var highlightedIndex by mutableIntStateOf(0)
+    var showLabels by mutableStateOf(false)
+    var iconInk by mutableStateOf(Color.Black)
+    var accent by mutableStateOf(Color(0xFF007AFF))
+    var isDark by mutableStateOf(false)
+    var selectionPos by mutableFloatStateOf(0f)
+    var lensLift by mutableFloatStateOf(0f)
+    var fontFamily by mutableStateOf<FontFamily?>(null)
+}
+
+private class TabBarGlassViewHolder(
+    val root: FrameLayout,
+    val l2L3Container: FrameLayout,
+    val l2GlassView: BatterySafeLiquidGlassView,
+    val l3IconsComposeView: ComposeView,
+    val l4LensView: BatterySafeLiquidGlassView,
+) {
+    var lastL2Tick: Int = Int.MIN_VALUE
+    var lastL4Tick: Int = Int.MIN_VALUE
+    var lastPillW: Int = -1
+    var lastPillH: Int = -1
+    var lastPadPx: Int = -1
+}
+
+/**
+ * QWEA0 Tab Bar implementing exact `§6.3` layer truth:
+ * - L1: page (`backdropSource` = main screen backdrop, never includes overlay glass)
+ * - L2: [Qwea0GlassConfigs.applyRegularCapsule] sampling L1
+ * - L3: crisp tab icons + subtle resting indicator pill inside `l2L3Container`
+ * - L4: [Qwea0GlassConfigs.applySelectionLens] sibling above `l2L3Container`, sampling ONLY L2+L3
+ *   with `alpha = (lift * 4f).coerceIn(0f, 1f)`.
+ */
+@Composable
+private fun Qwea0TabBarCapsule(
+    items: List<GlasmioTabItem<GlassTab>>,
+    selectedTab: GlassTab,
+    showTabLabels: Boolean,
+    selectionPos: Float,
+    lensLift: Float,
+    highlightedIndex: Int,
+    barWidthPx: Float,
+    barHeightPx: Float,
+    isDark: Boolean,
+    reduceTransparency: Boolean,
+    isForeground: Boolean,
+    backdropSource: View?,
+    backdropTick: Int,
+    visible: Boolean,
+    palette: DockForegroundPalette,
+    appFont: FontFamily?,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current.density
+    val stateHolder = remember { TabBarLensStateHolder() }
+    val shadowElevation = if (isDark) 10.dp else 7.dp
+
+    SideEffect {
+        stateHolder.tabItems = items
+        stateHolder.selectedTab = selectedTab
+        stateHolder.highlightedIndex = highlightedIndex
+        stateHolder.showLabels = showTabLabels
+        stateHolder.iconInk = palette.iconInk
+        stateHolder.accent = palette.accent
+        stateHolder.isDark = isDark
+        stateHolder.selectionPos = selectionPos
+        stateHolder.lensLift = lensLift
+        stateHolder.fontFamily = appFont
+    }
+
+    val viewHolderRef = remember { arrayOfNulls<TabBarGlassViewHolder>(1) }
+
+    Box(
+        modifier = modifier.shadow(
+            elevation = shadowElevation,
+            shape = CircleShape,
+            clip = false,
+            ambientColor = palette.glassShadowAmbient,
+            spotColor = palette.glassShadowSpot,
+        ),
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                val root = FrameLayout(ctx).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                }
+                val l2L3Container = FrameLayout(ctx).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+                val l2GlassView = BatterySafeLiquidGlassView(ctx).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+                val l3IconsComposeView = ComposeView(ctx).apply {
+                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    setContent {
+                        TabBarIconsLayer(stateHolder = stateHolder)
+                    }
+                }
+                l2L3Container.addView(l2GlassView)
+                l2L3Container.addView(l3IconsComposeView)
+
+                val l4LensView = BatterySafeLiquidGlassView(ctx).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                    visibility = View.INVISIBLE
+                    alpha = 0f
+                    layoutParams = FrameLayout.LayoutParams(1, 1)
+                }
+
+                root.addView(l2L3Container)
+                root.addView(l4LensView)
+
+                viewHolderRef[0] = TabBarGlassViewHolder(
+                    root = root,
+                    l2L3Container = l2L3Container,
+                    l2GlassView = l2GlassView,
+                    l3IconsComposeView = l3IconsComposeView,
+                    l4LensView = l4LensView,
+                )
+                root
+            },
+            update = { _ ->
+                val holder = viewHolderRef[0] ?: return@AndroidView
+                val targetVis = if (visible) View.VISIBLE else View.INVISIBLE
+                if (holder.root.visibility != targetVis) {
+                    holder.root.visibility = targetVis
+                }
+
+                val safeBarShort = min(barWidthPx, barHeightPx).coerceAtLeast(32f)
+                val l2Key = Qwea0GlassConfigs.configKey(
+                    shortSidePx = safeBarShort,
+                    isDark = isDark,
+                    reduceTransparency = reduceTransparency,
+                    isForeground = isForeground,
+                    isDynamic = false,
+                    backdropSource = backdropSource,
+                )
+                if (holder.l2GlassView.appliedConfigKey != l2Key) {
+                    Qwea0GlassConfigs.applyRegularCapsule(
+                        view = holder.l2GlassView,
+                        shortSidePx = safeBarShort,
+                        isDark = isDark,
+                        reduceTransparency = reduceTransparency,
+                        isForeground = isForeground,
+                        isDynamic = false,
+                        backdropSource = backdropSource,
+                    )
+                    holder.l2GlassView.appliedConfigKey = l2Key
+                    holder.lastL2Tick = backdropTick
+                    if (visible) holder.l2GlassView.invalidate()
+                } else if (holder.lastL2Tick != backdropTick) {
+                    holder.lastL2Tick = backdropTick
+                    if (visible) holder.l2GlassView.invalidate()
+                }
+
+                val tabCount = items.size.coerceAtLeast(1)
+                val padPx = TAB_BAR_INNER_PAD_DP * density
+                val innerW = (barWidthPx - padPx * 2f).coerceAtLeast(1f)
+                val slotW = innerW / tabCount.toFloat()
+                val pillH = (barHeightPx - padPx * 2f).coerceAtLeast(24f)
+
+                val pillWInt = slotW.roundToInt().coerceAtLeast(1)
+                val pillHInt = pillH.roundToInt().coerceAtLeast(1)
+                val padInt = padPx.roundToInt()
+
+                if (holder.lastPillW != pillWInt || holder.lastPillH != pillHInt || holder.lastPadPx != padInt) {
+                    holder.lastPillW = pillWInt
+                    holder.lastPillH = pillHInt
+                    holder.lastPadPx = padInt
+                    holder.l4LensView.layoutParams = FrameLayout.LayoutParams(pillWInt, pillHInt).apply {
+                        leftMargin = padInt
+                        topMargin = padInt
+                    }
+                }
+
+                val l4Key = Qwea0GlassConfigs.configKey(
+                    shortSidePx = pillH,
+                    isDark = isDark,
+                    reduceTransparency = reduceTransparency,
+                    isForeground = isForeground,
+                    isDynamic = false,
+                    backdropSource = holder.l2L3Container,
+                )
+                if (holder.l4LensView.appliedConfigKey != l4Key) {
+                    Qwea0GlassConfigs.applySelectionLens(
+                        view = holder.l4LensView,
+                        shortSidePx = pillH,
+                        isDark = isDark,
+                        reduceTransparency = reduceTransparency,
+                        isForeground = isForeground,
+                        backdropSource = holder.l2L3Container,
+                    )
+                    holder.l4LensView.appliedConfigKey = l4Key
+                }
+
+                // Exact §6 liquidum fade: lens alpha = (lift * 4f).coerceIn(0f, 1f)
+                val lensAlpha = (lensLift * 4f).coerceIn(0f, 1f)
+                val showLens = visible && lensAlpha > 0.001f
+                holder.l4LensView.alpha = lensAlpha
+                holder.l4LensView.translationX = selectionPos * slotW
+                holder.l4LensView.scaleX = lerpF(1f, 1.12f, lensLift)
+                holder.l4LensView.scaleY = lerpF(1f, 1.18f, lensLift)
+
+                val lensTargetVis = if (showLens) View.VISIBLE else View.INVISIBLE
+                if (holder.l4LensView.visibility != lensTargetVis) {
+                    holder.l4LensView.visibility = lensTargetVis
+                }
+                if (showLens) {
+                    holder.lastL4Tick = backdropTick
+                    holder.l4LensView.invalidate()
+                }
+            },
+            onRelease = { _ ->
+                viewHolderRef[0]?.l3IconsComposeView?.disposeComposition()
+                viewHolderRef[0] = null
+            },
+            modifier = Modifier.fillMaxSize(),
         )
+    }
+}
+
+@Composable
+private fun TabBarIconsLayer(stateHolder: TabBarLensStateHolder) {
+    val items = stateHolder.tabItems
+    val tabCount = items.size.coerceAtLeast(1)
+    val isDark = stateHolder.isDark
+    val selectionPos = stateHolder.selectionPos
+    val lensLift = stateHolder.lensLift
+    val highlightedIndex = stateHolder.highlightedIndex
+    val showLabels = stateHolder.showLabels
+    val iconInk = stateHolder.iconInk
+    val accent = stateHolder.accent
+    val fontFamily = stateHolder.fontFamily
+
+    // Smoothly fade the resting pill while the liquidum L4 selection lens lifts over the icon.
+    val restingPillFade = (1f - lensLift * 1.4f).coerceIn(0f, 1f)
+    val restingFillColor = if (isDark) {
+        Color.White.copy(alpha = 0.16f * restingPillFade)
     } else {
-        GlassSurface(
-            material = NavigationGlassMaterial.RegularSmall,
-            shape = shape,
-            modifier = modifier,
-            content = { smokyContent() },
-        )
+        Color(0x18000000).copy(alpha = 0.10f * restingPillFade)
+    }
+    val restingRimTop = Color.White.copy(alpha = (if (isDark) 0.28f else 0.72f) * restingPillFade)
+    val restingRimBottom = (if (isDark) Color.White.copy(alpha = 0.08f) else Color(0x14000000))
+        .copy(alpha = (if (isDark) 0.08f else 0.08f) * restingPillFade)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(TAB_BAR_INNER_PAD_DP.dp)
+            .drawBehind {
+                if (restingPillFade > 0.005f) {
+                    val slotWidth = size.width / tabCount.toFloat()
+                    val pillLeft = slotWidth * selectionPos
+                    val cr = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                    drawRoundRect(
+                        color = restingFillColor,
+                        topLeft = Offset(pillLeft, 0f),
+                        size = Size(slotWidth, size.height),
+                        cornerRadius = cr,
+                    )
+                    val strokeW = 0.6.dp.toPx()
+                    val half = strokeW * 0.5f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(restingRimTop, restingRimBottom),
+                        ),
+                        topLeft = Offset(pillLeft + half, half),
+                        size = Size(
+                            (slotWidth - strokeW).coerceAtLeast(0f),
+                            (size.height - strokeW).coerceAtLeast(0f),
+                        ),
+                        cornerRadius = CornerRadius(
+                            (size.height * 0.5f - half).coerceAtLeast(0f),
+                            (size.height * 0.5f - half).coerceAtLeast(0f),
+                        ),
+                        style = Stroke(width = strokeW),
+                    )
+                }
+            },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { idx, item ->
+                val tab = item.key
+                val isSelected = idx == highlightedIndex
+                val tint = if (isSelected) accent else iconInk
+                val hasLabel = showLabels && item.label.isNotEmpty()
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                ) {
+                    if (hasLabel) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            GlasmioTabGlyph(
+                                tab = tab,
+                                size = 19.dp,
+                                tint = tint,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            BasicText(
+                                text = item.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFamily = fontFamily,
+                                    color = tint,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                            )
+                        }
+                    } else {
+                        GlasmioTabGlyph(
+                            tab = tab,
+                            size = 21.dp,
+                            tint = tint,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1054,8 +1409,11 @@ fun FloatingGlassDock(
     compactProgress: Float? = null,
     compactProgressState: State<Float>? = null,
     scrollHintProgress: State<Float>? = null,
+    backdropSourceView: View? = null,
+    backdropTick: Int = 0,
 ) {
     val themeEnv = LocalGlassThemeEnv.current
+    val glassBackdropState = LocalGlassBackdrop.current
     val systemDark = isSystemInDarkTheme()
     val appFont = LocalAppFontFamily.current
     val density = LocalDensity.current
@@ -1064,6 +1422,9 @@ fun FloatingGlassDock(
 
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: systemDark
     val reduceMotion = themeEnv?.reduceMotion ?: false
+    val reduceTransparency = themeEnv?.reduceTransparency ?: false
+    val isForeground = glassBackdropState?.isForeground ?: true
+    val resolvedBackdropView = backdropSourceView ?: glassBackdropState?.backdropView
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
     val palette = remember(isDark) { dockForegroundPalette(isDark) }
@@ -1131,6 +1492,29 @@ fun FloatingGlassDock(
         (onMenuClick ?: GlassDockChromeBridge.onMenuClick)?.invoke()
     }
     val currentOpenNowPlaying by rememberUpdatedState(onOpenNowPlaying)
+    val currentOnTabSelected by rememberUpdatedState(onTabSelected)
+    val currentTabItems by rememberUpdatedState(effectiveTabItems)
+
+    // Tab selection liquid lens state (shared across tap glide + horizontal drag).
+    val selectedIndex = effectiveTabItems
+        .indexOfFirst { it.key == selectedTab }
+        .coerceAtLeast(0)
+    val selectionPosAnim = remember { Animatable(selectedIndex.toFloat()) }
+    val lensLiftAnim = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    var isDraggingSelection by remember { mutableStateOf(false) }
+    var dragPreviewIndex by remember { mutableIntStateOf(selectedIndex) }
+    var liftSettleJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(selectedIndex, reduceMotion, isDraggingSelection) {
+        if (!isDraggingSelection) {
+            if (reduceMotion) {
+                selectionPosAnim.snapTo(selectedIndex.toFloat())
+            } else {
+                selectionPosAnim.animateTo(selectedIndex.toFloat(), NAV_COMPACT_SPRING)
+            }
+            dragPreviewIndex = selectedIndex
+        }
+    }
 
     // Interactive press-light renderers (draw nothing at rest).
     val compactHaloRenderer = remember { CapsulePressHaloRenderer() }
@@ -1156,7 +1540,7 @@ fun FloatingGlassDock(
         onBottomInsetDpChanged(dockHeightDp + bottomSafeInsetDp + LIST_CLEARANCE_PADDING_DP)
     }
 
-    // Smooth overlapping curves (lighter & faster than the previous split 0.45 / 0.55 delay).
+    // Smooth overlapping curves (exact morph kept unchanged).
     val shrinkP = (morphProgress / 0.65f).coerceIn(0f, 1f)
     val dropP = ((morphProgress - 0.12f) / 0.88f).coerceIn(0f, 1f)
 
@@ -1165,6 +1549,7 @@ fun FloatingGlassDock(
     val navBarScale = lerpF(1f, 0.72f, (morphProgress / 0.5f).coerceIn(0f, 1f))
     val compactCircleAlpha = ((morphProgress - 0.08f) / 0.34f).coerceIn(0f, 1f)
     val compactCircleScale = lerpF(0.86f, 1f, compactCircleAlpha)
+    val navBarInteractive by rememberUpdatedState(navBarAlpha > 0.01f)
 
     BoxWithConstraints(
         modifier = modifier
@@ -1219,10 +1604,15 @@ fun FloatingGlassDock(
                 .fillMaxWidth()
                 .height(containerHeightDp.dp),
         ) {
-            // 1) Smoky glass tab bar with exact-centered icons and a flat matte selection pill
-            //    (zero backdrop/reflection under selection). Skips composition when settled compact.
-            if (navBarAlpha > 0.01f) {
-                val navBarModifier = Modifier
+            // 1) QWEA0 Tab Bar (L2 REGULAR capsule + L3 crisp icons + L4 liquidum selection lens sampling L2+L3).
+            //    Stays composed and toggled via visibility so scroll-morph avoids shader recompilation flicker.
+            val navBarVisible = navBarAlpha > 0.01f
+            val navBarWidthPx = expandedBarWidthDp * pxPerDp
+            val navBarHeightPx = barExpandedHeightDp * pxPerDp
+            val activeHighlight = if (isDraggingSelection) dragPreviewIndex else selectedIndex
+
+            Box(
+                modifier = Modifier
                     .align(Alignment.BottomStart)
                     .width(expandedBarWidthDp.dp)
                     .height(barExpandedHeightDp.dp)
@@ -1234,112 +1624,165 @@ fun FloatingGlassDock(
                             scaleY = navBarScale
                         }
                     }
+                    .pointerInput(Unit) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            if (!navBarInteractive) return@awaitEachGesture
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val itemsNow = currentTabItems
+                            val count = itemsNow.size.coerceAtLeast(1)
+                            val padPx = TAB_BAR_INNER_PAD_DP * density
+                            val innerW = (size.width - padPx * 2f).coerceAtLeast(1f)
+                            val slotW = innerW / count.toFloat()
 
-                val tabCount = effectiveTabItems.size.coerceAtLeast(1)
-                val selectedIndex = effectiveTabItems
-                    .indexOfFirst { it.key == selectedTab }
-                    .coerceAtLeast(0)
-                val animatedIndex by animateFloatAsState(
-                    targetValue = selectedIndex.toFloat(),
-                    animationSpec = if (reduceMotion) snap() else NAV_COMPACT_SPRING,
-                    label = "DockTabSelectionIndex",
-                )
-                val selectionPillColor = if (isDark) Color(0x2AFFFFFF) else Color(0x18000000)
+                            fun continuousSlot(x: Float): Float =
+                                ((x - padPx) / slotW - 0.5f).coerceIn(0f, (count - 1).toFloat())
 
-                DockGlassSurface(
-                    shape = CircleShape,
-                    backdrop = backdrop,
-                    isDark = isDark,
-                    modifier = navBarModifier,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp)
-                            .drawBehind {
-                                // Flat, matte selection pill only — no backdrop or reflection under selection.
-                                val slotWidth = size.width / tabCount.toFloat()
-                                val pillLeft = slotWidth * animatedIndex
-                                drawRoundRect(
-                                    color = selectionPillColor,
-                                    topLeft = Offset(pillLeft, 0f),
-                                    size = Size(slotWidth, size.height),
-                                    cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f),
-                                )
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            effectiveTabItems.forEach { item ->
-                                val tab = item.key
-                                val isSelected = tab == selectedTab
-                                val iconTint = if (isSelected) palette.accent else palette.iconInk
-                                val hasLabel = showTabLabels && item.label.isNotEmpty()
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(CircleShape)
-                                        .semantics {
-                                            role = Role.Tab
-                                            selected = isSelected
-                                            contentDescription = tabLabel(tab)
-                                        }
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { onTabSelected(tab) },
-                                        ),
-                                ) {
-                                    if (hasLabel) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.fillMaxSize(),
-                                        ) {
-                                            GlasmioTabGlyph(
-                                                tab = tab,
-                                                size = 19.dp,
-                                                tint = iconTint,
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            BasicText(
-                                                text = item.label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = TextStyle(
-                                                    fontFamily = appFont,
-                                                    color = iconTint,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                ),
-                                            )
+                            val downPos = down.position
+                            val downSlot = continuousSlot(downPos.x).roundToInt().coerceIn(0, count - 1)
+                            var dragged = false
+                            var lastSlot = downSlot
+                            val downTimeMs = down.uptimeMillis
+
+                            liftSettleJob?.cancel()
+                            if (!currentReduceMotion) {
+                                pressScope.launch {
+                                    lensLiftAnim.animateTo(1f, LENS_LIFT_IN_SPRING)
+                                }
+                            }
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) {
+                                    val targetSlot = lastSlot
+                                    val tapUp = change != null && change.changedToUp()
+                                    val hitBar = change != null &&
+                                        change.position.x in -16f..(size.width + 16f) &&
+                                        change.position.y in -24f..(size.height + 24f)
+
+                                    isDraggingSelection = false
+                                    if (tapUp && (dragged || hitBar)) {
+                                        currentOnTabSelected(itemsNow[targetSlot].key)
+                                        if (currentReduceMotion) {
+                                            selectionPosAnim.snapTo(targetSlot.toFloat())
+                                            lensLiftAnim.snapTo(0f)
+                                        } else {
+                                            pressScope.launch {
+                                                selectionPosAnim.animateTo(targetSlot.toFloat(), NAV_COMPACT_SPRING)
+                                            }
+                                            val elapsed = (change.uptimeMillis - downTimeMs).coerceAtLeast(0L)
+                                            liftSettleJob = pressScope.launch {
+                                                if (!dragged && elapsed < 140L) {
+                                                    delay(140L - elapsed)
+                                                }
+                                                lensLiftAnim.animateTo(0f, LENS_LIFT_OUT_SPRING)
+                                            }
                                         }
                                     } else {
-                                        GlasmioTabGlyph(
-                                            tab = tab,
-                                            size = 21.dp,
-                                            tint = iconTint,
-                                        )
+                                        val revertIdx = itemsNow
+                                            .indexOfFirst { it.key == selectedTab }
+                                            .coerceAtLeast(0)
+                                        if (currentReduceMotion) {
+                                            selectionPosAnim.snapTo(revertIdx.toFloat())
+                                            lensLiftAnim.snapTo(0f)
+                                        } else {
+                                            pressScope.launch {
+                                                selectionPosAnim.animateTo(revertIdx.toFloat(), NAV_COMPACT_SPRING)
+                                            }
+                                            liftSettleJob = pressScope.launch {
+                                                lensLiftAnim.animateTo(0f, LENS_LIFT_OUT_SPRING)
+                                            }
+                                        }
+                                    }
+                                    break
+                                } else {
+                                    val dx = abs(change.position.x - downPos.x)
+                                    val dy = abs(change.position.y - downPos.y)
+                                    if (!dragged && (dx > touchSlop || dy > touchSlop)) {
+                                        dragged = true
+                                        isDraggingSelection = true
+                                    }
+                                    if (dragged) {
+                                        val cSlot = continuousSlot(change.position.x)
+                                        lastSlot = cSlot.roundToInt().coerceIn(0, count - 1)
+                                        dragPreviewIndex = lastSlot
+                                        pressScope.launch {
+                                            selectionPosAnim.snapTo(cSlot)
+                                        }
+                                        change.consume()
                                     }
                                 }
                             }
+                        }
+                    },
+            ) {
+                Qwea0TabBarCapsule(
+                    items = effectiveTabItems,
+                    selectedTab = selectedTab,
+                    showTabLabels = showTabLabels,
+                    selectionPos = selectionPosAnim.value,
+                    lensLift = lensLiftAnim.value,
+                    highlightedIndex = activeHighlight,
+                    barWidthPx = navBarWidthPx,
+                    barHeightPx = navBarHeightPx,
+                    isDark = isDark,
+                    reduceTransparency = reduceTransparency,
+                    isForeground = isForeground,
+                    backdropSource = resolvedBackdropView,
+                    backdropTick = backdropTick,
+                    visible = navBarVisible,
+                    palette = palette,
+                    appFont = appFont,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // Accessibility-only semantics overlay matching exact tab slot geometry.
+                if (navBarVisible) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(TAB_BAR_INNER_PAD_DP.dp),
+                    ) {
+                        effectiveTabItems.forEach { item ->
+                            val tab = item.key
+                            val isSel = tab == selectedTab
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = isSel
+                                        contentDescription = tabLabel(tab)
+                                        onClick(label = tabLabel(tab)) {
+                                            currentOnTabSelected(tab)
+                                            true
+                                        }
+                                    },
+                            )
                         }
                     }
                 }
             }
 
-            // 2) Compact left glass circle showing ONLY the current page icon (zero overlap).
-            if (hasActiveTrack && compactCircleAlpha > 0.01f) {
+            // 2) Compact left QWEA0 glass circle showing ONLY the current page icon (zero overlap).
+            if (hasActiveTrack) {
+                val compactVisible = compactCircleAlpha > 0.01f
                 val pressScale = 1f + 0.04f * compactLightProgress.value
                 val activeLabel = tabLabel(selectedTab)
-                DockGlassSurface(
-                    shape = CircleShape,
-                    backdrop = backdrop,
+                val compactSizePx = compactSizeDp * pxPerDp
+
+                Qwea0DockGlassSurface(
+                    shortSidePx = compactSizePx,
                     isDark = isDark,
+                    reduceTransparency = reduceTransparency,
+                    isForeground = isForeground,
+                    backdropSource = resolvedBackdropView,
+                    backdropTick = backdropTick,
+                    visible = compactVisible,
+                    clearButton = false,
+                    palette = palette,
                     modifier = Modifier
                         .offset {
                             IntOffset(
@@ -1362,7 +1805,8 @@ fun FloatingGlassDock(
                                 true
                             }
                         }
-                        .pointerInput(Unit) {
+                        .pointerInput(compactVisible) {
+                            if (!compactVisible) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val downPos = down.position
@@ -1426,12 +1870,19 @@ fun FloatingGlassDock(
                 }
             }
 
-            // 3) Smoky glass Settings button + press-light halo + gear glyph.
+            // 3) Bottom-right QWEA0 CLEAR Settings button (exact §3 config matching Now Playing buttons).
             val gearScale = 1f + 0.04f * gearLightProgress.value
-            DockGlassSurface(
-                shape = CircleShape,
-                backdrop = backdrop,
+            val gearSizePx = gearSizeDp * pxPerDp
+            Qwea0DockGlassSurface(
+                shortSidePx = gearSizePx,
                 isDark = isDark,
+                reduceTransparency = reduceTransparency,
+                isForeground = isForeground,
+                backdropSource = resolvedBackdropView,
+                backdropTick = backdropTick,
+                visible = true,
+                clearButton = true,
+                palette = palette,
                 modifier = Modifier
                     .offset {
                         IntOffset(
@@ -1516,7 +1967,7 @@ fun FloatingGlassDock(
                 }
             }
 
-            // 4) Smoky glass Mini-Player capsule (circular cover + restored coverless gradient).
+            // 4) QWEA0 REGULAR Mini-Player capsule (circular cover + restored coverless gradient).
             val activeSong = miniPlayer.song
             if (hasActiveTrack && activeSong != null) {
                 val coverSizeDp = lerpF(40f, 32f, morphProgress)
@@ -1531,11 +1982,18 @@ fun FloatingGlassDock(
                 val miniStartPadDp = 8f
                 val miniEndPadDp = lerpF(8f, 6f, morphProgress)
                 val miniScale = 1f + 0.015f * miniLightProgress.value
+                val miniShortPx = min(miniWidthDp, miniHeightDp) * pxPerDp
 
-                DockGlassSurface(
-                    shape = CircleShape,
-                    backdrop = backdrop,
+                Qwea0DockGlassSurface(
+                    shortSidePx = miniShortPx,
                     isDark = isDark,
+                    reduceTransparency = reduceTransparency,
+                    isForeground = isForeground,
+                    backdropSource = resolvedBackdropView,
+                    backdropTick = backdropTick,
+                    visible = true,
+                    clearButton = false,
+                    palette = palette,
                     modifier = Modifier
                         .offset {
                             IntOffset(
@@ -1605,7 +2063,6 @@ fun FloatingGlassDock(
                             }
                             .padding(start = miniStartPadDp.dp, end = miniEndPadDp.dp),
                     ) {
-                        // Circular album art with restored animated gradient when coverless.
                         Box(
                             modifier = Modifier
                                 .size(coverSizeDp.dp)
