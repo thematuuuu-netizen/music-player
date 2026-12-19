@@ -425,7 +425,7 @@ class MainActivity : ComponentActivity() {
 
         glassOverlayView.setContent {
             GlassChromeLayer(state = state)
-            GradientTuningBubblesOverlay(controller = remember { GradientTuningController(this@MainActivity) })
+            GradientTuningBubblesOverlay(controller = remember { GradientTuningController(this@MainActivity) }, isDark = state.isDark, tokens = state.tokens)
         }
 
         modalOverlayView.setContent {
