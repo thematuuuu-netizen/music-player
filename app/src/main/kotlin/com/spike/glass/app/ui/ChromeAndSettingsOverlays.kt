@@ -1,5 +1,7 @@
 package com.spike.glass.app.ui
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
@@ -21,6 +23,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -34,11 +38,14 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -57,9 +64,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,11 +83,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -101,6 +112,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -139,9 +152,12 @@ import com.spike.glass.design.tokens.MotionStyleChoice
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.launch
 
 enum class SettingsSectionTab(val label: String) {
@@ -149,6 +165,1820 @@ enum class SettingsSectionTab(val label: String) {
     APPEARANCE("Appearance"),
     AUDIO("Audio & EQ"),
     ACCESSIBILITY("Accessibility"),
+}
+
+// ================================================================================================
+// Floating Gradient Tuning Bubbles (completely outside Settings)
+// Each gradient section owns its own floating bubble/panel with independent on/off, minimize,
+// close, reset, live drag positioning, and real-time backdrop rendering.
+// ================================================================================================
+
+enum class GradientSectionId(
+    val key: String,
+    val label: String,
+    val shortLabel: String,
+    val defaultEnabled: Boolean,
+    val defaultIntensity: Float,
+    val defaultSpread: Float,
+    val defaultCenterX: Float,
+    val defaultCenterY: Float,
+    val defaultAngleDeg: Float,
+    val defaultHue: Float,
+    val defaultSaturation: Float,
+    val defaultSoftness: Float,
+    val defaultBubbleX: Float,
+    val defaultBubbleY: Float,
+    val hasAngle: Boolean,
+    val hasPosition: Boolean,
+) {
+    TOP_AMBIENT(
+        key = "top_ambient",
+        label = "Top Ambient",
+        shortLabel = "Top",
+        defaultEnabled = false,
+        defaultIntensity = 0.42f,
+        defaultSpread = 0.72f,
+        defaultCenterX = 0.50f,
+        defaultCenterY = 0.00f,
+        defaultAngleDeg = 90f,
+        defaultHue = 214f,
+        defaultSaturation = 0.74f,
+        defaultSoftness = 0.85f,
+        defaultBubbleX = 0.03f,
+        defaultBubbleY = 0.16f,
+        hasAngle = false,
+        hasPosition = true,
+    ),
+    BOTTOM_AMBIENT(
+        key = "bottom_ambient",
+        label = "Bottom Glow",
+        shortLabel = "Bottom",
+        defaultEnabled = false,
+        defaultIntensity = 0.38f,
+        defaultSpread = 0.78f,
+        defaultCenterX = 0.50f,
+        defaultCenterY = 1.00f,
+        defaultAngleDeg = 270f,
+        defaultHue = 282f,
+        defaultSaturation = 0.68f,
+        defaultSoftness = 0.88f,
+        defaultBubbleX = 0.03f,
+        defaultBubbleY = 0.25f,
+        hasAngle = false,
+        hasPosition = true,
+    ),
+    MID_GLOW(
+        key = "mid_glow",
+        label = "Center Spot",
+        shortLabel = "Spot",
+        defaultEnabled = false,
+        defaultIntensity = 0.30f,
+        defaultSpread = 0.60f,
+        defaultCenterX = 0.50f,
+        defaultCenterY = 0.46f,
+        defaultAngleDeg = 0f,
+        defaultHue = 330f,
+        defaultSaturation = 0.64f,
+        defaultSoftness = 0.90f,
+        defaultBubbleX = 0.03f,
+        defaultBubbleY = 0.34f,
+        hasAngle = false,
+        hasPosition = true,
+    ),
+    COLOR_WASH(
+        key = "color_wash",
+        label = "Linear Wash",
+        shortLabel = "Wash",
+        defaultEnabled = false,
+        defaultIntensity = 0.24f,
+        defaultSpread = 1.00f,
+        defaultCenterX = 0.50f,
+        defaultCenterY = 0.50f,
+        defaultAngleDeg = 135f,
+        defaultHue = 176f,
+        defaultSaturation = 0.62f,
+        defaultSoftness = 0.75f,
+        defaultBubbleX = 0.03f,
+        defaultBubbleY = 0.43f,
+        hasAngle = true,
+        hasPosition = false,
+    ),
+    EDGE_VIGNETTE(
+        key = "edge_vignette",
+        label = "Edge Vignette",
+        shortLabel = "Vignette",
+        defaultEnabled = false,
+        defaultIntensity = 0.36f,
+        defaultSpread = 0.92f,
+        defaultCenterX = 0.50f,
+        defaultCenterY = 0.50f,
+        defaultAngleDeg = 0f,
+        defaultHue = 228f,
+        defaultSaturation = 0.48f,
+        defaultSoftness = 0.80f,
+        defaultBubbleX = 0.03f,
+        defaultBubbleY = 0.52f,
+        hasAngle = false,
+        hasPosition = true,
+    );
+}
+
+data class GradientSectionConfig(
+    val id: GradientSectionId,
+    val enabled: Boolean,
+    val intensity: Float,
+    val spread: Float,
+    val centerX: Float,
+    val centerY: Float,
+    val angleDeg: Float,
+    val hue: Float,
+    val saturation: Float,
+    val softness: Float,
+    val bubbleOpen: Boolean,
+    val expanded: Boolean,
+    val bubbleXFraction: Float,
+    val bubbleYFraction: Float,
+    val zOrder: Int,
+) {
+    companion object {
+        fun defaultFor(id: GradientSectionId, zOrder: Int): GradientSectionConfig =
+            GradientSectionConfig(
+                id = id,
+                enabled = id.defaultEnabled,
+                intensity = id.defaultIntensity,
+                spread = id.defaultSpread,
+                centerX = id.defaultCenterX,
+                centerY = id.defaultCenterY,
+                angleDeg = id.defaultAngleDeg,
+                hue = id.defaultHue,
+                saturation = id.defaultSaturation,
+                softness = id.defaultSoftness,
+                bubbleOpen = false,
+                expanded = false,
+                bubbleXFraction = id.defaultBubbleX,
+                bubbleYFraction = id.defaultBubbleY,
+                zOrder = zOrder,
+            )
+    }
+}
+
+private fun normalizeHue(hue: Float): Float = ((hue % 360f) + 360f) % 360f
+
+private fun gradientSectionColor(
+    cfg: GradientSectionConfig,
+    isDark: Boolean,
+    alphaOverride: Float? = null,
+): Color {
+    val value = if (isDark) 0.90f else 0.78f
+    val a = (alphaOverride ?: cfg.intensity).coerceIn(0f, 1f)
+    return Color.hsv(
+        hue = normalizeHue(cfg.hue),
+        saturation = cfg.saturation.coerceIn(0f, 1f),
+        value = value,
+        alpha = a,
+    )
+}
+
+private val GRADIENT_PRESET_HUES = listOf(
+    208f, // Sky
+    238f, // Indigo
+    280f, // Violet
+    330f, // Rose
+    12f,  // Coral
+    38f,  // Amber
+    158f, // Mint
+    186f, // Cyan
+)
+
+@Stable
+class GradientTuningController(context: Context) {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val sectionsMap = mutableStateMapOf<GradientSectionId, GradientSectionConfig>()
+    private var nextZOrder = GradientSectionId.entries.size + 1
+    private var activeInteractionCount by mutableIntStateOf(0)
+
+    var renderVersion by mutableIntStateOf(0)
+        private set
+
+    var hubMenuOpen by mutableStateOf(false)
+        private set
+
+    var hubXFraction by mutableFloatStateOf(
+        prefs.getFloat(KEY_HUB_X, DEFAULT_HUB_X).coerceIn(0f, 1f),
+    )
+        private set
+
+    var hubYFraction by mutableFloatStateOf(
+        prefs.getFloat(KEY_HUB_Y, DEFAULT_HUB_Y).coerceIn(0f, 1f),
+    )
+        private set
+
+    val isInteracting: Boolean
+        get() = activeInteractionCount > 0
+
+    val hasAnyEnabled: Boolean
+        get() = GradientSectionId.entries.any { sectionsMap[it]?.enabled == true }
+
+    val activeEnabledCount: Int
+        get() = GradientSectionId.entries.count { sectionsMap[it]?.enabled == true }
+
+    val openBubbleCount: Int
+        get() = GradientSectionId.entries.count { sectionsMap[it]?.bubbleOpen == true }
+
+    val hasExpandedPanel: Boolean
+        get() = GradientSectionId.entries.any {
+            val c = sectionsMap[it]
+            c?.bubbleOpen == true && c.expanded
+        }
+
+    init {
+        GradientSectionId.entries.forEachIndexed { idx, id ->
+            val p = id.key
+            val loaded = GradientSectionConfig(
+                id = id,
+                enabled = prefs.getBoolean("${p}_enabled", id.defaultEnabled),
+                intensity = prefs.getFloat("${p}_intensity", id.defaultIntensity).coerceIn(0f, 1f),
+                spread = prefs.getFloat("${p}_spread", id.defaultSpread).coerceIn(0.15f, 1.5f),
+                centerX = prefs.getFloat("${p}_cx", id.defaultCenterX).coerceIn(0f, 1f),
+                centerY = prefs.getFloat("${p}_cy", id.defaultCenterY).coerceIn(0f, 1f),
+                angleDeg = normalizeHue(prefs.getFloat("${p}_angle", id.defaultAngleDeg)),
+                hue = normalizeHue(prefs.getFloat("${p}_hue", id.defaultHue)),
+                saturation = prefs.getFloat("${p}_sat", id.defaultSaturation).coerceIn(0f, 1f),
+                softness = prefs.getFloat("${p}_soft", id.defaultSoftness).coerceIn(0.1f, 1f),
+                bubbleOpen = prefs.getBoolean("${p}_open", false),
+                expanded = prefs.getBoolean("${p}_exp", false),
+                bubbleXFraction = prefs.getFloat("${p}_bx", id.defaultBubbleX).coerceIn(0f, 1f),
+                bubbleYFraction = prefs.getFloat("${p}_by", id.defaultBubbleY).coerceIn(0f, 1f),
+                zOrder = idx + 1,
+            )
+            sectionsMap[id] = loaded
+        }
+    }
+
+    fun configOf(id: GradientSectionId): GradientSectionConfig =
+        sectionsMap[id] ?: GradientSectionConfig.defaultFor(id, 1)
+
+    fun allConfigs(): List<GradientSectionConfig> =
+        GradientSectionId.entries.map { configOf(it) }
+
+    fun beginInteraction() {
+        activeInteractionCount++
+    }
+
+    fun endInteraction() {
+        activeInteractionCount = (activeInteractionCount - 1).coerceAtLeast(0)
+    }
+
+    fun toggleHubMenu() {
+        hubMenuOpen = !hubMenuOpen
+    }
+
+    fun closeHubMenu() {
+        hubMenuOpen = false
+    }
+
+    fun setHubPosition(xFraction: Float, yFraction: Float, persist: Boolean) {
+        hubXFraction = xFraction.coerceIn(0f, 1f)
+        hubYFraction = yFraction.coerceIn(0f, 1f)
+        if (persist) persistHubPosition()
+    }
+
+    fun persistHubPosition() {
+        prefs.edit()
+            .putFloat(KEY_HUB_X, hubXFraction)
+            .putFloat(KEY_HUB_Y, hubYFraction)
+            .apply()
+    }
+
+    fun bringToFront(id: GradientSectionId) {
+        val current = configOf(id)
+        if (current.zOrder < nextZOrder - 1) {
+            sectionsMap[id] = current.copy(zOrder = nextZOrder++)
+        }
+    }
+
+    fun setSectionEnabled(id: GradientSectionId, enabled: Boolean) {
+        updateSection(id, affectsRender = true, persist = true) { it.copy(enabled = enabled) }
+    }
+
+    fun toggleSectionBubble(id: GradientSectionId) {
+        val cur = configOf(id)
+        if (cur.bubbleOpen) {
+            closeSectionBubble(id)
+        } else {
+            openSectionBubble(id, expanded = false)
+        }
+    }
+
+    fun openSectionBubble(id: GradientSectionId, expanded: Boolean = false) {
+        updateSection(id, affectsRender = false, persist = true) {
+            it.copy(
+                bubbleOpen = true,
+                expanded = expanded,
+                zOrder = nextZOrder++,
+            )
+        }
+    }
+
+    fun closeSectionBubble(id: GradientSectionId) {
+        updateSection(id, affectsRender = false, persist = true) {
+            it.copy(bubbleOpen = false, expanded = false)
+        }
+    }
+
+    fun setSectionExpanded(id: GradientSectionId, expanded: Boolean) {
+        updateSection(id, affectsRender = false, persist = true) {
+            it.copy(
+                bubbleOpen = true,
+                expanded = expanded,
+                zOrder = if (expanded) nextZOrder++ else it.zOrder,
+            )
+        }
+    }
+
+    fun collapseTopExpandedPanel() {
+        val top = allConfigs()
+            .filter { it.bubbleOpen && it.expanded }
+            .maxByOrNull { it.zOrder }
+            ?: return
+        setSectionExpanded(top.id, false)
+    }
+
+    fun openAllBubblesCollapsed() {
+        val editor = prefs.edit()
+        GradientSectionId.entries.forEach { id ->
+            val cur = configOf(id)
+            val next = cur.copy(bubbleOpen = true, expanded = false, zOrder = nextZOrder++)
+            sectionsMap[id] = next
+            writeSectionToEditor(editor, next)
+        }
+        editor.apply()
+    }
+
+    fun closeAllBubbles() {
+        val editor = prefs.edit()
+        GradientSectionId.entries.forEach { id ->
+            val cur = configOf(id)
+            val next = cur.copy(bubbleOpen = false, expanded = false)
+            sectionsMap[id] = next
+            writeSectionToEditor(editor, next)
+        }
+        editor.apply()
+    }
+
+    fun setBubblePosition(
+        id: GradientSectionId,
+        xFraction: Float,
+        yFraction: Float,
+        persist: Boolean,
+    ) {
+        updateSection(id, affectsRender = false, persist = persist) {
+            it.copy(
+                bubbleXFraction = xFraction.coerceIn(0f, 1f),
+                bubbleYFraction = yFraction.coerceIn(0f, 1f),
+            )
+        }
+    }
+
+    fun updateParameters(
+        id: GradientSectionId,
+        persist: Boolean = false,
+        transform: (GradientSectionConfig) -> GradientSectionConfig,
+    ) {
+        updateSection(id, affectsRender = true, persist = persist, transform = transform)
+    }
+
+    fun persistSection(id: GradientSectionId) {
+        val cfg = configOf(id)
+        prefs.edit().also { writeSectionToEditor(it, cfg) }.apply()
+    }
+
+    fun resetSectionParameters(id: GradientSectionId) {
+        updateSection(id, affectsRender = true, persist = true) { cur ->
+            GradientSectionConfig.defaultFor(id, cur.zOrder).copy(
+                enabled = cur.enabled,
+                bubbleOpen = cur.bubbleOpen,
+                expanded = cur.expanded,
+                bubbleXFraction = cur.bubbleXFraction,
+                bubbleYFraction = cur.bubbleYFraction,
+            )
+        }
+    }
+
+    fun resetAllSections() {
+        val editor = prefs.edit()
+        GradientSectionId.entries.forEachIndexed { idx, id ->
+            val cur = configOf(id)
+            val next = GradientSectionConfig.defaultFor(id, idx + 1).copy(
+                bubbleOpen = cur.bubbleOpen,
+                expanded = false,
+                bubbleXFraction = id.defaultBubbleX,
+                bubbleYFraction = id.defaultBubbleY,
+            )
+            sectionsMap[id] = next
+            writeSectionToEditor(editor, next)
+        }
+        editor.apply()
+        renderVersion++
+    }
+
+    private fun updateSection(
+        id: GradientSectionId,
+        affectsRender: Boolean,
+        persist: Boolean,
+        transform: (GradientSectionConfig) -> GradientSectionConfig,
+    ) {
+        val current = configOf(id)
+        val next = transform(current).let {
+            it.copy(
+                intensity = it.intensity.coerceIn(0f, 1f),
+                spread = it.spread.coerceIn(0.15f, 1.5f),
+                centerX = it.centerX.coerceIn(0f, 1f),
+                centerY = it.centerY.coerceIn(0f, 1f),
+                angleDeg = normalizeHue(it.angleDeg),
+                hue = normalizeHue(it.hue),
+                saturation = it.saturation.coerceIn(0f, 1f),
+                softness = it.softness.coerceIn(0.1f, 1f),
+                bubbleXFraction = it.bubbleXFraction.coerceIn(0f, 1f),
+                bubbleYFraction = it.bubbleYFraction.coerceIn(0f, 1f),
+            )
+        }
+        if (next == current) return
+        sectionsMap[id] = next
+        if (affectsRender) renderVersion++
+        if (persist) {
+            prefs.edit().also { writeSectionToEditor(it, next) }.apply()
+        }
+    }
+
+    private fun writeSectionToEditor(editor: SharedPreferences.Editor, cfg: GradientSectionConfig) {
+        val p = cfg.id.key
+        editor
+            .putBoolean("${p}_enabled", cfg.enabled)
+            .putFloat("${p}_intensity", cfg.intensity)
+            .putFloat("${p}_spread", cfg.spread)
+            .putFloat("${p}_cx", cfg.centerX)
+            .putFloat("${p}_cy", cfg.centerY)
+            .putFloat("${p}_angle", cfg.angleDeg)
+            .putFloat("${p}_hue", cfg.hue)
+            .putFloat("${p}_sat", cfg.saturation)
+            .putFloat("${p}_soft", cfg.softness)
+            .putBoolean("${p}_open", cfg.bubbleOpen)
+            .putBoolean("${p}_exp", cfg.expanded)
+            .putFloat("${p}_bx", cfg.bubbleXFraction)
+            .putFloat("${p}_by", cfg.bubbleYFraction)
+    }
+
+    companion object {
+        private const val PREFS_NAME = "spike_glass_gradient_tuning_v1"
+        private const val KEY_HUB_X = "hub_x"
+        private const val KEY_HUB_Y = "hub_y"
+        private const val DEFAULT_HUB_X = 1.0f
+        private const val DEFAULT_HUB_Y = 0.14f
+    }
+}
+
+/**
+ * Renders every enabled gradient section directly onto `backdropContentView`.
+ * Pure non-interactive `Canvas` so touches pass straight through and QWEA0 glass refracts it live.
+ */
+@Composable
+fun GradientTuningBackdropLayer(
+    controller: GradientTuningController,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    @Suppress("UNUSED_VARIABLE")
+    val versionRead = controller.renderVersion
+    val activeConfigs = controller.allConfigs().filter { it.enabled && it.intensity > 0.004f }
+    if (activeConfigs.isEmpty()) return
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+
+        activeConfigs.forEach { cfg ->
+            when (cfg.id) {
+                GradientSectionId.TOP_AMBIENT -> {
+                    val cx = w * cfg.centerX
+                    val cy = h * cfg.centerY
+                    val radius = (max(w, h) * 0.72f * cfg.spread).coerceAtLeast(1f)
+                    val midStop = (0.35f + cfg.softness * 0.35f).coerceIn(0.15f, 0.90f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
+                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + cfg.softness * 0.22f)),
+                                1f to gradientSectionColor(cfg, isDark, 0f),
+                            ),
+                            center = Offset(cx, cy),
+                            radius = radius,
+                        ),
+                    )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.32f),
+                                (0.28f * cfg.spread).coerceIn(0.12f, 0.65f) to gradientSectionColor(cfg, isDark, 0f),
+                            ),
+                        ),
+                    )
+                }
+
+                GradientSectionId.BOTTOM_AMBIENT -> {
+                    val cx = w * cfg.centerX
+                    val cy = h * cfg.centerY
+                    val radius = (max(w, h) * 0.76f * cfg.spread).coerceAtLeast(1f)
+                    val midStop = (0.35f + cfg.softness * 0.35f).coerceIn(0.15f, 0.90f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
+                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + cfg.softness * 0.22f)),
+                                1f to gradientSectionColor(cfg, isDark, 0f),
+                            ),
+                            center = Offset(cx, cy),
+                            radius = radius,
+                        ),
+                    )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                (1f - 0.30f * cfg.spread).coerceIn(0.35f, 0.88f) to gradientSectionColor(cfg, isDark, 0f),
+                                1f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.30f),
+                            ),
+                        ),
+                    )
+                }
+
+                GradientSectionId.MID_GLOW -> {
+                    val cx = w * cfg.centerX
+                    val cy = h * cfg.centerY
+                    val radius = (max(w, h) * 0.60f * cfg.spread).coerceAtLeast(1f)
+                    val mid1 = (0.28f + cfg.softness * 0.22f).coerceIn(0.12f, 0.62f)
+                    val mid2 = (0.62f + cfg.softness * 0.20f).coerceIn(mid1 + 0.06f, 0.95f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
+                                mid1 to gradientSectionColor(cfg, isDark, cfg.intensity * (0.48f + cfg.softness * 0.16f)),
+                                mid2 to gradientSectionColor(cfg, isDark, cfg.intensity * 0.16f * cfg.softness),
+                                1f to gradientSectionColor(cfg, isDark, 0f),
+                            ),
+                            center = Offset(cx, cy),
+                            radius = radius,
+                        ),
+                    )
+                }
+
+                GradientSectionId.COLOR_WASH -> {
+                    val rad = cfg.angleDeg.toDouble() * PI / 180.0
+                    val dx = cos(rad).toFloat()
+                    val dy = sin(rad).toFloat()
+                    val halfDiag = sqrt(w * w + h * h) * 0.5f * cfg.spread.coerceAtLeast(0.2f)
+                    val center = Offset(w * 0.5f, h * 0.5f)
+                    val start = Offset(center.x - dx * halfDiag, center.y - dy * halfDiag)
+                    val end = Offset(center.x + dx * halfDiag, center.y + dy * halfDiag)
+                    val midStop = (0.34f + cfg.softness * 0.36f).coerceIn(0.15f, 0.88f)
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colorStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
+                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.32f + cfg.softness * 0.20f)),
+                                1f to gradientSectionColor(cfg, isDark, 0f),
+                            ),
+                            start = start,
+                            end = end,
+                        ),
+                    )
+                }
+
+                GradientSectionId.EDGE_VIGNETTE -> {
+                    val cx = w * cfg.centerX
+                    val cy = h * cfg.centerY
+                    val maxCornerDist = maxOf(
+                        hypot(cx, cy),
+                        hypot(w - cx, cy),
+                        hypot(cx, h - cy),
+                        hypot(w - cx, h - cy),
+                    ).coerceAtLeast(1f)
+                    val innerClear = (0.14f + cfg.spread * 0.46f).coerceIn(0.05f, 0.82f)
+                    val midStop = (innerClear + (1f - innerClear) * (0.40f + (1f - cfg.softness) * 0.30f))
+                        .coerceIn(innerClear + 0.03f, 0.98f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, 0f),
+                                innerClear to gradientSectionColor(cfg, isDark, 0f),
+                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + cfg.softness * 0.14f)),
+                                1f to gradientSectionColor(cfg, isDark, cfg.intensity),
+                            ),
+                            center = Offset(cx, cy),
+                            radius = maxCornerDist,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Non-blocking overlay hosting:
+ *  - A compact draggable floating `FX` hub pill to summon/manage closed section bubbles.
+ *  - One independent floating bubble or expanded tuning panel for every open gradient section.
+ */
+@Composable
+fun GradientTuningBubblesOverlay(
+    controller: GradientTuningController,
+    isDark: Boolean,
+    tokens: AppColorTokens,
+    showHubPill: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val openConfigs = controller.allConfigs()
+        .filter { it.bubbleOpen }
+        .sortedBy { it.zOrder }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        val density = LocalDensity.current
+        val padPx = with(density) { 10.dp.toPx() }
+        val containerW = constraints.maxWidth.toFloat()
+        val containerH = constraints.maxHeight.toFloat()
+
+        // Render each open gradient section's own independent floating bubble or expanded panel.
+        openConfigs.forEach { cfg ->
+            GradientFloatingSectionItem(
+                config = cfg,
+                controller = controller,
+                isDark = isDark,
+                tokens = tokens,
+                containerWidthPx = containerW,
+                containerHeightPx = containerH,
+                edgePadPx = padPx,
+                modifier = Modifier.zIndex(cfg.zOrder.toFloat()),
+            )
+        }
+
+        // Compact floating launcher pill + strip (zero dim scrim, sits above section bubbles).
+        if (showHubPill) {
+            GradientHubLauncher(
+                controller = controller,
+                isDark = isDark,
+                tokens = tokens,
+                containerWidthPx = containerW,
+                containerHeightPx = containerH,
+                edgePadPx = padPx,
+                modifier = Modifier.zIndex(10000f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GradientHubLauncher(
+    controller: GradientTuningController,
+    isDark: Boolean,
+    tokens: AppColorTokens,
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    edgePadPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb).copy(alpha = if (isDark) 0.94f else 0.96f)
+    val cardSubtle = Color(tokens.surfaceArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val accent = Color(tokens.accentArgb)
+    val onAccent = Color(tokens.onAccentArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    var anchorSize by remember { mutableStateOf(IntSize.Zero) }
+    val availW = (containerWidthPx - anchorSize.width - edgePadPx * 2f).coerceAtLeast(0f)
+    val availH = (containerHeightPx - anchorSize.height - edgePadPx * 2f).coerceAtLeast(0f)
+    val offsetX = (edgePadPx + controller.hubXFraction * availW).roundToInt()
+    val offsetY = (edgePadPx + controller.hubYFraction * availH).roundToInt()
+
+    val latestAvailW by rememberUpdatedState(availW)
+    val latestAvailH by rememberUpdatedState(availH)
+
+    val allConfigs = controller.allConfigs()
+    val enabledConfigs = allConfigs.filter { it.enabled }
+    val openCount = allConfigs.count { it.bubbleOpen }
+    val expandLeft = controller.hubXFraction > 0.45f
+    val expandUp = controller.hubYFraction > 0.62f
+
+    Column(
+        horizontalAlignment = if (expandLeft) Alignment.End else Alignment.Start,
+        modifier = modifier
+            .offset { IntOffset(offsetX, offsetY) }
+            .onSizeChanged { anchorSize = it },
+    ) {
+        if (expandUp && controller.hubMenuOpen) {
+            GradientHubStripCard(
+                controller = controller,
+                allConfigs = allConfigs,
+                isDark = isDark,
+                tokens = tokens,
+                surface = surface,
+                cardSubtle = cardSubtle,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                accent = accent,
+                onAccent = onAccent,
+                divider = divider,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        // Sleek draggable pill launcher
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .shadow(
+                    elevation = 10.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.16f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.46f else 0.22f),
+                )
+                .clip(CircleShape)
+                .background(surface)
+                .border(
+                    width = 1.dp,
+                    color = if (controller.hubMenuOpen || enabledConfigs.isNotEmpty()) accent.copy(alpha = 0.55f) else divider,
+                    shape = CircleShape,
+                )
+                .pointerInput(controller) {
+                    detectDragGestures(
+                        onDragStart = { controller.beginInteraction() },
+                        onDragEnd = {
+                            controller.persistHubPosition()
+                            controller.endInteraction()
+                        },
+                        onDragCancel = {
+                            controller.persistHubPosition()
+                            controller.endInteraction()
+                        },
+                    ) { change, dragAmount ->
+                        change.consume()
+                        val maxW = latestAvailW
+                        val maxH = latestAvailH
+                        val nextX = if (maxW > 1f) {
+                            ((controller.hubXFraction * maxW + dragAmount.x) / maxW).coerceIn(0f, 1f)
+                        } else {
+                            controller.hubXFraction
+                        }
+                        val nextY = if (maxH > 1f) {
+                            ((controller.hubYFraction * maxH + dragAmount.y) / maxH).coerceIn(0f, 1f)
+                        } else {
+                            controller.hubYFraction
+                        }
+                        controller.setHubPosition(nextX, nextY, persist = false)
+                    }
+                }
+                .clickable { controller.toggleHubMenu() }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+        ) {
+            if (enabledConfigs.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy((-3).dp)) {
+                    enabledConfigs.take(3).forEach { c ->
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(gradientSectionColor(c, isDark, 1f))
+                                .border(1.dp, surface, CircleShape),
+                        )
+                    }
+                }
+            } else {
+                Canvas(modifier = Modifier.size(12.dp)) {
+                    val stroke = 1.7.dp.toPx()
+                    drawCircle(
+                        color = textSecondary,
+                        radius = size.minDimension * 0.44f,
+                        style = Stroke(width = stroke),
+                    )
+                    drawCircle(
+                        color = accent,
+                        radius = size.minDimension * 0.16f,
+                    )
+                }
+            }
+
+            BasicText(
+                text = when {
+                    enabledConfigs.isNotEmpty() -> "FX ${enabledConfigs.size}"
+                    openCount > 0 -> "FX"
+                    else -> "FX"
+                },
+                maxLines = 1,
+                style = TextStyle(
+                    fontFamily = font,
+                    color = if (enabledConfigs.isNotEmpty()) textPrimary else textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+        }
+
+        if (!expandUp && controller.hubMenuOpen) {
+            Spacer(modifier = Modifier.height(8.dp))
+            GradientHubStripCard(
+                controller = controller,
+                allConfigs = allConfigs,
+                isDark = isDark,
+                tokens = tokens,
+                surface = surface,
+                cardSubtle = cardSubtle,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                accent = accent,
+                onAccent = onAccent,
+                divider = divider,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GradientHubStripCard(
+    controller: GradientTuningController,
+    allConfigs: List<GradientSectionConfig>,
+    isDark: Boolean,
+    tokens: AppColorTokens,
+    surface: Color,
+    cardSubtle: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    accent: Color,
+    onAccent: Color,
+    divider: Color,
+) {
+    val font = LocalAppFontFamily.current
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .width(244.dp)
+            .shadow(
+                elevation = 14.dp,
+                shape = RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp),
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.46f else 0.18f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.54f else 0.24f),
+            )
+            .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+            .background(surface)
+            .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+            .padding(12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            BasicText(
+                text = "Gradient Bubbles",
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(cardSubtle)
+                    .clickable { controller.closeHubMenu() },
+            ) {
+                Image(
+                    imageVector = AppIcons.Close,
+                    contentDescription = "Close gradient bubble picker",
+                    colorFilter = ColorFilter.tint(textSecondary),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+
+        allConfigs.forEach { cfg ->
+            val swatch = gradientSectionColor(cfg, isDark, 1f)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (cfg.bubbleOpen) accent.copy(alpha = if (isDark) 0.18f else 0.10f)
+                        else cardSubtle,
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (cfg.bubbleOpen) accent.copy(alpha = 0.42f) else Color.Transparent,
+                        shape = RoundedCornerShape(10.dp),
+                    )
+                    .clickable { controller.toggleSectionBubble(cfg.id) }
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+            ) {
+                // Quick section on/off dot toggle
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable { controller.setSectionEnabled(cfg.id, !cfg.enabled) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(if (cfg.enabled) swatch else Color.Transparent)
+                            .border(
+                                width = if (cfg.enabled) 1.5.dp else 2.dp,
+                                color = if (cfg.enabled) Color.White.copy(alpha = 0.65f) else swatch.copy(alpha = 0.65f),
+                                shape = CircleShape,
+                            ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                BasicText(
+                    text = cfg.id.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontFamily = font,
+                        color = textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = if (cfg.bubbleOpen) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+
+                BasicText(
+                    text = if (cfg.bubbleOpen) "Hide" else "Open",
+                    style = TextStyle(
+                        fontFamily = font,
+                        color = if (cfg.bubbleOpen) accent else textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+        ) {
+            MiniBubbleActionChip(
+                label = "All On",
+                container = accent,
+                contentColor = onAccent,
+                modifier = Modifier.weight(1f),
+                onClick = { controller.openAllBubblesCollapsed() },
+            )
+            MiniBubbleActionChip(
+                label = "Close All",
+                container = cardSubtle,
+                contentColor = textPrimary,
+                modifier = Modifier.weight(1f),
+                onClick = { controller.closeAllBubbles() },
+            )
+            MiniBubbleActionChip(
+                label = "Reset",
+                container = cardSubtle,
+                contentColor = textSecondary,
+                modifier = Modifier.weight(1f),
+                onClick = { controller.resetAllSections() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun GradientFloatingSectionItem(
+    config: GradientSectionConfig,
+    controller: GradientTuningController,
+    isDark: Boolean,
+    tokens: AppColorTokens,
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    edgePadPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    var itemSize by remember { mutableStateOf(IntSize.Zero) }
+    val availW = (containerWidthPx - itemSize.width - edgePadPx * 2f).coerceAtLeast(0f)
+    val availH = (containerHeightPx - itemSize.height - edgePadPx * 2f).coerceAtLeast(0f)
+    val offsetX = (edgePadPx + config.bubbleXFraction * availW).roundToInt()
+    val offsetY = (edgePadPx + config.bubbleYFraction * availH).roundToInt()
+
+    val latestConfig by rememberUpdatedState(config)
+    val latestAvailW by rememberUpdatedState(availW)
+    val latestAvailH by rememberUpdatedState(availH)
+
+    val onDragStart = {
+        controller.bringToFront(config.id)
+        controller.beginInteraction()
+    }
+    val onDragEndOrCancel = {
+        controller.persistSection(config.id)
+        controller.endInteraction()
+    }
+    val onDragDelta: (Offset) -> Unit = { dragAmount ->
+        val maxW = latestAvailW
+        val maxH = latestAvailH
+        val cur = latestConfig
+        val nextX = if (maxW > 1f) {
+            ((cur.bubbleXFraction * maxW + dragAmount.x) / maxW).coerceIn(0f, 1f)
+        } else {
+            cur.bubbleXFraction
+        }
+        val nextY = if (maxH > 1f) {
+            ((cur.bubbleYFraction * maxH + dragAmount.y) / maxH).coerceIn(0f, 1f)
+        } else {
+            cur.bubbleYFraction
+        }
+        controller.setBubblePosition(config.id, nextX, nextY, persist = false)
+    }
+
+    val boxModifier = modifier
+        .offset { IntOffset(offsetX, offsetY) }
+        .onSizeChanged { itemSize = it }
+
+    if (!config.expanded) {
+        GradientCollapsedBubble(
+            config = config,
+            isDark = isDark,
+            tokens = tokens,
+            onDragStart = onDragStart,
+            onDragDelta = onDragDelta,
+            onDragEndOrCancel = onDragEndOrCancel,
+            onExpand = { controller.setSectionExpanded(config.id, true) },
+            onToggleEnabled = {
+                controller.bringToFront(config.id)
+                controller.setSectionEnabled(config.id, !config.enabled)
+            },
+            onClose = { controller.closeSectionBubble(config.id) },
+            modifier = boxModifier,
+        )
+    } else {
+        val density = LocalDensity.current
+        val maxPanelWidthDp = with(density) { (containerWidthPx - edgePadPx * 2f).coerceAtLeast(180f).toDp() }
+        val maxPanelHeightDp = with(density) { (containerHeightPx - edgePadPx * 2f).coerceAtLeast(220f).toDp() }
+        GradientExpandedPanel(
+            config = config,
+            controller = controller,
+            isDark = isDark,
+            tokens = tokens,
+            maxWidthDp = minOf(278.dp, maxPanelWidthDp),
+            maxHeightDp = minOf(460.dp, maxPanelHeightDp),
+            onDragStart = onDragStart,
+            onDragDelta = onDragDelta,
+            onDragEndOrCancel = onDragEndOrCancel,
+            onMinimize = { controller.setSectionExpanded(config.id, false) },
+            onClose = { controller.closeSectionBubble(config.id) },
+            modifier = boxModifier,
+        )
+    }
+}
+
+@Composable
+private fun GradientCollapsedBubble(
+    config: GradientSectionConfig,
+    isDark: Boolean,
+    tokens: AppColorTokens,
+    onDragStart: () -> Unit,
+    onDragDelta: (Offset) -> Unit,
+    onDragEndOrCancel: () -> Unit,
+    onExpand: () -> Unit,
+    onToggleEnabled: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb).copy(alpha = if (isDark) 0.93f else 0.96f)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val divider = Color(tokens.dividerArgb)
+    val swatch = gradientSectionColor(config, isDark, 1f)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .shadow(
+                elevation = 10.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.16f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.22f),
+            )
+            .clip(CircleShape)
+            .background(surface)
+            .border(
+                width = if (config.enabled) 1.5.dp else 1.dp,
+                color = if (config.enabled) swatch.copy(alpha = 0.72f) else divider,
+                shape = CircleShape,
+            )
+            .pointerInput(config.id) {
+                detectDragGestures(
+                    onDragStart = { onDragStart() },
+                    onDragEnd = onDragEndOrCancel,
+                    onDragCancel = onDragEndOrCancel,
+                ) { change, dragAmount ->
+                    change.consume()
+                    onDragDelta(dragAmount)
+                }
+            }
+            .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+    ) {
+        // Own quick On/Off power dot
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(
+                    if (config.enabled) swatch.copy(alpha = if (isDark) 0.24f else 0.18f)
+                    else Color(tokens.surfaceSubtleArgb),
+                )
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Toggle ${config.id.label}"
+                }
+                .clickable(onClick = onToggleEnabled),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .clip(CircleShape)
+                    .background(if (config.enabled) swatch else Color.Transparent)
+                    .border(
+                        width = if (config.enabled) 1.5.dp else 2.dp,
+                        color = if (config.enabled) Color.White.copy(alpha = 0.75f) else textSecondary.copy(alpha = 0.7f),
+                        shape = CircleShape,
+                    ),
+            )
+        }
+
+        // Tap label to expand into this section's own floating tuning panel
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onExpand)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+        ) {
+            BasicText(
+                text = config.id.shortLabel,
+                maxLines = 1,
+                style = TextStyle(
+                    fontFamily = font,
+                    color = if (config.enabled) textPrimary else textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+            if (config.enabled) {
+                BasicText(
+                    text = "${(config.intensity * 100f).roundToInt()}%",
+                    maxLines = 1,
+                    style = TextStyle(
+                        fontFamily = font,
+                        color = swatch,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+            }
+        }
+
+        // Own Close button (dismisses only this floating bubble)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(Color(tokens.surfaceSubtleArgb))
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Close ${config.id.label} bubble"
+                }
+                .clickable(onClick = onClose),
+        ) {
+            Image(
+                imageVector = AppIcons.Close,
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(textSecondary),
+                modifier = Modifier.size(12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GradientExpandedPanel(
+    config: GradientSectionConfig,
+    controller: GradientTuningController,
+    isDark: Boolean,
+    tokens: AppColorTokens,
+    maxWidthDp: androidx.compose.ui.unit.Dp,
+    maxHeightDp: androidx.compose.ui.unit.Dp,
+    onDragStart: () -> Unit,
+    onDragDelta: (Offset) -> Unit,
+    onDragEndOrCancel: () -> Unit,
+    onMinimize: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb).copy(alpha = if (isDark) 0.95f else 0.97f)
+    val subtle = Color(tokens.surfaceSubtleArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val divider = Color(tokens.dividerArgb)
+    val swatch = gradientSectionColor(config, isDark, 1f)
+
+    val rainbowBrush = remember(isDark) {
+        val v = if (isDark) 0.92f else 0.84f
+        Brush.horizontalGradient(
+            listOf(
+                Color.hsv(0f, 0.88f, v),
+                Color.hsv(60f, 0.88f, v),
+                Color.hsv(120f, 0.88f, v),
+                Color.hsv(180f, 0.88f, v),
+                Color.hsv(240f, 0.88f, v),
+                Color.hsv(300f, 0.88f, v),
+                Color.hsv(359f, 0.88f, v),
+            ),
+        )
+    }
+
+    val satBrush = remember(config.hue, isDark) {
+        val v = if (isDark) 0.90f else 0.78f
+        val h = normalizeHue(config.hue)
+        Brush.horizontalGradient(
+            listOf(
+                Color.hsv(h, 0f, v),
+                Color.hsv(h, 1f, v),
+            ),
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .widthIn(min = 216.dp, max = maxWidthDp)
+            .heightIn(max = maxHeightDp)
+            .shadow(
+                elevation = 16.dp,
+                shape = RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp),
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.20f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.56f else 0.26f),
+            )
+            .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+            .background(surface)
+            .border(
+                width = 1.dp,
+                color = if (config.enabled) swatch.copy(alpha = 0.55f) else divider,
+                shape = RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp),
+            )
+            .pointerInput(config.id) {
+                detectTapGestures(onPress = {
+                    controller.bringToFront(config.id)
+                    tryAwaitRelease()
+                })
+            },
+    ) {
+        // Draggable header bar with swatch, title, Minimize, and Close buttons
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(tokens.surfaceArgb))
+                .pointerInput(config.id) {
+                    detectDragGestures(
+                        onDragStart = { onDragStart() },
+                        onDragEnd = onDragEndOrCancel,
+                        onDragCancel = onDragEndOrCancel,
+                    ) { change, dragAmount ->
+                        change.consume()
+                        onDragDelta(dragAmount)
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(if (config.enabled) swatch else Color.Transparent)
+                    .border(
+                        width = if (config.enabled) 1.dp else 2.dp,
+                        color = swatch,
+                        shape = CircleShape,
+                    ),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                BasicText(
+                    text = config.id.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontFamily = font,
+                        color = textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                BasicText(
+                    text = "Drag header to move",
+                    maxLines = 1,
+                    style = TextStyle(
+                        fontFamily = font,
+                        color = textSecondary,
+                        fontSize = 10.sp,
+                    ),
+                )
+            }
+            // Minimize back to bubble
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(subtle)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Minimize ${config.id.label} panel"
+                    }
+                    .clickable(onClick = onMinimize),
+            ) {
+                Canvas(modifier = Modifier.size(12.dp)) {
+                    drawLine(
+                        color = textPrimary,
+                        start = Offset(1.dp.toPx(), size.height * 0.5f),
+                        end = Offset(size.width - 1.dp.toPx(), size.height * 0.5f),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            // Close bubble/panel
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(subtle)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Close ${config.id.label} panel"
+                    }
+                    .clickable(onClick = onClose),
+            ) {
+                Image(
+                    imageVector = AppIcons.Close,
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(textSecondary),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+
+        // Scrollable body
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            // Dedicated section On/Off row using LiquidumSwitch
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(tokens.surfaceArgb))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    BasicText(
+                        text = if (config.enabled) "Active" else "Off",
+                        style = TextStyle(
+                            fontFamily = font,
+                            color = textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                    BasicText(
+                        text = if (config.enabled) "Live on screen" else "Hidden until turned on",
+                        style = TextStyle(
+                            fontFamily = font,
+                            color = textSecondary,
+                            fontSize = 10.sp,
+                        ),
+                    )
+                }
+                LiquidumSwitch(
+                    checked = config.enabled,
+                    onCheckedChange = { controller.setSectionEnabled(config.id, it) },
+                    labelDescription = "${config.id.label} on or off",
+                )
+            }
+
+            // Quick color preset swatches
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                GRADIENT_PRESET_HUES.forEach { presetHue ->
+                    val presetColor = Color.hsv(
+                        hue = presetHue,
+                        saturation = 0.72f,
+                        value = if (isDark) 0.90f else 0.78f,
+                    )
+                    val selected = abs(normalizeHue(config.hue) - presetHue) < 12f
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(presetColor)
+                            .border(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) textPrimary else Color.White.copy(alpha = 0.35f),
+                                shape = CircleShape,
+                            )
+                            .clickable {
+                                controller.updateParameters(config.id, persist = true) {
+                                    it.copy(hue = presetHue, saturation = max(it.saturation, 0.55f))
+                                }
+                            },
+                    )
+                }
+            }
+
+            GradientTuningSlider(
+                label = "Intensity",
+                valueText = "${(config.intensity * 100f).roundToInt()}%",
+                value = config.intensity,
+                valueRange = 0f..1f,
+                accentColor = swatch,
+                trackBg = subtle,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                onInteractionStart = { controller.beginInteraction() },
+                onInteractionEnd = {
+                    controller.persistSection(config.id)
+                    controller.endInteraction()
+                },
+                onValueChange = { v ->
+                    controller.updateParameters(config.id) { it.copy(intensity = v) }
+                },
+            )
+
+            GradientTuningSlider(
+                label = "Spread",
+                valueText = "${(config.spread * 100f).roundToInt()}%",
+                value = config.spread,
+                valueRange = 0.15f..1.5f,
+                accentColor = swatch,
+                trackBg = subtle,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                onInteractionStart = { controller.beginInteraction() },
+                onInteractionEnd = {
+                    controller.persistSection(config.id)
+                    controller.endInteraction()
+                },
+                onValueChange = { v ->
+                    controller.updateParameters(config.id) { it.copy(spread = v) }
+                },
+            )
+
+            GradientTuningSlider(
+                label = "Softness",
+                valueText = "${(config.softness * 100f).roundToInt()}%",
+                value = config.softness,
+                valueRange = 0.1f..1f,
+                accentColor = swatch,
+                trackBg = subtle,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                onInteractionStart = { controller.beginInteraction() },
+                onInteractionEnd = {
+                    controller.persistSection(config.id)
+                    controller.endInteraction()
+                },
+                onValueChange = { v ->
+                    controller.updateParameters(config.id) { it.copy(softness = v) }
+                },
+            )
+
+            GradientTuningSlider(
+                label = "Hue",
+                valueText = "${config.hue.roundToInt()}°",
+                value = config.hue,
+                valueRange = 0f..359f,
+                accentColor = swatch,
+                trackBg = subtle,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                customTrackBrush = rainbowBrush,
+                onInteractionStart = { controller.beginInteraction() },
+                onInteractionEnd = {
+                    controller.persistSection(config.id)
+                    controller.endInteraction()
+                },
+                onValueChange = { v ->
+                    controller.updateParameters(config.id) { it.copy(hue = v) }
+                },
+            )
+
+            GradientTuningSlider(
+                label = "Saturation",
+                valueText = "${(config.saturation * 100f).roundToInt()}%",
+                value = config.saturation,
+                valueRange = 0f..1f,
+                accentColor = swatch,
+                trackBg = subtle,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                customTrackBrush = satBrush,
+                onInteractionStart = { controller.beginInteraction() },
+                onInteractionEnd = {
+                    controller.persistSection(config.id)
+                    controller.endInteraction()
+                },
+                onValueChange = { v ->
+                    controller.updateParameters(config.id) { it.copy(saturation = v) }
+                },
+            )
+
+            if (config.id.hasAngle) {
+                GradientTuningSlider(
+                    label = "Angle",
+                    valueText = "${config.angleDeg.roundToInt()}°",
+                    value = config.angleDeg,
+                    valueRange = 0f..359f,
+                    accentColor = swatch,
+                    trackBg = subtle,
+                    textPrimary = textPrimary,
+                    textSecondary = textSecondary,
+                    onInteractionStart = { controller.beginInteraction() },
+                    onInteractionEnd = {
+                        controller.persistSection(config.id)
+                        controller.endInteraction()
+                    },
+                    onValueChange = { v ->
+                        controller.updateParameters(config.id) { it.copy(angleDeg = v) }
+                    },
+                )
+            }
+
+            if (config.id.hasPosition) {
+                GradientTuningSlider(
+                    label = "Focal X",
+                    valueText = "${(config.centerX * 100f).roundToInt()}%",
+                    value = config.centerX,
+                    valueRange = 0f..1f,
+                    accentColor = swatch,
+                    trackBg = subtle,
+                    textPrimary = textPrimary,
+                    textSecondary = textSecondary,
+                    onInteractionStart = { controller.beginInteraction() },
+                    onInteractionEnd = {
+                        controller.persistSection(config.id)
+                        controller.endInteraction()
+                    },
+                    onValueChange = { v ->
+                        controller.updateParameters(config.id) { it.copy(centerX = v) }
+                    },
+                )
+
+                GradientTuningSlider(
+                    label = "Focal Y",
+                    valueText = "${(config.centerY * 100f).roundToInt()}%",
+                    value = config.centerY,
+                    valueRange = 0f..1f,
+                    accentColor = swatch,
+                    trackBg = subtle,
+                    textPrimary = textPrimary,
+                    textSecondary = textSecondary,
+                    onInteractionStart = { controller.beginInteraction() },
+                    onInteractionEnd = {
+                        controller.persistSection(config.id)
+                        controller.endInteraction()
+                    },
+                    onValueChange = { v ->
+                        controller.updateParameters(config.id) { it.copy(centerY = v) }
+                    },
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+            ) {
+                MiniBubbleActionChip(
+                    label = "Reset",
+                    container = subtle,
+                    contentColor = textPrimary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { controller.resetSectionParameters(config.id) },
+                )
+                MiniBubbleActionChip(
+                    label = "Bubble",
+                    container = swatch,
+                    contentColor = Color.White,
+                    modifier = Modifier.weight(1f),
+                    onClick = onMinimize,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradientTuningSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    accentColor: Color,
+    trackBg: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    onInteractionStart: () -> Unit,
+    onInteractionEnd: () -> Unit,
+    onValueChange: (Float) -> Unit,
+    customTrackBrush: Brush? = null,
+) {
+    val font = LocalAppFontFamily.current
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
+    val norm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnStart by rememberUpdatedState(onInteractionStart)
+    val latestOnEnd by rememberUpdatedState(onInteractionEnd)
+    val latestRange by rememberUpdatedState(valueRange)
+
+    fun dispatchX(xPx: Float, widthPx: Float) {
+        if (widthPx <= 1f) return
+        val frac = (xPx / widthPx).coerceIn(0f, 1f)
+        val r = latestRange
+        latestOnValueChange(r.start + frac * (r.endInclusive - r.start))
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            BasicText(
+                text = label,
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            BasicText(
+                text = valueText,
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+        }
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .pointerInput(label) {
+                    detectTapGestures { offset ->
+                        latestOnStart()
+                        dispatchX(offset.x, size.width.toFloat())
+                        latestOnEnd()
+                    }
+                }
+                .pointerInput(label + "_drag") {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            latestOnStart()
+                            dispatchX(offset.x, size.width.toFloat())
+                        },
+                        onDragEnd = { latestOnEnd() },
+                        onDragCancel = { latestOnEnd() },
+                    ) { change, _ ->
+                        change.consume()
+                        dispatchX(change.position.x, size.width.toFloat())
+                    }
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(18.dp)) {
+                val trackH = 7.dp.toPx()
+                val cy = size.height * 0.5f
+                val corner = androidx.compose.ui.geometry.CornerRadius(trackH * 0.5f, trackH * 0.5f)
+                val trackTop = cy - trackH * 0.5f
+                if (customTrackBrush != null) {
+                    drawRoundRect(
+                        brush = customTrackBrush,
+                        topLeft = Offset(0f, trackTop),
+                        size = androidx.compose.ui.geometry.Size(size.width, trackH),
+                        cornerRadius = corner,
+                    )
+                } else {
+                    drawRoundRect(
+                        color = trackBg,
+                        topLeft = Offset(0f, trackTop),
+                        size = androidx.compose.ui.geometry.Size(size.width, trackH),
+                        cornerRadius = corner,
+                    )
+                    drawRoundRect(
+                        color = accentColor,
+                        topLeft = Offset(0f, trackTop),
+                        size = androidx.compose.ui.geometry.Size((size.width * norm).coerceAtLeast(0f), trackH),
+                        cornerRadius = corner,
+                    )
+                }
+
+                val thumbR = 7.5.dp.toPx()
+                val thumbX = (norm * (size.width - thumbR * 2f) + thumbR)
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.22f),
+                    radius = thumbR + 1.dp.toPx(),
+                    center = Offset(thumbX, cy + 0.8.dp.toPx()),
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = thumbR,
+                    center = Offset(thumbX, cy),
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = thumbR * 0.52f,
+                    center = Offset(thumbX, cy),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniBubbleActionChip(
+    label: String,
+    container: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(30.dp)
+            .clip(CircleShape)
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+    ) {
+        BasicText(
+            text = label,
+            maxLines = 1,
+            style = TextStyle(
+                fontFamily = font,
+                color = contentColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        )
+    }
 }
 
 /**
@@ -1394,6 +3224,7 @@ private fun SearchGroupLabel(title: String, tokens: AppColorTokens) {
 /**
  * Combined Navigation Drawer + Searchable Settings Panel (`§5`: hamburger drawer + Appearance,
  * Tab Labels toggle [OFF default], Theme/Palette, Whole-app Font, Music Pitch/EQ).
+ * Gradient tuning lives entirely outside Settings in its own floating bubbles/panels.
  * Every toggle uses `LiquidumSwitch` — zero Material switches anywhere.
  */
 @Composable
@@ -2218,421 +4049,3 @@ fun SongMoreActionsSheet(
     song: Song,
     isFavorite: Boolean,
     tokens: AppColorTokens,
-    onPlayNow: () -> Unit,
-    onPlayNext: () -> Unit,
-    onAddToQueue: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    onChangeCover: () -> Unit,
-    onShare: () -> Unit,
-    onGoToAlbum: () -> Unit,
-    onGoToArtist: () -> Unit,
-    onOpenAudioSettings: (() -> Unit)? = null,
-    onDismiss: () -> Unit,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
-            .clickable(onClick = onDismiss),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(DesignTokens.SPACE_MD_DP.dp)
-                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .background(surface)
-                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .clickable(enabled = false) {}
-                .padding(DesignTokens.SPACE_MD_DP.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            BasicText(
-                text = song.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-            )
-            BasicText(
-                text = "${song.artist} • ${song.album}",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
-            )
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-
-            val rows = buildList {
-                add("Play Now" to onPlayNow)
-                add("Play Next" to onPlayNext)
-                add("Add to Queue" to onAddToQueue)
-                add((if (isFavorite) "Remove from Favorites" else "Add to Favorites") to onToggleFavorite)
-                add("Add to Playlist..." to onAddToPlaylist)
-                add("Change Cover Artwork..." to onChangeCover)
-                add("Share Track" to onShare)
-                if (onOpenAudioSettings != null) {
-                    add("Audio EQ, Pitch & Speed..." to onOpenAudioSettings)
-                }
-                add("Go to Album" to onGoToAlbum)
-                add("Go to Artist" to onGoToArtist)
-            }
-            rows.forEach { (label, action) ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                        .clip(RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
-                        .clickable {
-                            action()
-                            onDismiss()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    BasicText(
-                        text = label,
-                        style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ChangeCoverSheet(
-    song: Song,
-    currentCoverIndex: Int?,
-    tokens: AppColorTokens,
-    onSelectCover: (Int?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val accent = Color(tokens.accentArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
-            .clickable(onClick = onDismiss),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(DesignTokens.SPACE_MD_DP.dp)
-                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .background(surface)
-                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .clickable(enabled = false) {}
-                .padding(DesignTokens.SPACE_MD_DP.dp),
-        ) {
-            BasicText(
-                text = "Change Cover — ${song.title}",
-                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-            )
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_MD_DP.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                (0 until COVER_COUNT).forEach { idx ->
-                    val sel = currentCoverIndex == idx
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
-                            .border(if (sel) 2.dp else 1.dp, if (sel) accent else divider, RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
-                            .clickable {
-                                onSelectCover(idx)
-                                onDismiss()
-                            }
-                            .padding(6.dp),
-                    ) {
-                        SongArtworkBox(
-                            songId = song.id,
-                            coverIndex = idx,
-                            size = 72.dp,
-                            cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        BasicText(
-                            text = "Cover ${idx + 1}",
-                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 12.sp),
-                        )
-                    }
-                }
-                val isHalo = currentCoverIndex == null
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
-                        .border(if (isHalo) 2.dp else 1.dp, if (isHalo) accent else divider, RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
-                        .clickable {
-                            onSelectCover(null)
-                            onDismiss()
-                        }
-                        .padding(6.dp),
-                ) {
-                    SongArtworkBox(
-                        songId = song.id,
-                        coverIndex = null,
-                        size = 72.dp,
-                        cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    BasicText(
-                        text = "Halo Only",
-                        style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 12.sp),
-                    )
-                }
-            }
-        }
-    }
-
-}
-
-@Composable
-fun AddToPlaylistModal(
-    song: Song,
-    playlists: List<UserPlaylist>,
-    tokens: AppColorTokens,
-    onAddToPlaylist: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
-            .clickable(onClick = onDismiss),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(DesignTokens.SPACE_MD_DP.dp)
-                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .background(surface)
-                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .clickable(enabled = false) {}
-                .padding(DesignTokens.SPACE_MD_DP.dp),
-        ) {
-            BasicText(
-                text = "Add \"${song.title}\" to Playlist",
-                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-            )
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-            playlists.forEach { pl ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                        .clickable {
-                            onAddToPlaylist(pl.id)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    BasicText(
-                        text = pl.name,
-                        style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                        modifier = Modifier.weight(1f),
-                    )
-                    BasicText(
-                        text = "${pl.songIds.size} tracks",
-                        style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-
-@Composable
-fun AddTracksToPlaylistModal(
-    playlist: UserPlaylist,
-    allSongs: List<Song>,
-    coverOverrides: Map<Int, Int>,
-    titleOverrides: Map<Int, String> = emptyMap(),
-    artistOverrides: Map<Int, String> = emptyMap(),
-    tokens: AppColorTokens,
-    onAddSong: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val accent = Color(tokens.accentArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
-            .clickable(onClick = onDismiss),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxSize(0.75f)
-                .navigationBarsPadding()
-                .padding(DesignTokens.SPACE_MD_DP.dp)
-                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .background(surface)
-                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .clickable(enabled = false) {}
-                .padding(DesignTokens.SPACE_MD_DP.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                BasicText(
-                    text = "Add Tracks to ${playlist.name}",
-                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                    modifier = Modifier.weight(1f),
-                )
-                PrimaryActionPill(
-                    label = "Done",
-                    container = Color(tokens.surfaceArgb),
-                    contentColor = accent,
-                    onClick = onDismiss,
-                )
-            }
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-            LazyColumn(modifier = Modifier.weight(1f)) {
-                items(allSongs, key = { "add_pick_${it.id}" }) { song ->
-                    val already = song.id in playlist.songIds
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable(enabled = !already) { onAddSong(song.id) }
-                            .padding(vertical = 6.dp),
-                    ) {
-                        val covSrc = CoverLoader.resolvedCoverSource(song, coverOverrides)
-                        SongArtworkBox(
-                            songId = song.id,
-                            coverIndex = covSrc.coverIndex,
-                            coverSource = covSrc,
-                            size = 44.dp,
-                            cornerRadius = 8.dp,
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            BasicText(
-                                text = CoverLoader.resolvedTitle(song, titleOverrides),
-                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 14.sp),
-                            )
-                            BasicText(
-                                text = CoverLoader.resolvedArtist(song, artistOverrides),
-                                style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
-                            )
-                        }
-                        BasicText(
-                            text = if (already) "Added" else "+ Add",
-                            style = TextStyle(
-                                fontFamily = font,
-                                color = if (already) textSecondary else accent,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-@Composable
-fun AudioPermissionRationaleModal(
-    tokens: AppColorTokens,
-    onContinue: () -> Unit,
-    onNotNow: () -> Unit,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val accent = Color(tokens.accentArgb)
-    val onAccent = Color(tokens.onAccentArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
-            .clickable(onClick = onNotNow),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(DesignTokens.SPACE_LG_DP.dp)
-                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .background(surface)
-                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .clickable(enabled = false) {}
-                .padding(DesignTokens.SPACE_LG_DP.dp),
-        ) {
-            BasicText(
-                text = "Access your local music",
-                style = TextStyle(
-                    fontFamily = font,
-                    color = textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-            BasicText(
-                text = "Spike Music scans audio files stored on your phone using Android MediaStore so you can browse and play your local songs, albums, and artists with live EQ, pitch, and speed controls.",
-                style = TextStyle(
-                    fontFamily = font,
-                    color = textSecondary,
-                    fontSize = 14.sp,
-                ),
-            )
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_MD_DP.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                PrimaryActionPill(
-                    label = "Not Now",
-                    container = Color(tokens.surfaceArgb),
-                    contentColor = textPrimary,
-                    onClick = onNotNow,
-                )
-                PrimaryActionPill(
-                    label = "Allow Audio Access",
-                    container = accent,
-                    contentColor = onAccent,
-                    onClick = onContinue,
-                )
-            }
-        }
-    }
-}

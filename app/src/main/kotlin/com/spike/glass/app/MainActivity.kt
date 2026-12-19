@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -75,6 +76,9 @@ import com.spike.glass.app.ui.AudioPermissionRationaleModal
 import com.spike.glass.app.ui.ChangeCoverSheet
 import com.spike.glass.app.ui.DetailRoute
 import com.spike.glass.app.ui.DrawerAndSettingsPanel
+import com.spike.glass.app.ui.GradientTuningBackdropLayer
+import com.spike.glass.app.ui.GradientTuningBubblesOverlay
+import com.spike.glass.app.ui.GradientTuningController
 import com.spike.glass.app.ui.LibraryScreenHost
 import com.spike.glass.app.ui.LocalAppFontFamily
 import com.spike.glass.app.ui.LocalMotionStyle
@@ -89,9 +93,9 @@ import com.spike.glass.app.ui.TopRightPersistentChrome
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.permission.AudioPermissionAction
 import com.spike.glass.design.permission.AudioPermissionFlow
+import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
-import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
@@ -103,6 +107,7 @@ import kotlinx.coroutines.withContext
 @Stable
 private class MusicPlayerAppState(
     val prefsStore: PrefsStore,
+    val gradientTuning: GradientTuningController,
     val player: AudioPlaybackController,
     val backdropState: GlassBackdropState,
     initialSettings: AppSettingsState,
@@ -260,9 +265,9 @@ class MainActivity : ComponentActivity() {
         val modalOverlayView = ComposeView(this).apply { id = View.generateViewId() }
 
         // Strictly ordered 3-layer sibling hierarchy:
-        // Child 0: backdropContentView (opaque library/search/NowPlaying backdrop; 0 glass views)
+        // Child 0: backdropContentView (opaque library/search/NowPlaying backdrop + live gradient layers; 0 glass views)
         // Child 1: glassOverlayView (QWEA0 glass buttons & capsules with backdropSource = backdropContentView)
-        // Child 2: modalOverlayView (drawers, action sheets, audio/lyrics/tag modals)
+        // Child 2: modalOverlayView (floating gradient tuning bubbles/panels, drawers, sheets, modals)
         rootFrame.addView(
             backdropContentView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -281,6 +286,7 @@ class MainActivity : ComponentActivity() {
         ) { }
 
         val prefsStore = PrefsStore(this)
+        val gradientTuning = GradientTuningController(this)
         val initialSettings = prefsStore.load()
         val initialPermission = LocalMusicRepository.hasAudioPermission(this)
         val systemDarkNow =
@@ -312,6 +318,7 @@ class MainActivity : ComponentActivity() {
 
         val state = MusicPlayerAppState(
             prefsStore = prefsStore,
+            gradientTuning = gradientTuning,
             player = player,
             backdropState = backdropState,
             initialSettings = initialSettings,
@@ -614,13 +621,24 @@ private fun BackdropCoordinatorAndContent(
 
     val npProgress = state.npAnimatable.value
 
-    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes
+    // Keep QWEA0 glass smoothly updating while any gradient bubble/slider is actively dragged.
+    DisposableEffect(state.backdropState, state.gradientTuning.isInteracting) {
+        val endMotion = if (state.gradientTuning.isInteracting) {
+            state.backdropState.beginAnimationMotion()
+        } else {
+            null
+        }
+        onDispose { endMotion?.invoke() }
+    }
+
+    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route / gradient changes.
     LaunchedEffect(
         state.selectedTab,
         state.detailRoute,
         state.searchOpen,
         state.drawerSettingsOpen,
         state.settings,
+        state.gradientTuning.renderVersion,
         isDark,
         loadedSong?.id,
         state.nowPlayingShowLyrics,
@@ -779,6 +797,13 @@ private fun BackdropCoordinatorAndContent(
                     transitionProgress = npProgress,
                 )
             }
+
+            // Live non-interactive gradient sections rendered inside backdropContentView so
+            // QWEA0 glass chrome refracts them in real time with zero touch interception.
+            GradientTuningBackdropLayer(
+                controller = state.gradientTuning,
+                isDark = isDark,
+            )
         }
     }
 }
@@ -912,11 +937,14 @@ private fun ModalOverlayLayer(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
 
+    val anyModalOpen = state.drawerSettingsOpen || state.nowPlayingSheet != NowPlayingSheet.NONE ||
+        state.actionSheetSong != null || state.audioSettingsModalOpen ||
+        state.addToPlaylistSong != null || state.changeCoverSong != null ||
+        state.addTracksPlaylistId != null || state.showAudioRationale
+    val hasGradientOverlayToBack = state.gradientTuning.hasExpandedPanel || state.gradientTuning.hubMenuOpen
+
     BackHandler(
-        enabled = state.showAudioRationale || state.audioSettingsModalOpen ||
-            state.nowPlayingSheet != NowPlayingSheet.NONE || state.actionSheetSong != null ||
-            state.addToPlaylistSong != null || state.changeCoverSong != null ||
-            state.addTracksPlaylistId != null || state.drawerSettingsOpen ||
+        enabled = anyModalOpen || hasGradientOverlayToBack ||
             state.searchOpen || state.nowPlayingOpen || state.detailRoute != DetailRoute.None,
     ) {
         when {
@@ -932,6 +960,8 @@ private fun ModalOverlayLayer(
             state.addTracksPlaylistId != null -> state.addTracksPlaylistId = null
             state.actionSheetSong != null -> state.actionSheetSong = null
             state.drawerSettingsOpen -> state.drawerSettingsOpen = false
+            state.gradientTuning.hasExpandedPanel -> state.gradientTuning.collapseTopExpandedPanel()
+            state.gradientTuning.hubMenuOpen -> state.gradientTuning.closeHubMenu()
             // Collapse Now Playing first; search remains mounted in state and is restored underneath.
             state.nowPlayingOpen -> state.nowPlayingOpen = false
             state.searchOpen -> {
@@ -950,17 +980,20 @@ private fun ModalOverlayLayer(
         }
     }
 
-    val anyModalOpen = state.drawerSettingsOpen || state.nowPlayingSheet != NowPlayingSheet.NONE ||
-        state.actionSheetSong != null || state.audioSettingsModalOpen ||
-        state.addToPlaylistSong != null || state.changeCoverSong != null ||
-        state.addTracksPlaylistId != null || state.showAudioRationale
-    if (!anyModalOpen) return
-
     ProvideAppLocals(state) {
         val tokens = state.tokens
         val loadedSong = state.player.currentSong
 
         Box(modifier = Modifier.fillMaxSize()) {
+            // Floating gradient tuning bubbles & panels (outside Settings; non-blocking overlay).
+            // Placed below modal sheets so full-screen drawers/sheets cover them cleanly when open.
+            GradientTuningBubblesOverlay(
+                controller = state.gradientTuning,
+                isDark = state.isDark,
+                tokens = tokens,
+                showHubPill = !state.searchOpen && !anyModalOpen,
+            )
+
             if (state.drawerSettingsOpen) {
                 DrawerAndSettingsPanel(
                     settings = state.settings,
