@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,6 +68,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -357,14 +359,24 @@ data class MiniPlayerDisplayState(
 }
 
 /**
- * Native Glasmio SF-style symbols for the non-tab dock controls.
- * Verify the 4 default enum names match your installed `io.github.neoruaa.glasmio.icons.SfSymbol`.
+ * Vector glyph identifiers for dock media controls that are rendered directly via Canvas
+ * without depending on optional `SfSymbol` enum entries.
+ */
+enum class DockControlGlyph {
+    Settings,
+    Play,
+    Pause,
+    Next,
+}
+
+/**
+ * Native Glasmio SF-style symbols and Canvas-rendered control glyphs for the non-tab dock controls.
  */
 data class DockSymbols(
     val settings: SfSymbol = SfSymbol.Gearshape,
-    val play: SfSymbol = SfSymbol.PlayFill,
-    val pause: SfSymbol = SfSymbol.PauseFill,
-    val next: SfSymbol = SfSymbol.ForwardEndFill,
+    val play: DockControlGlyph = DockControlGlyph.Play,
+    val pause: DockControlGlyph = DockControlGlyph.Pause,
+    val next: DockControlGlyph = DockControlGlyph.Next,
 )
 
 private const val OUTER_HORIZONTAL_INSET_DP = 16f
@@ -494,14 +506,46 @@ private fun GlasmioNativeSymbol(
     modifier: Modifier = Modifier,
     weight: FontWeight = FontWeight.Medium,
 ) {
+    if (symbol == SfSymbol.Gearshape) {
+        GlasmioNativeSymbol(
+            glyph = DockControlGlyph.Settings,
+            size = size,
+            tint = tint,
+            modifier = modifier,
+            weight = weight,
+        )
+    } else {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension
+            val cx = this.size.width * 0.5f
+            val cy = this.size.height * 0.5f
+            val strokeScale = if (weight >= FontWeight.SemiBold) 0.105f else 0.085f
+            drawCircle(
+                color = tint,
+                radius = s * 0.34f,
+                center = Offset(cx, cy),
+                style = Stroke(width = s * strokeScale),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GlasmioNativeSymbol(
+    glyph: DockControlGlyph,
+    size: Dp,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    weight: FontWeight = FontWeight.Medium,
+) {
     Canvas(modifier = modifier.size(size)) {
         val s = this.size.minDimension
         val cx = this.size.width * 0.5f
         val cy = this.size.height * 0.5f
         val strokeScale = if (weight >= FontWeight.SemiBold) 0.105f else 0.085f
 
-        when (symbol) {
-            SfSymbol.PlayFill -> {
+        when (glyph) {
+            DockControlGlyph.Play -> {
                 val strokeW = s * 0.16f
                 val path = Path().apply {
                     moveTo(cx - s * 0.20f, cy - s * 0.30f)
@@ -521,7 +565,7 @@ private fun GlasmioNativeSymbol(
                 )
             }
 
-            SfSymbol.PauseFill -> {
+            DockControlGlyph.Pause -> {
                 val barW = s * 0.21f
                 val barH = s * 0.72f
                 val gap = s * 0.17f
@@ -541,7 +585,7 @@ private fun GlasmioNativeSymbol(
                 )
             }
 
-            SfSymbol.ForwardEndFill -> {
+            DockControlGlyph.Next -> {
                 val strokeW = s * 0.11f
                 val path = Path().apply {
                     moveTo(cx - s * 0.31f, cy - s * 0.25f)
@@ -570,7 +614,7 @@ private fun GlasmioNativeSymbol(
                 )
             }
 
-            SfSymbol.Gearshape -> {
+            DockControlGlyph.Settings -> {
                 val strokeW = s * strokeScale
                 val outerR = s * 0.42f
                 val innerR = s * 0.305f
@@ -612,15 +656,37 @@ private fun GlasmioNativeSymbol(
                     style = Stroke(width = strokeW),
                 )
             }
+        }
+    }
+}
 
-            else -> {
-                drawCircle(
-                    color = tint,
-                    radius = s * 0.34f,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = s * strokeScale),
-                )
-            }
+/**
+ * Delegates to Glasmio's native `GlassSurface` without referencing the app package's
+ * shadowing `LocalGlassBackdrop` (`GlassBackdropState`).
+ */
+@Composable
+private fun DockGlassSurface(
+    shape: Shape,
+    backdrop: Backdrop?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    if (backdrop != null) {
+        GlassSurface(
+            material = NavigationGlassMaterial.RegularSmall,
+            shape = shape,
+            backdrop = backdrop,
+            modifier = modifier,
+        ) {
+            content()
+        }
+    } else {
+        GlassSurface(
+            material = NavigationGlassMaterial.RegularSmall,
+            shape = shape,
+            modifier = modifier,
+        ) {
+            content()
         }
     }
 }
@@ -696,7 +762,7 @@ fun FloatingGlassDock(
     onOpenNowPlaying: () -> Unit,
     onBottomInsetDpChanged: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    backdrop: Backdrop = LocalGlassBackdrop.current,
+    backdrop: Backdrop? = null,
     tabItems: List<GlasmioTabItem<GlassTab>> = remember { buildDockTabItems() },
     symbols: DockSymbols = remember { DockSymbols() },
     onMenuClick: (() -> Unit)? = null,
@@ -707,13 +773,13 @@ fun FloatingGlassDock(
     scrollHintProgress: State<Float>? = null,
 ) {
     val themeEnv = LocalGlassThemeEnv.current
-    val materialContext = rememberGlassMaterialContext()
+    val systemDark = isSystemInDarkTheme()
     val appFont = LocalAppFontFamily.current
     val density = LocalDensity.current
     val pxPerDp = density.density
     val pressScope = rememberCoroutineScope()
 
-    val isDark = themeEnv?.appearanceSnapshot?.isDark ?: materialContext.isDark
+    val isDark = themeEnv?.appearanceSnapshot?.isDark ?: systemDark
     val reduceMotion = themeEnv?.reduceMotion ?: false
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
@@ -856,29 +922,42 @@ fun FloatingGlassDock(
         ) {
             // Native Glasmio tab bar (selection lens + material + symbols all owned by Glasmio).
             // compactItem = null preserves the real selected tab state through compact/expand transitions.
-            GlasmioNavigationBar(
-                items = tabItems,
-                selectedKey = selectedTab,
-                onSelected = onTabSelected,
-                onReselect = {
-                    if (barCompactState.value > 0.01f) expandAction()
-                },
-                onExpand = expandAction,
-                compactProgress = barCompactState,
-                compactSize = compactSizeDp,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .width(expandedBarWidthDp.dp),
-                backdrop = backdrop,
-                compactItem = null,
-                style = navBarStyle,
-                equalHorizontalTabs = navBarStyle == GlasmioNavigationBarStyle.Horizontal,
-            )
+            if (backdrop != null) {
+                GlasmioNavigationBar(
+                    items = tabItems,
+                    selectedKey = selectedTab,
+                    onSelected = onTabSelected,
+                    onExpand = expandAction,
+                    compactProgress = barCompactState,
+                    compactSize = compactSizeDp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .width(expandedBarWidthDp.dp),
+                    backdrop = backdrop,
+                    compactItem = null,
+                    style = navBarStyle,
+                    equalHorizontalTabs = navBarStyle == GlasmioNavigationBarStyle.Horizontal,
+                )
+            } else {
+                GlasmioNavigationBar(
+                    items = tabItems,
+                    selectedKey = selectedTab,
+                    onSelected = onTabSelected,
+                    onExpand = expandAction,
+                    compactProgress = barCompactState,
+                    compactSize = compactSizeDp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .width(expandedBarWidthDp.dp),
+                    compactItem = null,
+                    style = navBarStyle,
+                    equalHorizontalTabs = navBarStyle == GlasmioNavigationBarStyle.Horizontal,
+                )
+            }
 
             // Native Glasmio glass Settings button + press-light shader + SfSymbol icon.
             val gearScale = 1f + 0.04f * gearLightProgress.value
-            GlassSurface(
-                material = NavigationGlassMaterial.RegularSmall,
+            DockGlassSurface(
                 shape = CircleShape,
                 backdrop = backdrop,
                 modifier = Modifier
@@ -965,7 +1044,7 @@ fun FloatingGlassDock(
                 }
             }
 
-            // Native Glasmio glass Mini-Player capsule + press-light halo + SfSymbol icons.
+            // Native Glasmio glass Mini-Player capsule + press-light halo + Canvas control glyphs.
             val activeSong = miniPlayer.song
             if (hasActiveTrack && activeSong != null) {
                 val miniCornerDp = (miniHeightDp * 0.5f).dp
@@ -1002,8 +1081,7 @@ fun FloatingGlassDock(
                         .height(miniHeightDp.dp),
                 )
 
-                GlassSurface(
-                    material = NavigationGlassMaterial.RegularSmall,
+                DockGlassSurface(
                     shape = miniShape,
                     backdrop = backdrop,
                     modifier = Modifier
@@ -1167,7 +1245,7 @@ fun FloatingGlassDock(
                                 }
                             }
                             GlasmioNativeSymbol(
-                                symbol = if (miniPlayer.isPlaying) symbols.pause else symbols.play,
+                                glyph = if (miniPlayer.isPlaying) symbols.pause else symbols.play,
                                 size = playIconDp.dp,
                                 tint = palette.iconInk,
                                 weight = FontWeight.SemiBold,
@@ -1191,7 +1269,7 @@ fun FloatingGlassDock(
                                     ),
                             ) {
                                 GlasmioNativeSymbol(
-                                    symbol = symbols.next,
+                                    glyph = symbols.next,
                                     size = nextIconDp.dp,
                                     tint = palette.iconInk,
                                     weight = FontWeight.Medium,
