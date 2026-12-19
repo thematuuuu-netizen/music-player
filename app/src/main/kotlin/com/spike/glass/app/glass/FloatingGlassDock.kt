@@ -93,7 +93,7 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
-import io.github.neoruaa.glasmio.ui.SfSymbol
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -434,22 +434,22 @@ private val DEFAULT_DOCK_TAB_ITEMS: List<GlasmioTabItem<GlassTab>> by lazy {
         GlasmioTabItem(
             key = GlassTab.HOME,
             label = "Home",
-            icon = SfSymbol.House,
+            symbol = SfSymbol.House,
         ),
         GlasmioTabItem(
             key = GlassTab.SONGS,
             label = "Songs",
-            icon = SfSymbol.MusicNote,
+            symbol = SfSymbol.MusicNote,
         ),
         GlasmioTabItem(
             key = GlassTab.PLAYLISTS,
             label = "Playlists",
-            icon = SfSymbol.MusicNoteList,
+            symbol = SfSymbol.MusicNoteList,
         ),
         GlasmioTabItem(
             key = GlassTab.FAVORITES,
             label = "Favorites",
-            icon = SfSymbol.Heart,
+            symbol = SfSymbol.Heart,
         ),
     )
 }
