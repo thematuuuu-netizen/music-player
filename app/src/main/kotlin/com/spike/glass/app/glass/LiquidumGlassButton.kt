@@ -94,7 +94,7 @@ internal fun computeDissolveMetrics(
     val dragBoost = dragSmooth * 0.60f + dragT * 0.40f
 
     val pressP = pressProgress.coerceIn(0f, 1f)
-    val amount = (dragBoost * (0.25f + 0.75f * pressP) + extraMorphDissolve).coerceIn(0f, 1f)
+    val amount = (dragBoost * pressP + extraMorphDissolve).coerceIn(0f, 1f)
     if (amount <= 0.002f) {
         return DissolveMetrics(
             amount = 0f,
@@ -277,6 +277,10 @@ fun LiquidumGlassButton(
                                 lightScope.launch {
                                     if (currentReduceMotion) activeLight.snapTo(0f)
                                     else activeLight.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
+                                    if (activeLight.value <= 0.001f) {
+                                        lightDragVec = Offset.Zero
+                                        lightDragDistance = 0f
+                                    }
                                 }
                             }
                             val hit = change != null &&
@@ -445,6 +449,8 @@ fun LiquidumGlassButton(
                                     radiusY = iconDissolve.blurYPx.coerceAtLeast(0.25f) * 1.45f,
                                     edgeTreatment = TileMode.Decal,
                                 )
+                            } else {
+                                renderEffect = null
                             }
                         },
                 )
@@ -470,6 +476,8 @@ fun LiquidumGlassButton(
                                 radiusY = iconDissolve.blurYPx.coerceAtLeast(0.25f),
                                 edgeTreatment = TileMode.Decal,
                             )
+                        } else {
+                            renderEffect = null
                         }
                     },
             )

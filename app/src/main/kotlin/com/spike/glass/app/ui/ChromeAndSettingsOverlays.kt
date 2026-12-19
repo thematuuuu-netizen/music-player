@@ -85,7 +85,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -370,7 +370,7 @@ fun SearchOverlayPanel(
     val useLiquidMerge = !reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val isListScrolling = listState.isScrollInProgress
     val isTransitioning = (visible && openProgress < 0.998f) || (!visible && openProgress > 0.002f)
-    val isMergeActive = useLiquidMerge && (visible || openProgress > 0.002f)
+    val isMergeActive = useLiquidMerge && (visible || openProgress > 0.015f)
 
     var unifiedGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     var quickSongsBackdropView by remember { mutableStateOf<FrameLayout?>(null) }
@@ -457,7 +457,8 @@ fun SearchOverlayPanel(
         onDispose { if (backdrop != null && view != null) backdrop.unregisterGlassView(view) }
     }
 
-    if (!visible && openProgress <= 0.002f) return
+    val shouldKeepOverlay = visible || openProgress > 0.0005f || (useLiquidMerge && SearchMorphAnchor.morphActive)
+    if (!shouldKeepOverlay) return
 
     val bg = Color(tokens.backgroundArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
@@ -607,12 +608,9 @@ fun SearchOverlayPanel(
     val latestOnToggleFavorite by rememberUpdatedState(onToggleFavorite)
     val latestOnOpenSongMore by rememberUpdatedState(onOpenSongMore)
 
-    val useQuickSongsAsBackdrop = scrimAlpha >= 0.99f && quickSongsBackdropView != null
-    val effectiveGlassBackdrop = if (useQuickSongsAsBackdrop) {
-        quickSongsBackdropView
-    } else {
-        backdropSource ?: quickSongsBackdropView
-    }
+    // Keep one stable backdrop source throughout the overlay transition so QWEA0 never
+    // rebinds/flashes mid-morph when scrimAlpha crosses 0.99f.
+    val effectiveGlassBackdrop = quickSongsBackdropView ?: backdropSource
     val isForeground = backdrop?.isForeground ?: true
     val isDynamicGlass = isMergeActive || isListScrolling || anyPressTicker || (backdrop?.isDynamicActive ?: false)
 
@@ -878,7 +876,11 @@ fun SearchOverlayPanel(
                     backdropSource = effectiveGlassBackdrop,
                 )
 
-                val glassAlpha = if (useLiquidMerge && hasSearchMorph) 1f else scrimAlpha
+                val glassAlpha = if (useLiquidMerge && hasSearchMorph) {
+                    if (SearchMorphAnchor.morphActive) 1f else 0f
+                } else {
+                    scrimAlpha
+                }
                 view.alpha = glassAlpha
 
                 // Slight vertical plumpness mid-morph (Video 3 elastic liquid droplet feel)
@@ -1071,8 +1073,15 @@ fun SearchOverlayPanel(
                                     if (change == null || !change.pressed) {
                                         searchPressPhysics.pointerUp()
                                         interactionScope.launch {
-                                            if (currentReduceMotion) searchHaloProgress.snapTo(0f)
-                                            else searchHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                            try {
+                                                if (currentReduceMotion) searchHaloProgress.snapTo(0f)
+                                                else searchHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                            } finally {
+                                                if (searchHaloProgress.value <= 0.002f) {
+                                                    searchLightDragVec = Offset.Zero
+                                                    searchLightDragDist = 0f
+                                                }
+                                            }
                                         }
                                         break
                                     } else {
@@ -1183,14 +1192,16 @@ fun SearchOverlayPanel(
                                             scaleX = searchDissolve.echoScaleX
                                             scaleY = searchDissolve.echoScaleY
                                             alpha = searchDissolve.echoAlpha * baseSearchIconAlpha
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                                (searchDissolve.blurXPx > 0.25f || searchDissolve.blurYPx > 0.25f)
-                                            ) {
-                                                renderEffect = BlurEffect(
-                                                    radiusX = searchDissolve.blurXPx.coerceAtLeast(0.25f) * 1.45f,
-                                                    radiusY = searchDissolve.blurYPx.coerceAtLeast(0.25f) * 1.45f,
-                                                    edgeTreatment = TileMode.Decal,
-                                                )
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                renderEffect = if (searchDissolve.blurXPx > 0.25f || searchDissolve.blurYPx > 0.25f) {
+                                                    BlurEffect(
+                                                        radiusX = searchDissolve.blurXPx.coerceAtLeast(0.25f) * 1.45f,
+                                                        radiusY = searchDissolve.blurYPx.coerceAtLeast(0.25f) * 1.45f,
+                                                        edgeTreatment = TileMode.Decal,
+                                                    )
+                                                } else {
+                                                    null
+                                                }
                                             }
                                         },
                                 )
@@ -1205,14 +1216,16 @@ fun SearchOverlayPanel(
                                         scaleX = searchDissolve.primaryScaleX
                                         scaleY = searchDissolve.primaryScaleY
                                         alpha = searchDissolve.primaryAlpha * baseSearchIconAlpha
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                            (searchDissolve.blurXPx > 0.25f || searchDissolve.blurYPx > 0.25f)
-                                        ) {
-                                            renderEffect = BlurEffect(
-                                                radiusX = searchDissolve.blurXPx.coerceAtLeast(0.25f),
-                                                radiusY = searchDissolve.blurYPx.coerceAtLeast(0.25f),
-                                                edgeTreatment = TileMode.Decal,
-                                            )
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            renderEffect = if (searchDissolve.blurXPx > 0.25f || searchDissolve.blurYPx > 0.25f) {
+                                                BlurEffect(
+                                                    radiusX = searchDissolve.blurXPx.coerceAtLeast(0.25f),
+                                                    radiusY = searchDissolve.blurYPx.coerceAtLeast(0.25f),
+                                                    edgeTreatment = TileMode.Decal,
+                                                )
+                                            } else {
+                                                null
+                                            }
                                         }
                                     },
                             )
@@ -1324,7 +1337,9 @@ fun SearchOverlayPanel(
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 if (!currentVisible) return@awaitEachGesture
+                                down.consume()
                                 val d = density.density
+                                val hitMarginPx = with(density) { 24.dp.toPx() }
                                 donePressPhysics.pointerDown(
                                     down.position.x.toDouble() / d,
                                     down.position.y.toDouble() / d,
@@ -1342,19 +1357,28 @@ fun SearchOverlayPanel(
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                     if (change == null || !change.pressed) {
+                                        change?.consume()
                                         donePressPhysics.pointerUp()
                                         interactionScope.launch {
-                                            if (currentReduceMotion) doneLightProgress.snapTo(0f)
-                                            else doneLightProgress.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
+                                            try {
+                                                if (currentReduceMotion) doneLightProgress.snapTo(0f)
+                                                else doneLightProgress.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
+                                            } finally {
+                                                if (doneLightProgress.value <= 0.002f) {
+                                                    doneLightDragVec = Offset.Zero
+                                                    doneLightDragDist = 0f
+                                                }
+                                            }
                                         }
                                         val hit = change != null &&
-                                            change.position.x in -16f..(size.width + 16f) &&
-                                            change.position.y in -16f..(size.height + 16f)
-                                        if (hit && change.changedToUp() && currentVisible) {
+                                            change.position.x in -hitMarginPx..(size.width + hitMarginPx) &&
+                                            change.position.y in -hitMarginPx..(size.height + hitMarginPx)
+                                        if (hit && change.changedToUpIgnoreConsumed() && currentVisible) {
                                             currentOnDismiss()
                                         }
                                         break
                                     } else {
+                                        change.consume()
                                         donePressPhysics.pointerMove(
                                             change.position.x.toDouble() / d,
                                             change.position.y.toDouble() / d,
@@ -1470,14 +1494,16 @@ fun SearchOverlayPanel(
                                                 scaleX = menuMorphDissolve.echoScaleX
                                                 scaleY = menuMorphDissolve.echoScaleY
                                                 alpha = menuMorphDissolve.echoAlpha * menuIconAlpha
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                                    (menuMorphDissolve.blurXPx > 0.25f || menuMorphDissolve.blurYPx > 0.25f)
-                                                ) {
-                                                    renderEffect = BlurEffect(
-                                                        radiusX = menuMorphDissolve.blurXPx.coerceAtLeast(0.25f) * 1.4f,
-                                                        radiusY = menuMorphDissolve.blurYPx.coerceAtLeast(0.25f) * 1.4f,
-                                                        edgeTreatment = TileMode.Decal,
-                                                    )
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                    renderEffect = if (menuMorphDissolve.blurXPx > 0.25f || menuMorphDissolve.blurYPx > 0.25f) {
+                                                        BlurEffect(
+                                                            radiusX = menuMorphDissolve.blurXPx.coerceAtLeast(0.25f) * 1.4f,
+                                                            radiusY = menuMorphDissolve.blurYPx.coerceAtLeast(0.25f) * 1.4f,
+                                                            edgeTreatment = TileMode.Decal,
+                                                        )
+                                                    } else {
+                                                        null
+                                                    }
                                                 }
                                             },
                                     )
@@ -1492,14 +1518,16 @@ fun SearchOverlayPanel(
                                             scaleX = menuMorphDissolve.primaryScaleX
                                             scaleY = menuMorphDissolve.primaryScaleY
                                             alpha = menuMorphDissolve.primaryAlpha * menuIconAlpha
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                                (menuMorphDissolve.blurXPx > 0.25f || menuMorphDissolve.blurYPx > 0.25f)
-                                            ) {
-                                                renderEffect = BlurEffect(
-                                                    radiusX = menuMorphDissolve.blurXPx.coerceAtLeast(0.25f),
-                                                    radiusY = menuMorphDissolve.blurYPx.coerceAtLeast(0.25f),
-                                                    edgeTreatment = TileMode.Decal,
-                                                )
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                renderEffect = if (menuMorphDissolve.blurXPx > 0.25f || menuMorphDissolve.blurYPx > 0.25f) {
+                                                    BlurEffect(
+                                                        radiusX = menuMorphDissolve.blurXPx.coerceAtLeast(0.25f),
+                                                        radiusY = menuMorphDissolve.blurYPx.coerceAtLeast(0.25f),
+                                                        edgeTreatment = TileMode.Decal,
+                                                    )
+                                                } else {
+                                                    null
+                                                }
                                             }
                                         },
                                 )
@@ -1522,14 +1550,16 @@ fun SearchOverlayPanel(
                                             scaleX = doneLabelDissolve.echoScaleX
                                             scaleY = doneLabelDissolve.echoScaleY
                                             alpha = doneLabelDissolve.echoAlpha * doneTextAlpha
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                                (doneLabelDissolve.blurXPx > 0.25f || doneLabelDissolve.blurYPx > 0.25f)
-                                            ) {
-                                                renderEffect = BlurEffect(
-                                                    radiusX = doneLabelDissolve.blurXPx.coerceAtLeast(0.25f) * 1.4f,
-                                                    radiusY = doneLabelDissolve.blurYPx.coerceAtLeast(0.25f) * 1.4f,
-                                                    edgeTreatment = TileMode.Decal,
-                                                )
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                renderEffect = if (doneLabelDissolve.blurXPx > 0.25f || doneLabelDissolve.blurYPx > 0.25f) {
+                                                    BlurEffect(
+                                                        radiusX = doneLabelDissolve.blurXPx.coerceAtLeast(0.25f) * 1.4f,
+                                                        radiusY = doneLabelDissolve.blurYPx.coerceAtLeast(0.25f) * 1.4f,
+                                                        edgeTreatment = TileMode.Decal,
+                                                    )
+                                                } else {
+                                                    null
+                                                }
                                             }
                                         },
                                     )
@@ -1548,14 +1578,16 @@ fun SearchOverlayPanel(
                                         scaleX = s * doneLabelDissolve.primaryScaleX
                                         scaleY = s * doneLabelDissolve.primaryScaleY
                                         alpha = doneLabelDissolve.primaryAlpha * doneTextAlpha
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                            (doneLabelDissolve.blurXPx > 0.25f || doneLabelDissolve.blurYPx > 0.25f)
-                                        ) {
-                                            renderEffect = BlurEffect(
-                                                radiusX = doneLabelDissolve.blurXPx.coerceAtLeast(0.25f),
-                                                radiusY = doneLabelDissolve.blurYPx.coerceAtLeast(0.25f),
-                                                edgeTreatment = TileMode.Decal,
-                                            )
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            renderEffect = if (doneLabelDissolve.blurXPx > 0.25f || doneLabelDissolve.blurYPx > 0.25f) {
+                                                BlurEffect(
+                                                    radiusX = doneLabelDissolve.blurXPx.coerceAtLeast(0.25f),
+                                                    radiusY = doneLabelDissolve.blurYPx.coerceAtLeast(0.25f),
+                                                    edgeTreatment = TileMode.Decal,
+                                                )
+                                            } else {
+                                                null
+                                            }
                                         }
                                     },
                                 )
@@ -2586,236 +2618,3 @@ fun ChangeCoverSheet(
             }
         }
     }
-}
-
-@Composable
-fun AddToPlaylistModal(
-    song: Song,
-    playlists: List<UserPlaylist>,
-    tokens: AppColorTokens,
-    onAddToPlaylist: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
-            .clickable(onClick = onDismiss),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(DesignTokens.SPACE_MD_DP.dp)
-                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .background(surface)
-                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .clickable(enabled = false) {}
-                .padding(DesignTokens.SPACE_MD_DP.dp),
-        ) {
-            BasicText(
-                text = "Add \"${song.title}\" to Playlist",
-                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-            )
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-            playlists.forEach { pl ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                        .clickable {
-                            onAddToPlaylist(pl.id)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    BasicText(
-                        text = pl.name,
-                        style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                        modifier = Modifier.weight(1f),
-                    )
-                    BasicText(
-                        text = "${pl.songIds.size} tracks",
-                        style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AddTracksToPlaylistModal(
-    playlist: UserPlaylist,
-    allSongs: List<Song>,
-    coverOverrides: Map<Int, Int>,
-    titleOverrides: Map<Int, String> = emptyMap(),
-    artistOverrides: Map<Int, String> = emptyMap(),
-    tokens: AppColorTokens,
-    onAddSong: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val accent = Color(tokens.accentArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
-            .clickable(onClick = onDismiss),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxSize(0.75f)
-                .navigationBarsPadding()
-                .padding(DesignTokens.SPACE_MD_DP.dp)
-                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .background(surface)
-                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .clickable(enabled = false) {}
-                .padding(DesignTokens.SPACE_MD_DP.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                BasicText(
-                    text = "Add Tracks to ${playlist.name}",
-                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                    modifier = Modifier.weight(1f),
-                )
-                PrimaryActionPill(
-                    label = "Done",
-                    container = Color(tokens.surfaceArgb),
-                    contentColor = accent,
-                    onClick = onDismiss,
-                )
-            }
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-            LazyColumn(modifier = Modifier.weight(1f)) {
-                items(allSongs, key = { "add_pick_${it.id}" }) { song ->
-                    val already = song.id in playlist.songIds
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable(enabled = !already) { onAddSong(song.id) }
-                            .padding(vertical = 6.dp),
-                    ) {
-                        val covSrc = CoverLoader.resolvedCoverSource(song, coverOverrides)
-                        SongArtworkBox(
-                            songId = song.id,
-                            coverIndex = covSrc.coverIndex,
-                            coverSource = covSrc,
-                            size = 44.dp,
-                            cornerRadius = 8.dp,
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            BasicText(
-                                text = CoverLoader.resolvedTitle(song, titleOverrides),
-                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 14.sp),
-                            )
-                            BasicText(
-                                text = CoverLoader.resolvedArtist(song, artistOverrides),
-                                style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
-                            )
-                        }
-                        BasicText(
-                            text = if (already) "Added" else "+ Add",
-                            style = TextStyle(
-                                fontFamily = font,
-                                color = if (already) textSecondary else accent,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AudioPermissionRationaleModal(
-    tokens: AppColorTokens,
-    onContinue: () -> Unit,
-    onNotNow: () -> Unit,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val accent = Color(tokens.accentArgb)
-    val onAccent = Color(tokens.onAccentArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
-            .clickable(onClick = onNotNow),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(DesignTokens.SPACE_LG_DP.dp)
-                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .background(surface)
-                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-                .clickable(enabled = false) {}
-                .padding(DesignTokens.SPACE_LG_DP.dp),
-        ) {
-            BasicText(
-                text = "Access your local music",
-                style = TextStyle(
-                    fontFamily = font,
-                    color = textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
-            BasicText(
-                text = "Spike Music scans audio files stored on your phone using Android MediaStore so you can browse and play your local songs, albums, and artists with live EQ, pitch, and speed controls.",
-                style = TextStyle(
-                    fontFamily = font,
-                    color = textSecondary,
-                    fontSize = 14.sp,
-                ),
-            )
-            Spacer(modifier = Modifier.height(DesignTokens.SPACE_MD_DP.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                PrimaryActionPill(
-                    label = "Not Now",
-                    container = Color(tokens.surfaceArgb),
-                    contentColor = textPrimary,
-                    onClick = onNotNow,
-                )
-                PrimaryActionPill(
-                    label = "Allow Audio Access",
-                    container = accent,
-                    contentColor = onAccent,
-                    onClick = onContinue,
-                )
-            }
-        }
-    }
-}
