@@ -6,7 +6,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,11 +57,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -126,7 +126,7 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
 
     internal var animationBoundExternally = false
     internal var compactAnimation: State<Float> = mutableFloatStateOf(if (initialCompact) 1f else 0f)
-    /** Unclamped so GlasmioNavigationBar retains spring overshoot for material geometry. */
+    /** Unclamped spring progress for smooth overshoot. */
     val compactProgress: State<Float> = object : State<Float> {
         override val value: Float get() = compactAnimation.value
     }
@@ -138,9 +138,9 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
 
     private var enabled = true
     private var viewportProvider: () -> DockViewportMetrics? = { null }
-    private var minimizeDeltaPx = 24f
-    private var expandDeltaPx = 18f
-    private var minMinimizeOffsetPx = 24f
+    private var minimizeDeltaPx = 22f
+    private var expandDeltaPx = 16f
+    private var minMinimizeOffsetPx = 20f
     private var expandTopOffsetPx = 12f
 
     private var downAccumPx = 0f
@@ -287,11 +287,11 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
     }
 
     companion object {
-        private const val MINIMIZE_DELTA_DP = 24f
-        private const val MINIMIZE_MIN_OFFSET_DP = 24f
-        private const val EXPAND_DELTA_DP = 18f
+        private const val MINIMIZE_DELTA_DP = 22f
+        private const val MINIMIZE_MIN_OFFSET_DP = 20f
+        private const val EXPAND_DELTA_DP = 16f
         private const val EXPAND_TOP_OFFSET_DP = 12f
-        private const val COOLDOWN_NANOS = 120_000_000L
+        private const val COOLDOWN_NANOS = 90_000_000L
 
         val Saver: Saver<DockScrollCompactState, Boolean> = Saver(
             save = { it.compactTarget },
@@ -334,7 +334,6 @@ fun rememberDockScrollCompactState(
             previousActive = isActive
         }
     }
-    // Match Glasmio's native 0.8 damping / 0.3 s response compact spring.
     state.compactAnimation = animateFloatAsState(
         targetValue = if (state.compactTarget) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else NAV_COMPACT_SPRING,
@@ -365,7 +364,7 @@ data class MiniPlayerDisplayState(
 }
 
 /**
- * Vector glyph identifiers for dock media controls that are rendered directly via Canvas
+ * Vector glyph identifiers for dock media controls rendered directly via Canvas
  * without depending on optional `SfSymbol` enum entries.
  */
 enum class DockControlGlyph {
@@ -396,11 +395,11 @@ private const val EXPANDED_MINI_HEIGHT_DP = 56f
 private const val MINIMIZED_HEIGHT_DP = 48f
 private const val NARROW_SCREEN_WIDTH_DP = 340f
 
-// Glasmio native compact spring: dampingRatio = 0.8, response = 0.3s -> k = (2*pi / 0.3)^2 ~= 438.65f
+// Lighter, faster spring (response ~0.225s) so compact/expand feels crisp and immediate.
 private val NAV_COMPACT_SPRING = spring<Float>(
-    dampingRatio = 0.8f,
-    stiffness = 438.65f,
-    visibilityThreshold = 0.001f,
+    dampingRatio = 0.86f,
+    stiffness = 780f,
+    visibilityThreshold = 0.002f,
 )
 
 private val VISIBLE_DOCK_TABS: List<GlassTab> = listOf(
@@ -439,10 +438,7 @@ private fun buildDockTabItems(showLabels: Boolean): List<GlasmioTabItem<GlassTab
     }
 
 /**
- * Foreground-only tokens for non-glass dock chrome (text, progress arc, art placeholder).
- * All glass faces, rims, refraction and shadows come exclusively from Glasmio native
- * `GlassSurface` / `GlasmioNavigationBar`.
- * Icon ink uses `strictIconInk(isDark)` from `LiquidumGlassButton.kt`.
+ * Foreground-only tokens for non-glass dock chrome (text, progress arc, art shadows).
  */
 private data class DockForegroundPalette(
     val iconInk: Color,
@@ -484,9 +480,280 @@ private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
 
 private fun lerpF(start: Float, stop: Float, t: Float): Float = start + (stop - start) * t
 
+private fun tabLabel(tab: GlassTab): String = when (tab) {
+    GlassTab.HOME -> "Home"
+    GlassTab.SONGS -> "Songs"
+    GlassTab.PLAYLISTS -> "Playlists"
+    GlassTab.FAVORITES -> "Favorites"
+    GlassTab.ARTISTS -> "Artists"
+    GlassTab.ALBUMS -> "Albums"
+}
+
 /**
- * Renders crisp SF-proportioned dock control glyphs for `SfSymbol` without relying on
- * an internal font codepoint property.
+ * Restored animated mesh gradient for coverless songs in the mini-player circle,
+ * matching the soft cool-periwinkle / warm-peach / rose aesthetic used in track rows.
+ */
+@Composable
+private fun CoverlessGradientArt(
+    phase: Float,
+    brightness: Float,
+    bassLift: Float,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val p = phase
+    val glow = brightness.coerceIn(0.85f, 1.55f)
+    val lift = bassLift.coerceIn(0f, 1f)
+    val scale = 1f + lift * 0.06f
+
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
+    ) {
+        val w = size.width
+        val h = size.height
+        val r = size.minDimension
+
+        // Base diagonal gradient (cool slate-blue -> warm blush/peach -> soft dusty sand)
+        val baseColors = if (isDark) {
+            listOf(
+                Color(0xFF475778),
+                Color(0xFF9F6B64),
+                Color(0xFF6B5C77),
+            )
+        } else {
+            listOf(
+                Color(0xFF6C85A8),
+                Color(0xFFD99782),
+                Color(0xFFE7BFA8),
+            )
+        }
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = baseColors,
+                start = Offset(0f, 0f),
+                end = Offset(w, h),
+            ),
+        )
+
+        // Orbiting warm peach highlight driven by haloPhase
+        val warmCx = w * (0.58f + 0.22f * cos(p).toFloat())
+        val warmCy = h * (0.42f + 0.22f * sin(p * 0.85f).toFloat())
+        val warmAlpha = (0.72f * (glow / 1.25f)).coerceIn(0.35f, 0.90f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    (if (isDark) Color(0xFFE39B7E) else Color(0xFFF3B796)).copy(alpha = warmAlpha),
+                    Color.Transparent,
+                ),
+                center = Offset(warmCx, warmCy),
+                radius = r * (0.85f + lift * 0.14f),
+            ),
+            center = Offset(warmCx, warmCy),
+            radius = r * (0.85f + lift * 0.14f),
+        )
+
+        // Counter-orbiting cool periwinkle pool for depth
+        val coolCx = w * (0.28f + 0.18f * cos(p + PI.toFloat() * 0.9f).toFloat())
+        val coolCy = h * (0.64f + 0.18f * sin(p * 1.1f + 1.2f).toFloat())
+        val coolAlpha = (0.58f + lift * 0.12f).coerceIn(0.35f, 0.78f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    (if (isDark) Color(0xFF6B85B8) else Color(0xFF7B98BF)).copy(alpha = coolAlpha),
+                    Color.Transparent,
+                ),
+                center = Offset(coolCx, coolCy),
+                radius = r * 0.78f,
+            ),
+            center = Offset(coolCx, coolCy),
+            radius = r * 0.78f,
+        )
+
+        // Soft upper specular sheen
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isDark) 0.14f else 0.24f),
+                    Color.Transparent,
+                ),
+                center = Offset(w * 0.34f, h * 0.24f),
+                radius = r * 0.62f,
+            ),
+            center = Offset(w * 0.34f, h * 0.24f),
+            radius = r * 0.62f,
+        )
+    }
+}
+
+/**
+ * Single crisp tab icon used exclusively in the compact left circle so other tab icons
+ * can never overlap or bleed through during or after the morph.
+ */
+@Composable
+private fun GlasmioTabGlyph(
+    tab: GlassTab,
+    size: Dp,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.minDimension
+        val cx = this.size.width * 0.5f
+        val cy = this.size.height * 0.5f
+        val strokeW = s * 0.088f
+
+        when (tab) {
+            GlassTab.HOME -> {
+                val house = Path().apply {
+                    moveTo(cx, cy - s * 0.36f)
+                    lineTo(cx + s * 0.38f, cy - s * 0.04f)
+                    lineTo(cx + s * 0.28f, cy - s * 0.04f)
+                    lineTo(cx + s * 0.28f, cy + s * 0.33f)
+                    lineTo(cx + s * 0.09f, cy + s * 0.33f)
+                    lineTo(cx + s * 0.09f, cy + s * 0.11f)
+                    lineTo(cx - s * 0.09f, cy + s * 0.11f)
+                    lineTo(cx - s * 0.09f, cy + s * 0.33f)
+                    lineTo(cx - s * 0.28f, cy + s * 0.33f)
+                    lineTo(cx - s * 0.28f, cy - s * 0.04f)
+                    lineTo(cx - s * 0.38f, cy - s * 0.04f)
+                    close()
+                }
+                drawPath(
+                    path = house,
+                    color = tint,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+
+            GlassTab.SONGS -> {
+                val stemX = cx + s * 0.08f
+                val headCx = cx - s * 0.07f
+                val headCy = cy + s * 0.21f
+                drawOval(
+                    color = tint,
+                    topLeft = Offset(headCx - s * 0.16f, headCy - s * 0.115f),
+                    size = Size(s * 0.31f, s * 0.23f),
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(stemX, headCy - s * 0.03f),
+                    end = Offset(stemX, cy - s * 0.33f),
+                    strokeWidth = strokeW * 1.1f,
+                    cap = StrokeCap.Round,
+                )
+                val flag = Path().apply {
+                    moveTo(stemX, cy - s * 0.33f)
+                    quadraticTo(
+                        stemX + s * 0.26f,
+                        cy - s * 0.24f,
+                        stemX + s * 0.22f,
+                        cy - s * 0.06f,
+                    )
+                }
+                drawPath(
+                    path = flag,
+                    color = tint,
+                    style = Stroke(width = strokeW * 1.05f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+
+            GlassTab.PLAYLISTS -> {
+                val lineLeft = cx - s * 0.34f
+                val lineRight = cx + s * 0.02f
+                drawLine(
+                    color = tint,
+                    start = Offset(lineLeft, cy - s * 0.22f),
+                    end = Offset(lineRight + s * 0.08f, cy - s * 0.22f),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(lineLeft, cy),
+                    end = Offset(lineRight, cy),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(lineLeft, cy + s * 0.22f),
+                    end = Offset(lineRight - s * 0.06f, cy + s * 0.22f),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round,
+                )
+                val stemX = cx + s * 0.27f
+                drawCircle(
+                    color = tint,
+                    radius = s * 0.105f,
+                    center = Offset(stemX - s * 0.08f, cy + s * 0.22f),
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(stemX, cy + s * 0.22f),
+                    end = Offset(stemX, cy - s * 0.22f),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(stemX, cy - s * 0.22f),
+                    end = Offset(stemX + s * 0.14f, cy - s * 0.16f),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            GlassTab.FAVORITES -> {
+                val heart = Path().apply {
+                    moveTo(cx, cy + s * 0.34f)
+                    cubicTo(
+                        cx - s * 0.42f, cy + s * 0.06f,
+                        cx - s * 0.46f, cy - s * 0.31f,
+                        cx - s * 0.19f, cy - s * 0.32f,
+                    )
+                    cubicTo(
+                        cx - s * 0.07f, cy - s * 0.33f,
+                        cx, cy - s * 0.22f,
+                        cx, cy - s * 0.16f,
+                    )
+                    cubicTo(
+                        cx, cy - s * 0.22f,
+                        cx + s * 0.07f, cy - s * 0.33f,
+                        cx + s * 0.19f, cy - s * 0.32f,
+                    )
+                    cubicTo(
+                        cx + s * 0.46f, cy - s * 0.31f,
+                        cx + s * 0.42f, cy + s * 0.06f,
+                        cx, cy + s * 0.34f,
+                    )
+                    close()
+                }
+                drawPath(
+                    path = heart,
+                    color = tint,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+
+            GlassTab.ARTISTS,
+            GlassTab.ALBUMS,
+            -> {
+                drawCircle(
+                    color = tint,
+                    radius = s * 0.32f,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = strokeW),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Renders crisp SF-proportioned dock control glyphs for `SfSymbol`.
  */
 @Composable
 private fun GlasmioNativeSymbol(
@@ -758,7 +1025,6 @@ fun FloatingGlassDock(
         activeCompactState?.onTabSwitched()
     }
 
-    // Preserve spring overshoot for GlasmioNavigationBar's native material geometry.
     val providedCompactState = compactProgress?.let { rememberUpdatedState(it) }
     val resolvedCompactState: State<Float> =
         compactProgressState ?: providedCompactState ?: activeCompactState?.compactProgress
@@ -766,22 +1032,27 @@ fun FloatingGlassDock(
     val zeroCompactState = remember { mutableFloatStateOf(0f) }
     val zeroHintState = remember { mutableFloatStateOf(0f) }
 
-    val barCompactState: State<Float> = if (hasActiveTrack) resolvedCompactState else zeroCompactState
+    val effectiveCompactState: State<Float> = if (hasActiveTrack) resolvedCompactState else zeroCompactState
     val resolvedScrollHint: State<Float> =
         scrollHintProgress ?: activeCompactState?.scrollHintProgress ?: zeroHintState
 
-    // Local linear clamping only for sibling layout interpolation.
-    val morphProgress = barCompactState.value.coerceIn(0f, 1f)
+    val morphProgress = effectiveCompactState.value.coerceIn(0f, 1f)
 
     val expandAction: () -> Unit = {
         onExpandOverride?.invoke() ?: activeCompactState?.expand()
     }
+    val currentExpandAction by rememberUpdatedState(expandAction)
     val currentSettingsCallback by rememberUpdatedState<() -> Unit> {
         (onMenuClick ?: GlassDockChromeBridge.onMenuClick)?.invoke()
     }
     val currentOpenNowPlaying by rememberUpdatedState(onOpenNowPlaying)
 
-    // Interactive press-light renderers from LiquidumGlassButton.kt (draw nothing at rest).
+    // Interactive press-light renderers (draw nothing at rest).
+    val compactHaloRenderer = remember { CapsulePressHaloRenderer() }
+    val compactLightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    var compactLightPos by remember { mutableStateOf(Offset.Zero) }
+    var compactLightDrag by remember { mutableFloatStateOf(0f) }
+
     val gearHaloRenderer = remember { CapsulePressHaloRenderer() }
     val gearLightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
     var gearLightPos by remember { mutableStateOf(Offset.Zero) }
@@ -792,7 +1063,7 @@ fun FloatingGlassDock(
     var miniLightPos by remember { mutableStateOf(Offset.Zero) }
     var miniLightDrag by remember { mutableFloatStateOf(0f) }
 
-    // Track the real measured height of GlasmioNavigationBar so the mini player never overlaps it.
+    // Track real measured height of GlasmioNavigationBar so mini player never overlaps it.
     var measuredBarHeightDp by remember { mutableFloatStateOf(navBarStyle.surfaceHeight.value) }
     val barExpandedHeightDp = max(navBarStyle.surfaceHeight.value, measuredBarHeightDp)
     val expandedTotalHeightDp = EXPANDED_MINI_HEIGHT_DP + EXPANDED_GAP_V_DP + barExpandedHeightDp
@@ -802,10 +1073,16 @@ fun FloatingGlassDock(
         onBottomInsetDpChanged(dockHeightDp + bottomSafeInsetDp + LIST_CLEARANCE_PADDING_DP)
     }
 
-    val shrinkP = (morphProgress / 0.45f).coerceIn(0f, 1f)
-    val dropP = ((morphProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+    // Smooth overlapping curves (lighter & faster than the previous split 0.45 / 0.55 delay).
+    val shrinkP = (morphProgress / 0.65f).coerceIn(0f, 1f)
+    val dropP = ((morphProgress - 0.12f) / 0.88f).coerceIn(0f, 1f)
 
-    // Doc contract: outer margins OUTSIDE glasmioNavigationScrollHint, bottom inset AFTER it.
+    // Crossfade expanded tab bar out quickly while compact left circle fades in—zero icon overlap.
+    val navBarAlpha = (1f - morphProgress * 2.4f).coerceIn(0f, 1f)
+    val navBarScale = lerpF(1f, 0.72f, (morphProgress / 0.5f).coerceIn(0f, 1f))
+    val compactCircleAlpha = ((morphProgress - 0.08f) / 0.34f).coerceIn(0f, 1f)
+    val compactCircleScale = lerpF(0.86f, 1f, compactCircleAlpha)
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -823,18 +1100,19 @@ fun FloatingGlassDock(
             barExpandedHeightDp
         }
 
-        val compactSizeDp = MINIMIZED_HEIGHT_DP.dp
-        val gearSizeDp = if (hasActiveTrack) {
+        val compactSizeDp = if (hasActiveTrack) {
             lerpF(barExpandedHeightDp, MINIMIZED_HEIGHT_DP, morphProgress)
         } else {
             barExpandedHeightDp
         }
+        val gearSizeDp = compactSizeDp
         val expandedBarWidthDp = (totalWidthDp - barExpandedHeightDp - EXPANDED_GAP_H_DP)
             .coerceAtLeast(192f)
 
         val compactVerticalCenterOffsetDp =
             ((barExpandedHeightDp - MINIMIZED_HEIGHT_DP) * 0.5f).coerceAtLeast(0f) * morphProgress
 
+        val compactCircleTopDp = containerHeightDp - compactSizeDp - compactVerticalCenterOffsetDp
         val gearLeftDp = totalWidthDp - gearSizeDp
         val gearTopDp = containerHeightDp - gearSizeDp - compactVerticalCenterOffsetDp
 
@@ -850,7 +1128,7 @@ fun FloatingGlassDock(
             dropP,
         )
 
-        val artistAlpha = (1f - morphProgress * 1.45f).coerceIn(0f, 1f)
+        val artistAlpha = (1f - morphProgress * 1.6f).coerceIn(0f, 1f)
         val showNextButton = !isNarrowScreen || morphProgress < 0.5f
 
         Box(
@@ -858,49 +1136,152 @@ fun FloatingGlassDock(
                 .fillMaxWidth()
                 .height(containerHeightDp.dp),
         ) {
-            // Native Glasmio tab bar (selection lens + material + symbols all owned by Glasmio).
-            // compactItem = null preserves the real selected tab state through compact/expand transitions.
-            val navBarModifier = Modifier
-                .align(Alignment.BottomStart)
-                .width(expandedBarWidthDp.dp)
-                .onSizeChanged { size ->
-                    if (morphProgress < 0.05f && size.height > 0) {
-                        val hDp = size.height / pxPerDp
-                        if (hDp > 1f) {
-                            measuredBarHeightDp = hDp
+            // 1) Native Glasmio tab bar (kept un-squished with zeroCompactState so tabs NEVER overlap).
+            //    Skips composition when settled in compact mode to keep scrolling light.
+            if (navBarAlpha > 0.01f) {
+                val navBarModifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .width(expandedBarWidthDp.dp)
+                    .onSizeChanged { size ->
+                        if (morphProgress < 0.05f && size.height > 0) {
+                            val hDp = size.height / pxPerDp
+                            if (hDp > 1f) {
+                                measuredBarHeightDp = hDp
+                            }
                         }
                     }
+                    .graphicsLayer {
+                        alpha = navBarAlpha
+                        if (!reduceMotion) {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            scaleX = navBarScale
+                            scaleY = navBarScale
+                        }
+                    }
+                if (backdrop != null) {
+                    GlasmioNavigationBar(
+                        items = effectiveTabItems,
+                        selectedKey = selectedTab,
+                        onSelected = onTabSelected,
+                        onReselect = null,
+                        onExpand = expandAction,
+                        compactProgress = zeroCompactState,
+                        compactSize = MINIMIZED_HEIGHT_DP.dp,
+                        modifier = navBarModifier,
+                        backdrop = backdrop,
+                        compactItem = null,
+                        style = navBarStyle,
+                    )
+                } else {
+                    GlasmioNavigationBar(
+                        items = effectiveTabItems,
+                        selectedKey = selectedTab,
+                        onSelected = onTabSelected,
+                        onReselect = null,
+                        onExpand = expandAction,
+                        compactProgress = zeroCompactState,
+                        compactSize = MINIMIZED_HEIGHT_DP.dp,
+                        modifier = navBarModifier,
+                        compactItem = null,
+                        style = navBarStyle,
+                    )
                 }
-            if (backdrop != null) {
-                GlasmioNavigationBar(
-                    items = effectiveTabItems,
-                    selectedKey = selectedTab,
-                    onSelected = onTabSelected,
-                    onReselect = null,
-                    onExpand = expandAction,
-                    compactProgress = barCompactState,
-                    compactSize = compactSizeDp,
-                    modifier = navBarModifier,
-                    backdrop = backdrop,
-                    compactItem = null,
-                    style = navBarStyle,
-                )
-            } else {
-                GlasmioNavigationBar(
-                    items = effectiveTabItems,
-                    selectedKey = selectedTab,
-                    onSelected = onTabSelected,
-                    onReselect = null,
-                    onExpand = expandAction,
-                    compactProgress = barCompactState,
-                    compactSize = compactSizeDp,
-                    modifier = navBarModifier,
-                    compactItem = null,
-                    style = navBarStyle,
-                )
             }
 
-            // Native Glasmio glass Settings button + press-light shader + SfSymbol icon.
+            // 2) Compact left glass circle showing ONLY the current page icon (zero overlap).
+            if (hasActiveTrack && compactCircleAlpha > 0.01f) {
+                val pressScale = 1f + 0.04f * compactLightProgress.value
+                val activeLabel = tabLabel(selectedTab)
+                DockGlassSurface(
+                    shape = CircleShape,
+                    backdrop = backdrop,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = 0,
+                                y = (compactCircleTopDp * pxPerDp).roundToInt(),
+                            )
+                        }
+                        .size(compactSizeDp.dp)
+                        .graphicsLayer {
+                            alpha = compactCircleAlpha
+                            val s = if (reduceMotion) 1f else compactCircleScale * pressScale
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Expand tabs ($activeLabel)"
+                            onClick(label = "Expand tabs") {
+                                currentExpandAction()
+                                true
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val downPos = down.position
+                                compactLightPos = downPos
+                                compactLightDrag = 0f
+                                pressScope.launch {
+                                    if (currentReduceMotion) compactLightProgress.snapTo(1f)
+                                    else compactLightProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                }
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        pressScope.launch {
+                                            if (currentReduceMotion) compactLightProgress.snapTo(0f)
+                                            else compactLightProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                            if (compactLightProgress.value <= 0.001f) compactLightDrag = 0f
+                                        }
+                                        val hit = change != null &&
+                                            change.position.x in -12f..(size.width + 12f) &&
+                                            change.position.y in -12f..(size.height + 12f)
+                                        if (hit && change.changedToUp()) {
+                                            currentExpandAction()
+                                        }
+                                        break
+                                    } else {
+                                        compactLightPos = change.position
+                                        val drag = change.position - downPos
+                                        compactLightDrag = hypot(drag.x, drag.y)
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                val p = compactLightProgress.value.coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    compactHaloRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.minDimension * 0.5f,
+                                        position = compactLightPos,
+                                        dragDistancePx = compactLightDrag,
+                                        isDark = isDark,
+                                        progress = p,
+                                        haloOnly = false,
+                                        densityPx = pxPerDp,
+                                    )
+                                }
+                            },
+                    ) {
+                        GlasmioTabGlyph(
+                            tab = selectedTab,
+                            size = 21.dp,
+                            tint = palette.accent,
+                        )
+                    }
+                }
+            }
+
+            // 3) Native Glasmio glass Settings button + press-light halo + gear glyph.
             val gearScale = 1f + 0.04f * gearLightProgress.value
             DockGlassSurface(
                 shape = CircleShape,
@@ -989,11 +1370,10 @@ fun FloatingGlassDock(
                 }
             }
 
-            // Native Glasmio glass Mini-Player capsule (matches tab bar glass, clean above bar, compacts on scroll).
+            // 4) Native Glasmio glass Mini-Player capsule (circular cover + restored coverless gradient).
             val activeSong = miniPlayer.song
             if (hasActiveTrack && activeSong != null) {
                 val coverSizeDp = lerpF(40f, 32f, morphProgress)
-                val coverRadiusDp = lerpF(10f, 8f, morphProgress)
                 val titleSizeSp = lerpF(14f, 13f, morphProgress)
                 val playHitDp = lerpF(40f, 36f, morphProgress)
                 val playIconDp = lerpF(19f, 17f, morphProgress)
@@ -1078,24 +1458,32 @@ fun FloatingGlassDock(
                             }
                             .padding(start = miniStartPadDp.dp, end = miniEndPadDp.dp),
                     ) {
+                        // Circular album art with restored animated gradient when coverless.
                         Box(
                             modifier = Modifier
                                 .size(coverSizeDp.dp)
                                 .shadow(
                                     elevation = 3.dp,
-                                    shape = RoundedCornerShape(coverRadiusDp.dp),
+                                    shape = CircleShape,
                                     clip = false,
                                     ambientColor = palette.artShadowAmbient,
                                     spotColor = palette.artShadowSpot,
                                 )
-                                .clip(RoundedCornerShape(coverRadiusDp.dp))
-                                .background(palette.artPlaceholder),
+                                .clip(CircleShape),
                         ) {
                             if (coverBitmap != null) {
                                 Image(
                                     bitmap = coverBitmap,
                                     contentDescription = activeSong.album,
                                     contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                CoverlessGradientArt(
+                                    phase = miniPlayer.haloPhase,
+                                    brightness = miniPlayer.haloBrightness,
+                                    bassLift = miniPlayer.haloBassLift,
+                                    isDark = isDark,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
