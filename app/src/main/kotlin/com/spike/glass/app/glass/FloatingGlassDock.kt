@@ -1021,14 +1021,14 @@ private fun DockGlassSurface(
             shape = shape,
             backdrop = backdrop,
             modifier = modifier,
-            content = smokyContent,
+            content = { smokyContent() },
         )
     } else {
         GlassSurface(
             material = NavigationGlassMaterial.RegularSmall,
             shape = shape,
             modifier = modifier,
-            content = smokyContent,
+            content = { smokyContent() },
         )
     }
 }
