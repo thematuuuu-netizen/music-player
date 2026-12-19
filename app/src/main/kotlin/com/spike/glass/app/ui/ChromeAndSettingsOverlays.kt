@@ -2618,3 +2618,238 @@ fun ChangeCoverSheet(
             }
         }
     }
+
+
+@Composable
+fun AddToPlaylistModal(
+    song: Song,
+    playlists: List<UserPlaylist>,
+    tokens: AppColorTokens,
+    onAddToPlaylist: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onDismiss),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(DesignTokens.SPACE_MD_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_MD_DP.dp),
+        ) {
+            BasicText(
+                text = "Add \"${song.title}\" to Playlist",
+                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+            playlists.forEach { pl ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                        .clickable {
+                            onAddToPlaylist(pl.id)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    BasicText(
+                        text = pl.name,
+                        style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    BasicText(
+                        text = "${pl.songIds.size} tracks",
+                        style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun AddTracksToPlaylistModal(
+    playlist: UserPlaylist,
+    allSongs: List<Song>,
+    coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String> = emptyMap(),
+    artistOverrides: Map<Int, String> = emptyMap(),
+    tokens: AppColorTokens,
+    onAddSong: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val accent = Color(tokens.accentArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onDismiss),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxSize(0.75f)
+                .navigationBarsPadding()
+                .padding(DesignTokens.SPACE_MD_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_MD_DP.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                BasicText(
+                    text = "Add Tracks to ${playlist.name}",
+                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                    modifier = Modifier.weight(1f),
+                )
+                PrimaryActionPill(
+                    label = "Done",
+                    container = Color(tokens.surfaceArgb),
+                    contentColor = accent,
+                    onClick = onDismiss,
+                )
+            }
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(allSongs, key = { "add_pick_${it.id}" }) { song ->
+                    val already = song.id in playlist.songIds
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                            .clickable(enabled = !already) { onAddSong(song.id) }
+                            .padding(vertical = 6.dp),
+                    ) {
+                        val covSrc = CoverLoader.resolvedCoverSource(song, coverOverrides)
+                        SongArtworkBox(
+                            songId = song.id,
+                            coverIndex = covSrc.coverIndex,
+                            coverSource = covSrc,
+                            size = 44.dp,
+                            cornerRadius = 8.dp,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            BasicText(
+                                text = CoverLoader.resolvedTitle(song, titleOverrides),
+                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 14.sp),
+                            )
+                            BasicText(
+                                text = CoverLoader.resolvedArtist(song, artistOverrides),
+                                style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
+                            )
+                        }
+                        BasicText(
+                            text = if (already) "Added" else "+ Add",
+                            style = TextStyle(
+                                fontFamily = font,
+                                color = if (already) textSecondary else accent,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun AudioPermissionRationaleModal(
+    tokens: AppColorTokens,
+    onContinue: () -> Unit,
+    onNotNow: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val accent = Color(tokens.accentArgb)
+    val onAccent = Color(tokens.onAccentArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onNotNow),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DesignTokens.SPACE_LG_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_LG_DP.dp),
+        ) {
+            BasicText(
+                text = "Access your local music",
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+            BasicText(
+                text = "Spike Music scans audio files stored on your phone using Android MediaStore so you can browse and play your local songs, albums, and artists with live EQ, pitch, and speed controls.",
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textSecondary,
+                    fontSize = 14.sp,
+                ),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_MD_DP.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                PrimaryActionPill(
+                    label = "Not Now",
+                    container = Color(tokens.surfaceArgb),
+                    contentColor = textPrimary,
+                    onClick = onNotNow,
+                )
+                PrimaryActionPill(
+                    label = "Allow Audio Access",
+                    container = accent,
+                    contentColor = onAccent,
+                    onClick = onContinue,
+                )
+            }
+        }
+    }
+}
