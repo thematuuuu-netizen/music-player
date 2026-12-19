@@ -2456,3 +2456,427 @@ private fun applyUnifiedSearchGlass(
     }
     markGlassViewPassThrough(view)
 }
+
+@Composable
+fun SongMoreActionsSheet(
+    song: Song,
+    isFavorite: Boolean,
+    tokens: AppColorTokens,
+    onPlayNow: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onChangeCover: () -> Unit,
+    onShare: () -> Unit,
+    onGoToAlbum: () -> Unit,
+    onGoToArtist: () -> Unit,
+    onOpenAudioSettings: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onDismiss),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(DesignTokens.SPACE_MD_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_MD_DP.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            BasicText(
+                text = song.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+            )
+            BasicText(
+                text = "${song.artist} • ${song.album}",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+
+            val rows = buildList {
+                add("Play Now" to onPlayNow)
+                add("Play Next" to onPlayNext)
+                add("Add to Queue" to onAddToQueue)
+                add((if (isFavorite) "Remove from Favorites" else "Add to Favorites") to onToggleFavorite)
+                add("Add to Playlist..." to onAddToPlaylist)
+                add("Change Cover Artwork..." to onChangeCover)
+                add("Share Track" to onShare)
+                if (onOpenAudioSettings != null) {
+                    add("Audio EQ, Pitch & Speed..." to onOpenAudioSettings)
+                }
+                add("Go to Album" to onGoToAlbum)
+                add("Go to Artist" to onGoToArtist)
+            }
+            rows.forEach { (label, action) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                        .clip(RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
+                        .clickable {
+                            action()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    BasicText(
+                        text = label,
+                        style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChangeCoverSheet(
+    song: Song,
+    currentCoverIndex: Int?,
+    tokens: AppColorTokens,
+    onSelectCover: (Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val accent = Color(tokens.accentArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onDismiss),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(DesignTokens.SPACE_MD_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_MD_DP.dp),
+        ) {
+            BasicText(
+                text = "Change Cover — ${song.title}",
+                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_MD_DP.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                (0 until COVER_COUNT).forEach { idx ->
+                    val sel = currentCoverIndex == idx
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
+                            .border(if (sel) 2.dp else 1.dp, if (sel) accent else divider, RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
+                            .clickable {
+                                onSelectCover(idx)
+                                onDismiss()
+                            }
+                            .padding(6.dp),
+                    ) {
+                        SongArtworkBox(
+                            songId = song.id,
+                            coverIndex = idx,
+                            size = 72.dp,
+                            cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        BasicText(
+                            text = "Cover ${idx + 1}",
+                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 12.sp),
+                        )
+                    }
+                }
+                val isHalo = currentCoverIndex == null
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
+                        .border(if (isHalo) 2.dp else 1.dp, if (isHalo) accent else divider, RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
+                        .clickable {
+                            onSelectCover(null)
+                            onDismiss()
+                        }
+                        .padding(6.dp),
+                ) {
+                    SongArtworkBox(
+                        songId = song.id,
+                        coverIndex = null,
+                        size = 72.dp,
+                        cornerRadius = DesignTokens.RADIUS_SM_DP.dp,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    BasicText(
+                        text = "Halo Only",
+                        style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 12.sp),
+                    )
+                }
+            }
+        }
+    }
+
+}
+
+@Composable
+fun AddToPlaylistModal(
+    song: Song,
+    playlists: List<UserPlaylist>,
+    tokens: AppColorTokens,
+    onAddToPlaylist: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onDismiss),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(DesignTokens.SPACE_MD_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_MD_DP.dp),
+        ) {
+            BasicText(
+                text = "Add \"${song.title}\" to Playlist",
+                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+            playlists.forEach { pl ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                        .clickable {
+                            onAddToPlaylist(pl.id)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    BasicText(
+                        text = pl.name,
+                        style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    BasicText(
+                        text = "${pl.songIds.size} tracks",
+                        style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun AddTracksToPlaylistModal(
+    playlist: UserPlaylist,
+    allSongs: List<Song>,
+    coverOverrides: Map<Int, Int>,
+    titleOverrides: Map<Int, String> = emptyMap(),
+    artistOverrides: Map<Int, String> = emptyMap(),
+    tokens: AppColorTokens,
+    onAddSong: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val accent = Color(tokens.accentArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onDismiss),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxSize(0.75f)
+                .navigationBarsPadding()
+                .padding(DesignTokens.SPACE_MD_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_MD_DP.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                BasicText(
+                    text = "Add Tracks to ${playlist.name}",
+                    style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                    modifier = Modifier.weight(1f),
+                )
+                PrimaryActionPill(
+                    label = "Done",
+                    container = Color(tokens.surfaceArgb),
+                    contentColor = accent,
+                    onClick = onDismiss,
+                )
+            }
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(allSongs, key = { "add_pick_${it.id}" }) { song ->
+                    val already = song.id in playlist.songIds
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                            .clickable(enabled = !already) { onAddSong(song.id) }
+                            .padding(vertical = 6.dp),
+                    ) {
+                        val covSrc = CoverLoader.resolvedCoverSource(song, coverOverrides)
+                        SongArtworkBox(
+                            songId = song.id,
+                            coverIndex = covSrc.coverIndex,
+                            coverSource = covSrc,
+                            size = 44.dp,
+                            cornerRadius = 8.dp,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            BasicText(
+                                text = CoverLoader.resolvedTitle(song, titleOverrides),
+                                style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 14.sp),
+                            )
+                            BasicText(
+                                text = CoverLoader.resolvedArtist(song, artistOverrides),
+                                style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 12.sp),
+                            )
+                        }
+                        BasicText(
+                            text = if (already) "Added" else "+ Add",
+                            style = TextStyle(
+                                fontFamily = font,
+                                color = if (already) textSecondary else accent,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun AudioPermissionRationaleModal(
+    tokens: AppColorTokens,
+    onContinue: () -> Unit,
+    onNotNow: () -> Unit,
+) {
+    val font = LocalAppFontFamily.current
+    val surface = Color(tokens.surfaceElevatedArgb)
+    val textPrimary = Color(tokens.textPrimaryArgb)
+    val textSecondary = Color(tokens.textSecondaryArgb)
+    val accent = Color(tokens.accentArgb)
+    val onAccent = Color(tokens.onAccentArgb)
+    val divider = Color(tokens.dividerArgb)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(ArtworkScrimTokens.MODAL_DIM_ARGB))
+            .clickable(onClick = onNotNow),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DesignTokens.SPACE_LG_DP.dp)
+                .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .background(surface)
+                .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
+                .clickable(enabled = false) {}
+                .padding(DesignTokens.SPACE_LG_DP.dp),
+        ) {
+            BasicText(
+                text = "Access your local music",
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
+            BasicText(
+                text = "Spike Music scans audio files stored on your phone using Android MediaStore so you can browse and play your local songs, albums, and artists with live EQ, pitch, and speed controls.",
+                style = TextStyle(
+                    fontFamily = font,
+                    color = textSecondary,
+                    fontSize = 14.sp,
+                ),
+            )
+            Spacer(modifier = Modifier.height(DesignTokens.SPACE_MD_DP.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                PrimaryActionPill(
+                    label = "Not Now",
+                    container = Color(tokens.surfaceArgb),
+                    contentColor = textPrimary,
+                    onClick = onNotNow,
+                )
+                PrimaryActionPill(
+                    label = "Allow Audio Access",
+                    container = accent,
+                    contentColor = onAccent,
+                    onClick = onContinue,
+                )
+            }
+        }
+    }
+}
