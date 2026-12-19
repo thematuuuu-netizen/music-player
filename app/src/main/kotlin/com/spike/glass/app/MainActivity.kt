@@ -96,6 +96,7 @@ import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -253,24 +254,12 @@ class MainActivity : ComponentActivity() {
             clipToPadding = false
         }
 
-        val backdropContentView = ComposeView(this).apply { id = View.generateViewId() }
-        val glassOverlayView = ComposeView(this).apply { id = View.generateViewId() }
-        val modalOverlayView = ComposeView(this).apply { id = View.generateViewId() }
-
-        // Strictly ordered 3-layer sibling hierarchy:
-        // Child 0: backdropContentView (opaque library/search/NowPlaying backdrop; 0 glass views)
-        // Child 1: glassOverlayView (QWEA0 glass buttons & capsules with backdropSource = backdropContentView)
-        // Child 2: modalOverlayView (drawers, action sheets, audio/lyrics/tag modals)
+        // Single Compose host using GlasmioBackdropHost so sampledContent records the page
+        // backdrop and overlayContent draws glass chrome and modals above it with the shared
+        // LayerBackdrop provided via LocalGlassBackdrop and LocalBlurBackdrop.
+        val hostComposeView = ComposeView(this).apply { id = View.generateViewId() }
         rootFrame.addView(
-            backdropContentView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-        )
-        rootFrame.addView(
-            glassOverlayView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-        )
-        rootFrame.addView(
-            modalOverlayView,
+            hostComposeView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
@@ -299,14 +288,14 @@ class MainActivity : ComponentActivity() {
             context = this,
         ).apply { onPlaybackRequested = ::requestNotificationPermission }
 
+        // Do not point backdropView at hostComposeView (which contains glass overlayContent),
+        // to avoid a self-recording feedback loop; GlasmioBackdropHost owns the sampled backdrop.
         val backdropState = GlassBackdropState(
             shaderHost = HardwareShaderHost(),
             frameVersion = mutableIntStateOf(0),
             sceneDrawTick = mutableIntStateOf(0),
             hostView = rootFrame,
-        ).apply {
-            backdropView = backdropContentView
-        }
+        )
 
         val state = MusicPlayerAppState(
             prefsStore = prefsStore,
@@ -411,22 +400,25 @@ class MainActivity : ComponentActivity() {
 
         setContentView(rootFrame)
 
-        backdropContentView.setContent {
-            BackdropCoordinatorAndContent(
-                state = state,
-                onSystemBarsTheme = { dark -> applySystemBarsTheme(dark) },
-                onGrantAudioPermission = requestPermissionFromBanner,
-            )
-        }
-
-        glassOverlayView.setContent {
-            GlassChromeLayer(state = state)
-        }
-
-        modalOverlayView.setContent {
-            ModalOverlayLayer(
-                state = state,
-                onGrantAudioPermission = requestPermissionFromBanner,
+        hostComposeView.setContent {
+            GlasmioBackdropHost(
+                modifier = Modifier.fillMaxSize(),
+                sampledContent = {
+                    BackdropCoordinatorAndContent(
+                        state = state,
+                        onSystemBarsTheme = { dark -> applySystemBarsTheme(dark) },
+                        onGrantAudioPermission = requestPermissionFromBanner,
+                    )
+                },
+                overlayContent = {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        GlassChromeLayer(state = state)
+                        ModalOverlayLayer(
+                            state = state,
+                            onGrantAudioPermission = requestPermissionFromBanner,
+                        )
+                    }
+                },
             )
         }
     }
