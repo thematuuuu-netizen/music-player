@@ -11,7 +11,7 @@ android {
     }
     defaultConfig {
         applicationId = "com.spike.glass"
-        minSdk = 31
+        minSdk = 26
         targetSdk = 37
         versionCode = 1
         versionName = "0.1"
@@ -35,9 +35,6 @@ android {
 }
 
 dependencies {
-    implementation(libs.glasmio.scaffold)
-    implementation(libs.glasmio.ui)
-    implementation(libs.glasmio.icons)
     implementation(project(":design"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.runtime)

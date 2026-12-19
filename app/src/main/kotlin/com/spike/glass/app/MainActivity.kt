@@ -18,58 +18,31 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.changedToUp
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -82,14 +55,9 @@ import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.PrefsStore
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
-import com.spike.glass.app.glass.BatterySafeLiquidGlassView
-import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
-import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
-import com.spike.glass.app.glass.CapsulePressHaloRenderer
 import com.spike.glass.app.glass.DockScrollCompactState
 import com.spike.glass.app.glass.FloatingGlassDock
 import com.spike.glass.app.glass.GlassBackdropState
-import com.spike.glass.app.glass.GlassDockChromeBridge
 import com.spike.glass.app.glass.GlassThemeEnv
 import com.spike.glass.app.glass.HaloFrameStepper
 import com.spike.glass.app.glass.HaloRenderDebug
@@ -97,9 +65,7 @@ import com.spike.glass.app.glass.HardwareShaderHost
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.MiniPlayerDisplayState
-import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.backdropLumaEstimate
-import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.app.player.PlaybackSessionService
 import com.spike.glass.app.ui.AddToPlaylistModal
@@ -119,20 +85,19 @@ import com.spike.glass.app.ui.NowPlayingSheet
 import com.spike.glass.app.ui.NowPlayingSheetHost
 import com.spike.glass.app.ui.SearchOverlayPanel
 import com.spike.glass.app.ui.SongMoreActionsSheet
+import com.spike.glass.app.ui.TopRightPersistentChrome
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.permission.AudioPermissionAction
 import com.spike.glass.design.permission.AudioPermissionFlow
-import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
+import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
-import kotlin.math.hypot
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Stable
@@ -140,9 +105,6 @@ private class MusicPlayerAppState(
     val prefsStore: PrefsStore,
     val player: AudioPlaybackController,
     val backdropState: GlassBackdropState,
-    val mainFrameVersion: MutableIntState,
-    val mainSceneDrawTick: MutableIntState,
-    val npBackdropState: GlassBackdropState,
     initialSettings: AppSettingsState,
     initialPermission: Boolean,
     initialSystemDark: Boolean,
@@ -176,8 +138,8 @@ private class MusicPlayerAppState(
 
     var bottomInsetDp by mutableStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
 
-    val npAnimatable = Animatable(0f)
     val dockCompactState = DockScrollCompactState(initialCompact = false)
+    val npAnimatable = Animatable(0f)
 
     val appearance = GlassAppearance(
         initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
@@ -239,7 +201,6 @@ private class MusicPlayerAppState(
         appearance.sample(backdropLumaEstimate(tokensNow), snapImmediately = true)
         onSystemBarsChanged?.invoke(darkNow)
         backdropState.notifySceneChanged()
-        npBackdropState.notifySceneChanged()
     }
 }
 
@@ -294,44 +255,24 @@ class MainActivity : ComponentActivity() {
             clipToPadding = false
         }
 
-        // Layer 0: Dedicated main screen backdrop view (NO overlay glass inside -> zero feedback loop).
-        val mainBackdropComposeView = ComposeView(this).apply { id = View.generateViewId() }
+        val backdropContentView = ComposeView(this).apply { id = View.generateViewId() }
+        val glassOverlayView = ComposeView(this).apply { id = View.generateViewId() }
+        val modalOverlayView = ComposeView(this).apply { id = View.generateViewId() }
+
+        // Strictly ordered 3-layer sibling hierarchy:
+        // Child 0: backdropContentView (opaque library/search/NowPlaying backdrop; 0 glass views)
+        // Child 1: glassOverlayView (QWEA0 glass buttons & capsules with backdropSource = backdropContentView)
+        // Child 2: modalOverlayView (drawers, action sheets, audio/lyrics/tag modals)
         rootFrame.addView(
-            mainBackdropComposeView,
+            backdropContentView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
-
-        // Layer 1: QWEA0 glass chrome overlay sampling mainBackdropComposeView directly.
-        val mainOverlayComposeView = ComposeView(this).apply { id = View.generateViewId() }
         rootFrame.addView(
-            mainOverlayComposeView,
+            glassOverlayView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
-
-        // Layer 2: Dedicated Now Playing backdrop view (no overlay glass inside -> zero feedback loop).
-        val npBackdropComposeView = ComposeView(this).apply {
-            id = View.generateViewId()
-            visibility = View.GONE
-        }
         rootFrame.addView(
-            npBackdropComposeView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-        )
-
-        // Layer 3: Now Playing glass overlay sampling npBackdropComposeView directly.
-        val npOverlayComposeView = ComposeView(this).apply {
-            id = View.generateViewId()
-            visibility = View.GONE
-        }
-        rootFrame.addView(
-            npOverlayComposeView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-        )
-
-        // Layer 4: Modals and sheets always render above Now Playing and the tab bar.
-        val modalComposeView = ComposeView(this).apply { id = View.generateViewId() }
-        rootFrame.addView(
-            modalComposeView,
+            modalOverlayView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
@@ -360,34 +301,19 @@ class MainActivity : ComponentActivity() {
             context = this,
         ).apply { onPlaybackRequested = ::requestNotificationPermission }
 
-        val mainFrameVersion = mutableIntStateOf(0)
-        val mainSceneDrawTick = mutableIntStateOf(0)
         val backdropState = GlassBackdropState(
-            shaderHost = HardwareShaderHost(),
-            frameVersion = mainFrameVersion,
-            sceneDrawTick = mainSceneDrawTick,
-            hostView = mainBackdropComposeView,
-        ).apply {
-            backdropView = mainBackdropComposeView
-        }
-
-        // Dedicated Now Playing backdrop state backed strictly by npBackdropComposeView.
-        val npBackdropState = GlassBackdropState(
             shaderHost = HardwareShaderHost(),
             frameVersion = mutableIntStateOf(0),
             sceneDrawTick = mutableIntStateOf(0),
-            hostView = npBackdropComposeView,
+            hostView = rootFrame,
         ).apply {
-            backdropView = npBackdropComposeView
+            backdropView = backdropContentView
         }
 
         val state = MusicPlayerAppState(
             prefsStore = prefsStore,
             player = player,
             backdropState = backdropState,
-            mainFrameVersion = mainFrameVersion,
-            mainSceneDrawTick = mainSceneDrawTick,
-            npBackdropState = npBackdropState,
             initialSettings = initialSettings,
             initialPermission = initialPermission,
             initialSystemDark = systemDarkNow,
@@ -431,6 +357,7 @@ class MainActivity : ComponentActivity() {
                     state.rescanNonce++
                 }
                 AudioPermissionAction.REQUEST_SYSTEM_DIALOG -> {
+                    // Persist only an actual system-dialog attempt; dismissing our explanation is separate.
                     prefsStore.setHasRequestedAudioPermission(true)
                     state.settings = state.settings.copy(hasRequestedAudioPermission = true)
                     audioPermissionLauncher.launch(perm)
@@ -453,7 +380,6 @@ class MainActivity : ComponentActivity() {
                 when (event) {
                     Lifecycle.Event.ON_START -> {
                         state.backdropState.updateForeground(true)
-                        state.npBackdropState.updateForeground(true)
                         val grantedNow = LocalMusicRepository.hasAudioPermission(this)
                         if (grantedNow != state.hasAudioPermission) {
                             state.hasAudioPermission = grantedNow
@@ -471,7 +397,6 @@ class MainActivity : ComponentActivity() {
                     }
                     Lifecycle.Event.ON_STOP -> {
                         state.backdropState.updateForeground(false)
-                        state.npBackdropState.updateForeground(false)
                         unregisterObserver?.invoke()
                         unregisterObserver = null
                     }
@@ -479,7 +404,6 @@ class MainActivity : ComponentActivity() {
                         unregisterObserver?.invoke()
                         unregisterObserver = null
                         state.backdropState.dispose()
-                        state.npBackdropState.dispose()
                         state.player.release()
                     }
                     else -> Unit
@@ -489,7 +413,7 @@ class MainActivity : ComponentActivity() {
 
         setContentView(rootFrame)
 
-        mainBackdropComposeView.setContent {
+        backdropContentView.setContent {
             BackdropCoordinatorAndContent(
                 state = state,
                 onSystemBarsTheme = { dark -> applySystemBarsTheme(dark) },
@@ -497,28 +421,11 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        mainOverlayComposeView.setContent {
-            GlassChromeLayer(
-                state = state,
-                backdropSourceView = mainBackdropComposeView,
-            )
+        glassOverlayView.setContent {
+            GlassChromeLayer(state = state)
         }
 
-        npBackdropComposeView.setContent {
-            NowPlayingBackdropHost(
-                state = state,
-                hostView = npBackdropComposeView,
-            )
-        }
-
-        npOverlayComposeView.setContent {
-            NowPlayingOverlayHost(
-                state = state,
-                hostView = npOverlayComposeView,
-            )
-        }
-
-        modalComposeView.setContent {
+        modalOverlayView.setContent {
             ModalOverlayLayer(
                 state = state,
                 onGrantAudioPermission = requestPermissionFromBanner,
@@ -554,7 +461,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ProvideAppLocals(
     state: MusicPlayerAppState,
-    backdropOverride: GlassBackdropState = state.backdropState,
     content: @Composable () -> Unit,
 ) {
     val isDark = state.isDark
@@ -584,7 +490,7 @@ private fun ProvideAppLocals(
     )
 
     CompositionLocalProvider(
-        LocalGlassBackdrop provides backdropOverride,
+        LocalGlassBackdrop provides state.backdropState,
         LocalGlassThemeEnv provides themeEnv,
         LocalAppFontFamily provides appFontFamily,
         LocalMotionStyle provides motionStyle,
@@ -598,19 +504,11 @@ private fun BackdropCoordinatorAndContent(
     onSystemBarsTheme: (Boolean) -> Unit,
     onGrantAudioPermission: () -> Unit,
 ) {
+    // Search state lives above the library/Now Playing composition boundary so exact return
+    // preserves the query and grouped-result scroll position.
     val searchQueryState = rememberTextFieldState()
     val searchListState = rememberLazyListState()
-    val densityPx = LocalDensity.current.density
     val systemDark = isSystemInDarkTheme()
-
-    SideEffect {
-        state.dockCompactState.bind(
-            enabled = true,
-            densityPx = densityPx,
-            viewportProvider = { null },
-        )
-    }
-
     LaunchedEffect(systemDark) {
         if (state.systemDark != systemDark) {
             state.systemDark = systemDark
@@ -624,6 +522,7 @@ private fun BackdropCoordinatorAndContent(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val densityPx = LocalDensity.current.density
     LaunchedEffect(state.hasAudioPermission, state.rescanNonce) {
         if (state.hasAudioPermission) {
             val prevIsReal = state.localSnapshot?.isRealLibrary == true
@@ -644,10 +543,18 @@ private fun BackdropCoordinatorAndContent(
     val loadedSong = state.player.currentSong
     val isPlaying = state.player.playbackState == PlaybackUiState.PLAYING
 
+    SideEffect {
+        state.dockCompactState.bind(
+            enabled = !state.searchOpen && loadedSong != null,
+            densityPx = densityPx,
+        )
+    }
+
     LaunchedEffect(loadedSong) {
         if (loadedSong == null) {
             state.nowPlayingOpen = false
             state.nowPlayingSheet = NowPlayingSheet.NONE
+            state.dockCompactState.expand()
         }
     }
 
@@ -657,11 +564,11 @@ private fun BackdropCoordinatorAndContent(
     }
     LaunchedEffect(npTarget, state.reduceMotion, motionStyle) {
         val endMotion = state.backdropState.beginAnimationMotion()
-        val endNpMotion = state.npBackdropState.beginAnimationMotion()
         try {
             if (state.reduceMotion) {
                 state.npAnimatable.snapTo(npTarget)
             } else {
+                // Liquidum sheet show/dismiss spring (`glass_sheet.dart`: omega 18.1 / dismiss)
                 val stiffness = (if (npTarget > 0.5f) 327.6f else 560f) / motionStyle.durationScale.coerceAtLeast(0.5f)
                 state.npAnimatable.animateTo(
                     targetValue = npTarget,
@@ -669,7 +576,6 @@ private fun BackdropCoordinatorAndContent(
                 )
             }
         } finally {
-            endNpMotion()
             endMotion()
         }
     }
@@ -708,7 +614,7 @@ private fun BackdropCoordinatorAndContent(
 
     val npProgress = state.npAnimatable.value
 
-    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes.
+    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes
     LaunchedEffect(
         state.selectedTab,
         state.detailRoute,
@@ -721,7 +627,6 @@ private fun BackdropCoordinatorAndContent(
         npProgress < 0.99f,
     ) {
         state.backdropState.notifySceneChanged()
-        state.npBackdropState.notifySceneChanged()
     }
 
     ProvideAppLocals(state) {
@@ -736,14 +641,17 @@ private fun BackdropCoordinatorAndContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) }
-                        .nestedScroll(state.backdropState.scrollInvalidator)
-                        .nestedScroll(state.dockCompactState.nestedScrollConnection),
+                        .nestedScroll(state.dockCompactState.nestedScrollConnection)
+                        .nestedScroll(state.backdropState.scrollInvalidator),
                 ) {
                     LibraryScreenHost(
                         selectedTab = state.selectedTab,
                         detailRoute = state.detailRoute,
                         onOpenDetail = { state.detailRoute = it },
-                        onCloseDetail = { state.detailRoute = DetailRoute.None },
+                        onCloseDetail = {
+                            state.detailRoute = DetailRoute.None
+                            state.dockCompactState.expand()
+                        },
                         songs = state.songs,
                         albums = state.albums,
                         artists = state.artists,
@@ -858,270 +766,17 @@ private fun BackdropCoordinatorAndContent(
                     )
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun NowPlayingBackdropHost(
-    state: MusicPlayerAppState,
-    hostView: ComposeView,
-) {
-    val loadedSong = state.player.currentSong
-    val npProgress = state.npAnimatable.value
-    val showNp = npProgress > 0.001f && loadedSong != null
-
-    LaunchedEffect(showNp) {
-        hostView.visibility = if (showNp) View.VISIBLE else View.GONE
-    }
-
-    LaunchedEffect(npProgress, loadedSong?.id, state.nowPlayingShowLyrics, state.isDark, state.settings) {
-        if (showNp) {
-            state.npBackdropState.notifySceneChanged()
-        }
-    }
-
-    if (!showNp || loadedSong == null) return
-
-    ProvideAppLocals(state, backdropOverride = state.npBackdropState) {
-        NowPlayingBackdropLayer(
-            song = loadedSong,
-            resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
-            showLyrics = state.nowPlayingShowLyrics,
-            player = state.player,
-            settings = state.settings,
-            reduceMotion = state.reduceMotion,
-            tokens = state.tokens,
-            transitionProgress = npProgress,
-        )
-    }
-}
-
-@Composable
-private fun NowPlayingOverlayHost(
-    state: MusicPlayerAppState,
-    hostView: ComposeView,
-) {
-    val loadedSong = state.player.currentSong
-    val npProgress = state.npAnimatable.value
-    val showNp = npProgress > 0.001f && loadedSong != null
-
-    LaunchedEffect(showNp) {
-        hostView.visibility = if (showNp) View.VISIBLE else View.GONE
-    }
-
-    if (!showNp || loadedSong == null) return
-
-    ProvideAppLocals(state, backdropOverride = state.npBackdropState) {
-        NowPlayingGlassOverlay(
-            song = loadedSong,
-            resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
-            resolvedArtist = CoverLoader.resolvedArtist(loadedSong, state.settings.songArtistOverrides),
-            isFavorite = loadedSong.id in state.settings.favoriteSongIds,
-            showLyrics = state.nowPlayingShowLyrics,
-            onToggleLyrics = { state.nowPlayingShowLyrics = !state.nowPlayingShowLyrics },
-            onOpenSheet = { state.nowPlayingSheet = it },
-            player = state.player,
-            reduceMotion = state.reduceMotion,
-            tokens = state.tokens,
-            transitionProgress = npProgress,
-            onCollapse = { state.nowPlayingOpen = false },
-            onToggleFavorite = {
-                val next = if (loadedSong.id in state.settings.favoriteSongIds) {
-                    state.settings.favoriteSongIds - loadedSong.id
-                } else {
-                    state.settings.favoriteSongIds + loadedSong.id
-                }
-                state.prefsStore.setFavorites(next)
-                state.settings = state.settings.copy(favoriteSongIds = next)
-            },
-        )
-    }
-}
-
-private class SearchGlassTickHolder(var lastTick: Int = Int.MIN_VALUE)
-
-/**
- * QWEA0 `CLEAR` Search button (exact §3 config matching Now Playing buttons),
- * sampling `mainBackdropComposeView` directly with zero feedback loop.
- */
-@Composable
-private fun Qwea0TopSearchButton(
-    visible: Boolean,
-    isDark: Boolean,
-    reduceMotion: Boolean,
-    reduceTransparency: Boolean,
-    isForeground: Boolean,
-    backdropSourceView: View?,
-    backdropTick: Int,
-    onSearchClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val visibilityProgress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 780f),
-        label = "TopSearchGlassVisibility",
-    )
-    if (visibilityProgress <= 0.01f) return
-
-    val pressScope = rememberCoroutineScope()
-    val pxPerDp = LocalDensity.current.density
-    val currentReduceMotion by rememberUpdatedState(reduceMotion)
-    val currentOnClick by rememberUpdatedState(onSearchClick)
-
-    val haloRenderer = remember { CapsulePressHaloRenderer() }
-    val lightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
-    var lightPos by remember { mutableStateOf(Offset.Zero) }
-    var lightDrag by remember { mutableFloatStateOf(0f) }
-    val tickHolder = remember { SearchGlassTickHolder() }
-
-    val iconTint = strictIconInk(isDark)
-    val pressScale = 1f + 0.045f * lightProgress.value
-    val buttonSizeDp = 44.dp
-    val buttonSizePx = 44f * pxPerDp
-    val shadowAmbient = if (isDark) Color(0x55000000) else Color(0x18000000)
-    val shadowSpot = if (isDark) Color(0x66000000) else Color(0x20000000)
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .statusBarsPadding()
-            .padding(top = 12.dp, end = 16.dp)
-            .size(buttonSizeDp)
-            .graphicsLayer {
-                alpha = visibilityProgress
-                val visScale = 0.85f + 0.15f * visibilityProgress
-                val s = if (reduceMotion) 1f else visScale * pressScale
-                scaleX = s
-                scaleY = s
-            }
-            .shadow(
-                elevation = if (isDark) 10.dp else 7.dp,
-                shape = CircleShape,
-                clip = false,
-                ambientColor = shadowAmbient,
-                spotColor = shadowSpot,
-            )
-            .semantics {
-                role = Role.Button
-                contentDescription = "Search"
-                onClick(label = "Search") {
-                    currentOnClick()
-                    true
-                }
-            }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val downPos = down.position
-                    lightPos = downPos
-                    lightDrag = 0f
-                    pressScope.launch {
-                        if (currentReduceMotion) lightProgress.snapTo(1f)
-                        else lightProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
-                    }
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null || !change.pressed) {
-                            pressScope.launch {
-                                if (currentReduceMotion) lightProgress.snapTo(0f)
-                                else lightProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
-                                if (lightProgress.value <= 0.001f) lightDrag = 0f
-                            }
-                            val hit = change != null &&
-                                change.position.x in -12f..(size.width + 12f) &&
-                                change.position.y in -12f..(size.height + 12f)
-                            if (hit && change.changedToUp()) {
-                                currentOnClick()
-                            }
-                            break
-                        } else {
-                            lightPos = change.position
-                            val drag = change.position - downPos
-                            lightDrag = hypot(drag.x, drag.y)
-                        }
-                    }
-                }
-            },
-    ) {
-        AndroidView(
-            factory = { ctx ->
-                BatterySafeLiquidGlassView(ctx).apply {
-                    clipChildren = false
-                    clipToPadding = false
-                }
-            },
-            update = { view ->
-                val key = Qwea0GlassConfigs.configKey(
-                    shortSidePx = buttonSizePx,
-                    isDark = isDark,
-                    reduceTransparency = reduceTransparency,
-                    isForeground = isForeground,
-                    isDynamic = false,
-                    backdropSource = backdropSourceView,
-                )
-                if (view.appliedConfigKey != key) {
-                    Qwea0GlassConfigs.applyClearButton(
-                        view = view,
-                        shortSidePx = buttonSizePx,
-                        isDark = isDark,
-                        reduceTransparency = reduceTransparency,
-                        isForeground = isForeground,
-                        isDynamic = false,
-                        backdropSource = backdropSourceView,
-                    )
-                    view.appliedConfigKey = key
-                    tickHolder.lastTick = backdropTick
-                    view.invalidate()
-                } else if (tickHolder.lastTick != backdropTick) {
-                    tickHolder.lastTick = backdropTick
-                    view.invalidate()
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val p = lightProgress.value.coerceIn(0f, 1f)
-                    if (p > 0.001f) {
-                        haloRenderer.draw(
-                            scope = this,
-                            cornerRadiusPx = size.minDimension * 0.5f,
-                            position = lightPos,
-                            dragDistancePx = lightDrag,
-                            isDark = isDark,
-                            progress = p,
-                            haloOnly = false,
-                            densityPx = pxPerDp,
-                        )
-                    }
-                },
-        ) {
-            Canvas(modifier = Modifier.size(19.dp)) {
-                val s = this.size.minDimension
-                val strokeW = s * 0.115f
-                val lensCenter = Offset(this.size.width * 0.43f, this.size.height * 0.43f)
-                val lensRadius = s * 0.285f
-                drawCircle(
-                    color = iconTint,
-                    radius = lensRadius,
-                    center = lensCenter,
-                    style = Stroke(width = strokeW),
-                )
-                drawLine(
-                    color = iconTint,
-                    start = Offset(
-                        lensCenter.x + lensRadius * 0.72f,
-                        lensCenter.y + lensRadius * 0.72f,
-                    ),
-                    end = Offset(this.size.width * 0.84f, this.size.height * 0.84f),
-                    strokeWidth = strokeW,
-                    cap = StrokeCap.Round,
+            if (npProgress > 0.001f && loadedSong != null) {
+                NowPlayingBackdropLayer(
+                    song = loadedSong,
+                    resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
+                    showLyrics = state.nowPlayingShowLyrics,
+                    player = state.player,
+                    settings = state.settings,
+                    reduceMotion = state.reduceMotion,
+                    tokens = tokens,
+                    transitionProgress = npProgress,
                 )
             }
         }
@@ -1129,20 +784,11 @@ private fun Qwea0TopSearchButton(
 }
 
 @Composable
-private fun GlassChromeLayer(
-    state: MusicPlayerAppState,
-    backdropSourceView: View,
-) {
+private fun GlassChromeLayer(state: MusicPlayerAppState) {
     ProvideAppLocals(state) {
         val loadedSong = state.player.currentSong
         val npProgress = state.npAnimatable.value
-        val backdropTick = state.mainFrameVersion.intValue + state.mainSceneDrawTick.intValue
-
-        SideEffect {
-            GlassDockChromeBridge.onMenuClick = {
-                state.drawerSettingsOpen = !state.drawerSettingsOpen
-            }
-        }
+        val tokens = state.tokens
 
         val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
             loadedSong?.let { CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides) }
@@ -1167,19 +813,17 @@ private fun GlassChromeLayer(
                         .fillMaxSize()
                         .graphicsLayer { alpha = (1f - npProgress * 0.65f).coerceIn(0f, 1f) },
                 ) {
-                    Qwea0TopSearchButton(
+                    TopRightPersistentChrome(
                         visible = !state.searchOpen,
-                        isDark = state.isDark,
                         reduceMotion = state.reduceMotion,
-                        reduceTransparency = state.settings.reduceTransparency,
-                        isForeground = state.backdropState.isForeground,
-                        backdropSourceView = backdropSourceView,
-                        backdropTick = backdropTick,
                         onSearchClick = {
                             state.searchOriginDetailRoute = state.detailRoute
                             state.detailOpenedFromSearch = false
                             state.searchOpen = true
                             state.drawerSettingsOpen = false
+                        },
+                        onMenuClick = {
+                            state.drawerSettingsOpen = !state.drawerSettingsOpen
                         },
                         modifier = Modifier.align(Alignment.TopEnd),
                     )
@@ -1222,16 +866,40 @@ private fun GlassChromeLayer(
                         onOpenNowPlaying = {
                             if (loadedSong != null) state.nowPlayingOpen = true
                         },
-                        onBottomInsetDpChanged = { state.bottomInsetDp = it },
                         onMenuClick = {
                             state.drawerSettingsOpen = !state.drawerSettingsOpen
                         },
                         compactState = state.dockCompactState,
-                        backdropSourceView = backdropSourceView,
-                        backdropTick = backdropTick,
+                        onBottomInsetDpChanged = { state.bottomInsetDp = it },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
+            }
+
+            if (npProgress > 0.001f && loadedSong != null) {
+                NowPlayingGlassOverlay(
+                    song = loadedSong,
+                    resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
+                    resolvedArtist = CoverLoader.resolvedArtist(loadedSong, state.settings.songArtistOverrides),
+                    isFavorite = loadedSong.id in state.settings.favoriteSongIds,
+                    showLyrics = state.nowPlayingShowLyrics,
+                    onToggleLyrics = { state.nowPlayingShowLyrics = !state.nowPlayingShowLyrics },
+                    onOpenSheet = { state.nowPlayingSheet = it },
+                    player = state.player,
+                    reduceMotion = state.reduceMotion,
+                    tokens = tokens,
+                    transitionProgress = npProgress,
+                    onCollapse = { state.nowPlayingOpen = false },
+                    onToggleFavorite = {
+                        val next = if (loadedSong.id in state.settings.favoriteSongIds) {
+                            state.settings.favoriteSongIds - loadedSong.id
+                        } else {
+                            state.settings.favoriteSongIds + loadedSong.id
+                        }
+                        state.prefsStore.setFavorites(next)
+                        state.settings = state.settings.copy(favoriteSongIds = next)
+                    },
+                )
             }
         }
     }
@@ -1264,6 +932,7 @@ private fun ModalOverlayLayer(
             state.addTracksPlaylistId != null -> state.addTracksPlaylistId = null
             state.actionSheetSong != null -> state.actionSheetSong = null
             state.drawerSettingsOpen -> state.drawerSettingsOpen = false
+            // Collapse Now Playing first; search remains mounted in state and is restored underneath.
             state.nowPlayingOpen -> state.nowPlayingOpen = false
             state.searchOpen -> {
                 state.searchOpen = false
@@ -1274,7 +943,10 @@ private fun ModalOverlayLayer(
                 state.detailOpenedFromSearch = false
                 state.searchOpen = true
             }
-            state.detailRoute != DetailRoute.None -> state.detailRoute = DetailRoute.None
+            state.detailRoute != DetailRoute.None -> {
+                state.detailRoute = DetailRoute.None
+                state.dockCompactState.expand()
+            }
         }
     }
 
@@ -1284,13 +956,7 @@ private fun ModalOverlayLayer(
         state.addTracksPlaylistId != null || state.showAudioRationale
     if (!anyModalOpen) return
 
-    val activeBackdrop = if (state.npAnimatable.value > 0.001f && state.player.currentSong != null) {
-        state.npBackdropState
-    } else {
-        state.backdropState
-    }
-
-    ProvideAppLocals(state, backdropOverride = activeBackdrop) {
+    ProvideAppLocals(state) {
         val tokens = state.tokens
         val loadedSong = state.player.currentSong
 
@@ -1304,6 +970,7 @@ private fun ModalOverlayLayer(
                     onSelectTab = { tab ->
                         state.selectedTab = tab
                         state.detailRoute = DetailRoute.None
+                        state.dockCompactState.onTabSwitched()
                     },
                     onToggleTabLabels = { v ->
                         state.prefsStore.setShowTabLabels(v)
