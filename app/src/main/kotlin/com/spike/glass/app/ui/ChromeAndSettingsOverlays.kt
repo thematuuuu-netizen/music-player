@@ -2401,11 +2401,6 @@ private fun MiniBubbleActionChip(
  * Shared window-space anchor so the persistent top-right Search button hands off directly
  * to the unified QWEA0 Liquid Merge surface in [SearchOverlayPanel] (splitting into the
  * search capsule + Done pill) and merges cleanly back to its exact coordinates on dismiss.
-
-/**
- * Shared window-space anchor so the persistent top-right Search button hands off directly
- * to the unified QWEA0 Liquid Merge surface in [SearchOverlayPanel] (splitting into the
- * search capsule + Done pill) and merges cleanly back to its exact coordinates on dismiss.
  */
 private object SearchMorphAnchor {
     var searchButtonWindowRect: Rect? by mutableStateOf(null)
