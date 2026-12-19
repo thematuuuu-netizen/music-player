@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -71,12 +73,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -393,6 +395,7 @@ private const val MINIMIZED_GAP_H_DP = 8f
 
 private const val EXPANDED_MINI_HEIGHT_DP = 56f
 private const val MINIMIZED_HEIGHT_DP = 48f
+private const val MIN_EXPANDED_BAR_HEIGHT_DP = 56f
 private const val NARROW_SCREEN_WIDTH_DP = 340f
 
 // Lighter, faster spring (response ~0.225s) so compact/expand feels crisp and immediate.
@@ -457,7 +460,7 @@ private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
         DockForegroundPalette(
             iconInk = iconInk,
             titleInk = iconInk,
-            artistInk = Color(0xBDDDE3F0),
+            artistInk = Color(0xC8DDE3F0),
             accent = Color(0xFF4BA3FF),
             progressTrack = Color(0x3DFFFFFF),
             artPlaceholder = Color(0xFF2B3242),
@@ -468,9 +471,9 @@ private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
         DockForegroundPalette(
             iconInk = iconInk,
             titleInk = iconInk,
-            artistInk = Color(0xBC2E3442),
+            artistInk = Color(0xD41F242E),
             accent = Color(0xFF007AFF),
-            progressTrack = Color(0x29000000),
+            progressTrack = Color(0x2E000000),
             artPlaceholder = Color(0xFFD9E2EF),
             artShadowAmbient = Color(0x221B2B45),
             artShadowSpot = Color(0x1A0D1B33),
@@ -589,8 +592,7 @@ private fun CoverlessGradientArt(
 }
 
 /**
- * Single crisp tab icon used exclusively in the compact left circle so other tab icons
- * can never overlap or bleed through during or after the morph.
+ * Single crisp tab icon balanced around exact vertical center (`cy`).
  */
 @Composable
 private fun GlasmioTabGlyph(
@@ -608,17 +610,17 @@ private fun GlasmioTabGlyph(
         when (tab) {
             GlassTab.HOME -> {
                 val house = Path().apply {
-                    moveTo(cx, cy - s * 0.36f)
-                    lineTo(cx + s * 0.38f, cy - s * 0.04f)
-                    lineTo(cx + s * 0.28f, cy - s * 0.04f)
-                    lineTo(cx + s * 0.28f, cy + s * 0.33f)
-                    lineTo(cx + s * 0.09f, cy + s * 0.33f)
-                    lineTo(cx + s * 0.09f, cy + s * 0.11f)
-                    lineTo(cx - s * 0.09f, cy + s * 0.11f)
-                    lineTo(cx - s * 0.09f, cy + s * 0.33f)
-                    lineTo(cx - s * 0.28f, cy + s * 0.33f)
-                    lineTo(cx - s * 0.28f, cy - s * 0.04f)
-                    lineTo(cx - s * 0.38f, cy - s * 0.04f)
+                    moveTo(cx, cy - s * 0.34f)
+                    lineTo(cx + s * 0.38f, cy - s * 0.025f)
+                    lineTo(cx + s * 0.28f, cy - s * 0.025f)
+                    lineTo(cx + s * 0.28f, cy + s * 0.34f)
+                    lineTo(cx + s * 0.09f, cy + s * 0.34f)
+                    lineTo(cx + s * 0.09f, cy + s * 0.12f)
+                    lineTo(cx - s * 0.09f, cy + s * 0.12f)
+                    lineTo(cx - s * 0.09f, cy + s * 0.34f)
+                    lineTo(cx - s * 0.28f, cy + s * 0.34f)
+                    lineTo(cx - s * 0.28f, cy - s * 0.025f)
+                    lineTo(cx - s * 0.38f, cy - s * 0.025f)
                     close()
                 }
                 drawPath(
@@ -640,17 +642,17 @@ private fun GlasmioTabGlyph(
                 drawLine(
                     color = tint,
                     start = Offset(stemX, headCy - s * 0.03f),
-                    end = Offset(stemX, cy - s * 0.33f),
+                    end = Offset(stemX, cy - s * 0.325f),
                     strokeWidth = strokeW * 1.1f,
                     cap = StrokeCap.Round,
                 )
                 val flag = Path().apply {
-                    moveTo(stemX, cy - s * 0.33f)
+                    moveTo(stemX, cy - s * 0.325f)
                     quadraticTo(
                         stemX + s * 0.26f,
-                        cy - s * 0.24f,
+                        cy - s * 0.235f,
                         stemX + s * 0.22f,
-                        cy - s * 0.06f,
+                        cy - s * 0.055f,
                     )
                 }
                 drawPath(
@@ -661,26 +663,27 @@ private fun GlasmioTabGlyph(
             }
 
             GlassTab.PLAYLISTS -> {
+                val yShift = -s * 0.03f
                 val lineLeft = cx - s * 0.34f
                 val lineRight = cx + s * 0.02f
                 drawLine(
                     color = tint,
-                    start = Offset(lineLeft, cy - s * 0.22f),
-                    end = Offset(lineRight + s * 0.08f, cy - s * 0.22f),
+                    start = Offset(lineLeft, cy + yShift - s * 0.22f),
+                    end = Offset(lineRight + s * 0.08f, cy + yShift - s * 0.22f),
                     strokeWidth = strokeW,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
                     color = tint,
-                    start = Offset(lineLeft, cy),
-                    end = Offset(lineRight, cy),
+                    start = Offset(lineLeft, cy + yShift),
+                    end = Offset(lineRight, cy + yShift),
                     strokeWidth = strokeW,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
                     color = tint,
-                    start = Offset(lineLeft, cy + s * 0.22f),
-                    end = Offset(lineRight - s * 0.06f, cy + s * 0.22f),
+                    start = Offset(lineLeft, cy + yShift + s * 0.22f),
+                    end = Offset(lineRight - s * 0.06f, cy + yShift + s * 0.22f),
                     strokeWidth = strokeW,
                     cap = StrokeCap.Round,
                 )
@@ -688,46 +691,47 @@ private fun GlasmioTabGlyph(
                 drawCircle(
                     color = tint,
                     radius = s * 0.105f,
-                    center = Offset(stemX - s * 0.08f, cy + s * 0.22f),
+                    center = Offset(stemX - s * 0.08f, cy + yShift + s * 0.22f),
                 )
                 drawLine(
                     color = tint,
-                    start = Offset(stemX, cy + s * 0.22f),
-                    end = Offset(stemX, cy - s * 0.22f),
+                    start = Offset(stemX, cy + yShift + s * 0.22f),
+                    end = Offset(stemX, cy + yShift - s * 0.22f),
                     strokeWidth = strokeW,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
                     color = tint,
-                    start = Offset(stemX, cy - s * 0.22f),
-                    end = Offset(stemX + s * 0.14f, cy - s * 0.16f),
+                    start = Offset(stemX, cy + yShift - s * 0.22f),
+                    end = Offset(stemX + s * 0.14f, cy + yShift - s * 0.16f),
                     strokeWidth = strokeW,
                     cap = StrokeCap.Round,
                 )
             }
 
             GlassTab.FAVORITES -> {
+                val yShift = -s * 0.02f
                 val heart = Path().apply {
-                    moveTo(cx, cy + s * 0.34f)
+                    moveTo(cx, cy + yShift + s * 0.34f)
                     cubicTo(
-                        cx - s * 0.42f, cy + s * 0.06f,
-                        cx - s * 0.46f, cy - s * 0.31f,
-                        cx - s * 0.19f, cy - s * 0.32f,
+                        cx - s * 0.42f, cy + yShift + s * 0.06f,
+                        cx - s * 0.46f, cy + yShift - s * 0.31f,
+                        cx - s * 0.19f, cy + yShift - s * 0.32f,
                     )
                     cubicTo(
-                        cx - s * 0.07f, cy - s * 0.33f,
-                        cx, cy - s * 0.22f,
-                        cx, cy - s * 0.16f,
+                        cx - s * 0.07f, cy + yShift - s * 0.33f,
+                        cx, cy + yShift - s * 0.22f,
+                        cx, cy + yShift - s * 0.16f,
                     )
                     cubicTo(
-                        cx, cy - s * 0.22f,
-                        cx + s * 0.07f, cy - s * 0.33f,
-                        cx + s * 0.19f, cy - s * 0.32f,
+                        cx, cy + yShift - s * 0.22f,
+                        cx + s * 0.07f, cy + yShift - s * 0.33f,
+                        cx + s * 0.19f, cy + yShift - s * 0.32f,
                     )
                     cubicTo(
-                        cx + s * 0.46f, cy - s * 0.31f,
-                        cx + s * 0.42f, cy + s * 0.06f,
-                        cx, cy + s * 0.34f,
+                        cx + s * 0.46f, cy + yShift - s * 0.31f,
+                        cx + s * 0.42f, cy + yShift + s * 0.06f,
+                        cx, cy + yShift + s * 0.34f,
                     )
                     close()
                 }
@@ -918,33 +922,114 @@ private fun GlasmioNativeSymbol(
 }
 
 /**
+ * Draws the cool-neutral QWEA0 smoky translucent glass tint and crisp hairline rim
+ * over Glasmio's live blurred `GlassSurface` backdrop.
+ */
+private fun DrawScope.drawSmokyGlassFinish(
+    isDark: Boolean,
+    cornerRadiusPx: Float,
+) {
+    val inset = 0.45.dp.toPx()
+    val strokeW = 0.9.dp.toPx()
+    val rectSize = Size(
+        width = (size.width - inset * 2f).coerceAtLeast(0f),
+        height = (size.height - inset * 2f).coerceAtLeast(0f),
+    )
+    val outerCorner = CornerRadius(cornerRadiusPx, cornerRadiusPx)
+    val bodyBrush = if (isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF1E222A).copy(alpha = 0.34f),
+                Color(0xFF14171E).copy(alpha = 0.42f),
+                Color(0xFF0E1116).copy(alpha = 0.48f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF5A6270).copy(alpha = 0.16f),
+                Color(0xFF4B5360).copy(alpha = 0.19f),
+                Color(0xFF3E4652).copy(alpha = 0.24f),
+            ),
+        )
+    }
+    drawRoundRect(
+        brush = bodyBrush,
+        topLeft = Offset.Zero,
+        size = size,
+        cornerRadius = outerCorner,
+    )
+
+    val rimBrush = if (isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.28f),
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.14f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.56f),
+                Color.White.copy(alpha = 0.18f),
+                Color(0x28000000),
+            ),
+        )
+    }
+    drawRoundRect(
+        brush = rimBrush,
+        topLeft = Offset(inset, inset),
+        size = rectSize,
+        cornerRadius = CornerRadius(
+            (cornerRadiusPx - inset).coerceAtLeast(0f),
+            (cornerRadiusPx - inset).coerceAtLeast(0f),
+        ),
+        style = Stroke(width = strokeW),
+    )
+}
+
+/**
  * Delegates to Glasmio's native `GlassSurface` without referencing the app package's
- * shadowing `LocalGlassBackdrop` (`GlassBackdropState`).
+ * shadowing `LocalGlassBackdrop` (`GlassBackdropState`), finished with QWEA0 smoky glass.
  */
 @Composable
 private fun DockGlassSurface(
     shape: Shape,
     backdrop: Backdrop?,
+    isDark: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val smokyContent: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    drawSmokyGlassFinish(
+                        isDark = isDark,
+                        cornerRadiusPx = size.minDimension * 0.5f,
+                    )
+                },
+        ) {
+            content()
+        }
+    }
     if (backdrop != null) {
         GlassSurface(
             material = NavigationGlassMaterial.RegularSmall,
             shape = shape,
             backdrop = backdrop,
             modifier = modifier,
-        ) {
-            content()
-        }
+            content = smokyContent,
+        )
     } else {
         GlassSurface(
             material = NavigationGlassMaterial.RegularSmall,
             shape = shape,
             modifier = modifier,
-        ) {
-            content()
-        }
+            content = smokyContent,
+        )
     }
 }
 
@@ -1063,9 +1148,7 @@ fun FloatingGlassDock(
     var miniLightPos by remember { mutableStateOf(Offset.Zero) }
     var miniLightDrag by remember { mutableFloatStateOf(0f) }
 
-    // Track real measured height of GlasmioNavigationBar so mini player never overlaps it.
-    var measuredBarHeightDp by remember { mutableFloatStateOf(navBarStyle.surfaceHeight.value) }
-    val barExpandedHeightDp = max(navBarStyle.surfaceHeight.value, measuredBarHeightDp)
+    val barExpandedHeightDp = max(navBarStyle.surfaceHeight.value, MIN_EXPANDED_BAR_HEIGHT_DP)
     val expandedTotalHeightDp = EXPANDED_MINI_HEIGHT_DP + EXPANDED_GAP_V_DP + barExpandedHeightDp
 
     LaunchedEffect(hasActiveTrack, barExpandedHeightDp, bottomSafeInsetDp) {
@@ -1136,20 +1219,13 @@ fun FloatingGlassDock(
                 .fillMaxWidth()
                 .height(containerHeightDp.dp),
         ) {
-            // 1) Native Glasmio tab bar (kept un-squished with zeroCompactState so tabs NEVER overlap).
-            //    Skips composition when settled in compact mode to keep scrolling light.
+            // 1) Smoky glass tab bar with exact-centered icons and a flat matte selection pill
+            //    (zero backdrop/reflection under selection). Skips composition when settled compact.
             if (navBarAlpha > 0.01f) {
                 val navBarModifier = Modifier
                     .align(Alignment.BottomStart)
                     .width(expandedBarWidthDp.dp)
-                    .onSizeChanged { size ->
-                        if (morphProgress < 0.05f && size.height > 0) {
-                            val hDp = size.height / pxPerDp
-                            if (hDp > 1f) {
-                                measuredBarHeightDp = hDp
-                            }
-                        }
-                    }
+                    .height(barExpandedHeightDp.dp)
                     .graphicsLayer {
                         alpha = navBarAlpha
                         if (!reduceMotion) {
@@ -1158,33 +1234,101 @@ fun FloatingGlassDock(
                             scaleY = navBarScale
                         }
                     }
-                if (backdrop != null) {
-                    GlasmioNavigationBar(
-                        items = effectiveTabItems,
-                        selectedKey = selectedTab,
-                        onSelected = onTabSelected,
-                        onReselect = null,
-                        onExpand = expandAction,
-                        compactProgress = zeroCompactState,
-                        compactSize = MINIMIZED_HEIGHT_DP.dp,
-                        modifier = navBarModifier,
-                        backdrop = backdrop,
-                        compactItem = null,
-                        style = navBarStyle,
-                    )
-                } else {
-                    GlasmioNavigationBar(
-                        items = effectiveTabItems,
-                        selectedKey = selectedTab,
-                        onSelected = onTabSelected,
-                        onReselect = null,
-                        onExpand = expandAction,
-                        compactProgress = zeroCompactState,
-                        compactSize = MINIMIZED_HEIGHT_DP.dp,
-                        modifier = navBarModifier,
-                        compactItem = null,
-                        style = navBarStyle,
-                    )
+
+                val tabCount = effectiveTabItems.size.coerceAtLeast(1)
+                val selectedIndex = effectiveTabItems
+                    .indexOfFirst { it.key == selectedTab }
+                    .coerceAtLeast(0)
+                val animatedIndex by animateFloatAsState(
+                    targetValue = selectedIndex.toFloat(),
+                    animationSpec = if (reduceMotion) snap() else NAV_COMPACT_SPRING,
+                    label = "DockTabSelectionIndex",
+                )
+                val selectionPillColor = if (isDark) Color(0x2AFFFFFF) else Color(0x18000000)
+
+                DockGlassSurface(
+                    shape = CircleShape,
+                    backdrop = backdrop,
+                    isDark = isDark,
+                    modifier = navBarModifier,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
+                            .drawBehind {
+                                // Flat, matte selection pill only — no backdrop or reflection under selection.
+                                val slotWidth = size.width / tabCount.toFloat()
+                                val pillLeft = slotWidth * animatedIndex
+                                drawRoundRect(
+                                    color = selectionPillColor,
+                                    topLeft = Offset(pillLeft, 0f),
+                                    size = Size(slotWidth, size.height),
+                                    cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f),
+                                )
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            effectiveTabItems.forEach { item ->
+                                val tab = item.key
+                                val isSelected = tab == selectedTab
+                                val iconTint = if (isSelected) palette.accent else palette.iconInk
+                                val hasLabel = showTabLabels && item.label.isNotEmpty()
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .semantics {
+                                            role = Role.Tab
+                                            selected = isSelected
+                                            contentDescription = tabLabel(tab)
+                                        }
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { onTabSelected(tab) },
+                                        ),
+                                ) {
+                                    if (hasLabel) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            GlasmioTabGlyph(
+                                                tab = tab,
+                                                size = 19.dp,
+                                                tint = iconTint,
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            BasicText(
+                                                text = item.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = TextStyle(
+                                                    fontFamily = appFont,
+                                                    color = iconTint,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                ),
+                                            )
+                                        }
+                                    } else {
+                                        GlasmioTabGlyph(
+                                            tab = tab,
+                                            size = 21.dp,
+                                            tint = iconTint,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1195,6 +1339,7 @@ fun FloatingGlassDock(
                 DockGlassSurface(
                     shape = CircleShape,
                     backdrop = backdrop,
+                    isDark = isDark,
                     modifier = Modifier
                         .offset {
                             IntOffset(
@@ -1281,11 +1426,12 @@ fun FloatingGlassDock(
                 }
             }
 
-            // 3) Native Glasmio glass Settings button + press-light halo + gear glyph.
+            // 3) Smoky glass Settings button + press-light halo + gear glyph.
             val gearScale = 1f + 0.04f * gearLightProgress.value
             DockGlassSurface(
                 shape = CircleShape,
                 backdrop = backdrop,
+                isDark = isDark,
                 modifier = Modifier
                     .offset {
                         IntOffset(
@@ -1370,7 +1516,7 @@ fun FloatingGlassDock(
                 }
             }
 
-            // 4) Native Glasmio glass Mini-Player capsule (circular cover + restored coverless gradient).
+            // 4) Smoky glass Mini-Player capsule (circular cover + restored coverless gradient).
             val activeSong = miniPlayer.song
             if (hasActiveTrack && activeSong != null) {
                 val coverSizeDp = lerpF(40f, 32f, morphProgress)
@@ -1389,6 +1535,7 @@ fun FloatingGlassDock(
                 DockGlassSurface(
                     shape = CircleShape,
                     backdrop = backdrop,
+                    isDark = isDark,
                     modifier = Modifier
                         .offset {
                             IntOffset(

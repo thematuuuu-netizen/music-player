@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -929,7 +930,7 @@ private fun NowPlayingOverlayHost(
 
 /**
  * Native Glasmio glass Search button rendered directly inside `GlasmioBackdropHost.overlayContent`,
- * avoiding the legacy `LocalGlassBackdrop` fallback that caused the solid black circle.
+ * restored with bright light glass (no redesign).
  */
 @Composable
 private fun GlasmioTopSearchButton(
@@ -1021,6 +1022,49 @@ private fun GlasmioTopSearchButton(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
+                    // Bright, clean light glass glaze matching the previous search button (no redesign).
+                    val glazeBrush = if (isDark) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.04f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.48f),
+                                Color.White.copy(alpha = 0.26f),
+                            ),
+                        )
+                    }
+                    drawCircle(brush = glazeBrush)
+
+                    val strokeW = 0.9.dp.toPx()
+                    val rimRadius = (size.minDimension - strokeW) * 0.5f
+                    val rimBrush = if (isDark) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.36f),
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.18f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.90f),
+                                Color.White.copy(alpha = 0.36f),
+                                Color(0x1C000000),
+                            ),
+                        )
+                    }
+                    drawCircle(
+                        brush = rimBrush,
+                        radius = rimRadius,
+                        style = Stroke(width = strokeW),
+                    )
+
                     val p = lightProgress.value.coerceIn(0f, 1f)
                     if (p > 0.001f) {
                         haloRenderer.draw(
