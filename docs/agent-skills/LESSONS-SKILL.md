@@ -87,3 +87,5 @@ had to be selectively rolled back. Binding method now: one
 interaction, one commit, phone gate, then the next. If the phone
 verdict is wrong, only that one commit reverts; previously accepted
 phases are never rolled back.
+
+- Helium complete-file returns drop declarations/imports (MainActivity gradient round be82086: permission, PlaybackSessionService, HaloRenderDebug unresolved). Verify declaration diff vs base before push.
