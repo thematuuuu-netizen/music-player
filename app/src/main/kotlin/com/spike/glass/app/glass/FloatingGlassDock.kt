@@ -3171,10 +3171,3 @@ private fun TabBarCrispContent(snapshot: TabContentRenderSnapshot) {
         }
     }
 }
-```
-
-### Verification Checklist
-- **Braces/parentheses:** Verified balanced across every class, function, composable, lambda, and `when` block.
-- **Preserved external API:** `GlassDockChromeBridge`, `DockViewportMetrics`, `DockScrollCompactState`, `DockScrollBridge`, `rememberDockScrollCompactState`, `MiniPlayerDisplayState`, and `FloatingGlassDock` signatures and defaults are all intact.
-- **Removed:** Old `TabBarPhysics` import and conflicting dual pill `Animatable`s.
-- **Key fixes applied:** Normal `62dp` bar / `62dp` gear circle / `58dp` mini capsule with `10dp` guaranteed gap in a `Column`; exact `liquidum` overlapping pill width (`overlap = 22pt`) and `tabCenter(i)` positioning; `setPrimaryShape` applied to all glass capsules and lifted droplet; `clipChildren = false` on `rootGlass` so the lifted `CLEAR` lens renders cleanly without clipping or deformation.

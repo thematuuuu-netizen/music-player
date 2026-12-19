@@ -142,3 +142,11 @@ had to be selectively rolled back. Binding method now: one
 interaction, one commit, phone gate, then the next. If the phone
 verdict is wrong, only that one commit reverts; previously accepted
 phases are never rolled back.
+
+## 2026-12-19 Helium/glasmio/tab-bar errors
+- Verify Helium complete-file returns before push: declaration-name diff vs current, brace balance, and tail check (markdown fence/checklist appended at FloatingGlassDock.kt:3174 caused syntax error).
+- ImageVector path builder: curveTo, not cubicTo.
+- Glasmio needs GlasmioBackdropHost or crashes; minSdk 31; +80MB with icons; heavier than liquidum selection. Reverted.
+- SfSymbol package io.github.neoruaa.glasmio.icons; GlasmioTabItem param symbol=.
+- Dock signature changes break MainActivity call site; keep defaults.
+- Imitation from screenshots fails; give exact source files.
