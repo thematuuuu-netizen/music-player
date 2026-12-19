@@ -102,8 +102,8 @@ import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.GlassTab
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.icons.SfSymbol
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarStyle
-import io.github.neoruaa.glasmio.scaffold.GlasmioTabItem
+import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
+import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarBottomMargin
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarStyle
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
