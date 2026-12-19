@@ -1,6 +1,6 @@
 # LIVE-RULES.md — canonical rules, always read the latest from `main`
 
-Updated: 2026-12-18 (Tehran). Owner: the user + Muse (orchestrator).
+Updated: 2026-12-10 (Tehran). Owner: the user + Muse (orchestrator).
 Source of this update: external system review (Gemini, brief-only),
 each suggestion accepted or rejected by Muse; only accepted rules are
 below. Rejected suggestions are listed at the end so no session
@@ -132,58 +132,6 @@ VM. CI remains the APK builder; the phone remains acceptance.
     preserves the commits. Muse verifies the branch list after every
     cleanup and reports the remaining branches as evidence.
 
-
-## Approved interaction sources — exact addresses (2026-12-18)
-
-These are the ONLY approved external sources for the interactions
-below. Read the named source file yourself before implementing; cite
-file:line for every ported value. Never copy another repo's glass
-material: glass stays QWEA0, icons stay the app's own.
-
-- **Press glow on glass buttons — PrismalAGSL.**
-  Repo: https://github.com/styropyr0/PrismalAGSL (MIT, 76 stars when
-  checked 2026-12-17; inspected commit `8f9d116`, 2026-12-16).
-  Exact file:
-  `Prismal/src/commonMain/kotlin/com/styropyr0/prismal/interactive/PrismalPressRipple.kt`
-  Behaviour to port exactly: light appears in the glass at the finger,
-  follows the finger, flat wash + radial highlight, spring in/out
-  (damping 0.5, stiffness 300; wash alpha 0.08, highlight alpha 0.15,
-  radius 1.5x min dimension; non-AGSL fallback wash alpha 0.25).
-  Apply to ALL glass buttons EXCEPT tab bar, toggle, and the ruler
-  speed slider. Layer on QWEA0 glass; do not import Prismal glass.
-  Live demo: https://styropyr0.github.io/PrismalAGSL/
-- **Ruler speed slider — PrismalAGSL ruler selector** (same repo).
-  Exact file:
-  `Prismal/src/commonMain/kotlin/com/styropyr0/prismal/components/PrismalRulerSelector.kt`
-  Behaviour: tick ruler slides under a fixed centre needle, ticks
-  magnify near centre, pill value bubble.
-  Range 0.25x-1.75x continuous, two-decimal readout, reset 1.00x.
-- **Selection, springs, press motion, toggle — liquidum.**
-  Repo: https://github.com/mohamedalsamrai/liquidum (MIT).
-  Tab bar/selection/springs in `lib/src/tab_bar/` and `lib/src/lens/`;
-  sheet presentation in `lib/src/glass_sheet.dart`; menu liquid morph
-  in `lib/src/glass_menu.dart` (`_MorphSprings`). Substitute QWEA0
-  glass + app icons for liquidum glass/icons at every dependency.
-- **Now Playing entry morph + search merge.** Motion/springs:
-  liquidum `lib/src/glass_menu.dart` (`_MorphSprings`, Liquid Morph)
-  for the capsule morphing up when a song is tapped, and liquidum
-  `lib/src/tab_bar/minimize.dart` (search circle grows into the field,
-  searchOpen response 0.3 damping 0.78) for search opening. Glass melt
-  neck: QWEA0 Liquid Merge `setSecondaryShape` on the app's own QWEA0
-  glass. Never merge/interfere with the tab-bar capsule. Settled Now
-  Playing/search states stay exactly as specified; morph is transition
-  only. Drag-linked backdrop blur/dim/scale (Control-Center style) is
-  implemented as alpha/scale of a pre-blurred backdrop tied to drag
-  progress, never animated blur radius per frame.
-- **Tab page transition.** liquidum UIKit crossfade: outgoing page
-  fades/blurs to radius 4pt, fade spring response 0.255 damping 0.86
-  (`lib/src/tab_bar/minimize.dart`); tab bar/selection/mini-player
-  untouched, per-tab scroll/state preserved.
-- **Overscroll, all tabs — compose-cupertino.**
-  `CupertinoOverscrollEffect` (example app,
-  `example/composeApp/src/commonMain/kotlin/CupertinoOverscrollEffect.kt`).
-  One rubber-band overscroll on every scrollable tab, not Songs only.
-
 ## Rejected suggestions — do not reintroduce
 
 - Hard-stop after Phase 2 waiting for the phone test. The user ordered
@@ -197,21 +145,3 @@ material: glass stays QWEA0, icons stay the app's own.
 - Wholesale deletion of design skills, skill provenance, or the
   categorised skill tree. Sessions read only their phase slice;
   provenance exists because unverified skill claims broke trust once.
-
-## Lesson loop — the repo is the agent's memory (added 2026-12-18)
-
-The coding agent has no memory between sessions; this repo is its
-memory. Binding on every session, every round:
-
-1. Before any code, read `docs/agent-skills/LESSONS-SKILL.md` on your
-   working branch if it exists. Its lessons are proven failures from
-   the user's phone verdicts; repeating one is a defect, not bad luck.
-2. As the final step of every round, create or update that file with
-   this round's lessons and commit/push it with the round's work.
-   One short entry per lesson: date, the user's phone verdict, the
-   proven root cause, the rule that prevents a repeat, and the
-   guard/test that enforces it.
-3. Lessons come only from evidence — a phone verdict, a crash trace,
-   a proven root cause. Never from speculation, and never the agent
-   grading its own work. A lesson a later verdict overturns is
-   corrected in place, not duplicated.

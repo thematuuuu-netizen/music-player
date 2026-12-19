@@ -27,8 +27,17 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideIn
+import androidx.compose.animation.slideOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,19 +48,27 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -60,6 +77,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spike.glass.app.data.Album
@@ -81,6 +99,16 @@ sealed interface DetailRoute {
     data class AlbumDetail(val albumId: Int) : DetailRoute
     data class ArtistDetail(val artistId: Int) : DetailRoute
     data class PlaylistDetail(val playlistId: String) : DetailRoute
+}
+
+private data class LibraryScreenTarget(val tab: GlassTab, val route: DetailRoute) {
+    val saveKey: String
+        get() = when (val detail = route) {
+            DetailRoute.None -> "library_${tab.name}"
+            is DetailRoute.AlbumDetail -> "album_${detail.albumId}"
+            is DetailRoute.ArtistDetail -> "artist_${detail.artistId}"
+            is DetailRoute.PlaylistDetail -> "playlist_${detail.playlistId}"
+        }
 }
 
 enum class SongSortOrder(val label: String) {
@@ -123,14 +151,47 @@ fun LibraryScreenHost(
     artistOverrides: Map<Int, String> = emptyMap(),
 ) {
     val bg = Color(tokens.backgroundArgb)
+    val overscrollScope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+    val overscroll = remember(density) { SongListOverScrollState(overscrollScope, density) }
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { overscroll.setViewport(it.width, it.height) }
+            .nestedScroll(overscroll)
+            .clipToBounds()
+            .graphicsLayer {
+                translationX = overscroll.displayOffsetPx.x
+                translationY = overscroll.displayOffsetPx.y
+            }
             .background(bg),
     ) {
-        when (detailRoute) {
+        val stateHolder = rememberSaveableStateHolder()
+        val target = LibraryScreenTarget(selectedTab, detailRoute)
+        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+            AnimatedContent(
+            targetState = target,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val direction = if (targetState.tab.ordinal >= initialState.tab.ordinal) 1 else -1
+                val motion = spring<Float>(dampingRatio = 0.86f, stiffness = 610f)
+                val offsetMotion = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 610f)
+                (slideIn(
+                    initialOffset = { size -> IntOffset(direction * (size.width / 40), 0) },
+                    animationSpec = offsetMotion,
+                ) + fadeIn(animationSpec = motion) +
+                    scaleIn(initialScale = 0.985f, animationSpec = motion)) togetherWith
+                    (slideOut(
+                        targetOffset = { size -> IntOffset(-direction * (size.width / 40), 0) },
+                        animationSpec = offsetMotion,
+                    ) + fadeOut(animationSpec = motion))
+            },
+            label = "Library page transition",
+        ) { page ->
+            stateHolder.SaveableStateProvider(page.saveKey) {
+                when (val route = page.route) {
             is DetailRoute.AlbumDetail -> {
-                val album = albums.firstOrNull { it.id == detailRoute.albumId }
+                val album = albums.firstOrNull { it.id == route.albumId }
                 if (album != null) {
                     AlbumDetailView(
                         album = album,
@@ -152,7 +213,7 @@ fun LibraryScreenHost(
                 }
             }
             is DetailRoute.ArtistDetail -> {
-                val artist = artists.firstOrNull { it.id == detailRoute.artistId }
+                val artist = artists.firstOrNull { it.id == route.artistId }
                 if (artist != null) {
                     ArtistDetailView(
                         artist = artist,
@@ -176,7 +237,7 @@ fun LibraryScreenHost(
                 }
             }
             is DetailRoute.PlaylistDetail -> {
-                val playlist = playlists.firstOrNull { it.id == detailRoute.playlistId }
+                val playlist = playlists.firstOrNull { it.id == route.playlistId }
                 if (playlist != null) {
                     PlaylistDetailView(
                         playlist = playlist,
@@ -203,7 +264,7 @@ fun LibraryScreenHost(
                 }
             }
             DetailRoute.None -> {
-                when (selectedTab) {
+                when (page.tab) {
                     GlassTab.HOME -> HomeTabView(
                         songs = songs,
                         albums = albums,
@@ -286,10 +347,13 @@ fun LibraryScreenHost(
                         onToggleFavorite = onToggleFavorite,
                         onOpenSongMore = onOpenSongMore,
                     )
+                    }
                 }
             }
         }
+        }
     }
+}
 }
 
 @Composable
@@ -662,6 +726,7 @@ private fun SongsTabView(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
         item(key = "songs_header") {

@@ -11,30 +11,103 @@ import com.spike.glass.design.glass.AgslShaders
 import com.spike.glass.design.glass.HardwareShaderPolicy
 import com.spike.glass.design.glass.ShaderRenderMode
 
-data class HaloUniforms(
-    val widthPx: Float,
-    val heightPx: Float,
-    val color0Argb: Long,
-    val color1Argb: Long,
-    val color2Argb: Long,
-    val uStrength: Float,
-    val uDensity: Float,
-    val phase: Float,
-    val uSpeed: Float,
-    val distance: Float,
-    val fovDeg: Float,
-    val posX: Float,
-    val rotZDeg: Float,
-    val brightness: Float,
-    val grainAmt: Float,
-    val envAmt: Float,
-    val bassLift: Float,
-)
+/**
+ * Reusable Halo uniform holder (`KNOWN-BUGS.md` §24 fix: zero per-draw allocation).
+ * One instance lives per [AnimatedHaloSurface]; fields are overwritten in place each draw.
+ */
+class HaloUniforms(
+    var widthPx: Float = 1f,
+    var heightPx: Float = 1f,
+    var color0Argb: Long = 0L,
+    var color1Argb: Long = 0L,
+    var color2Argb: Long = 0L,
+    var uStrength: Float = 0f,
+    var uDensity: Float = 0f,
+    var phase: Float = 0f,
+    var uSpeed: Float = 0f,
+    var distance: Float = 0f,
+    var fovDeg: Float = 0f,
+    var posX: Float = 0f,
+    var rotZDeg: Float = 0f,
+    var brightness: Float = 0f,
+    var grainAmt: Float = 0f,
+    var envAmt: Float = 0f,
+    var bassLift: Float = 0f,
+) {
+    fun copyFrom(other: HaloUniforms) {
+        widthPx = other.widthPx
+        heightPx = other.heightPx
+        color0Argb = other.color0Argb
+        color1Argb = other.color1Argb
+        color2Argb = other.color2Argb
+        uStrength = other.uStrength
+        uDensity = other.uDensity
+        phase = other.phase
+        uSpeed = other.uSpeed
+        distance = other.distance
+        fovDeg = other.fovDeg
+        posX = other.posX
+        rotZDeg = other.rotZDeg
+        brightness = other.brightness
+        grainAmt = other.grainAmt
+        envAmt = other.envAmt
+        bassLift = other.bassLift
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is HaloUniforms) return false
+        return widthPx == other.widthPx &&
+            heightPx == other.heightPx &&
+            color0Argb == other.color0Argb &&
+            color1Argb == other.color1Argb &&
+            color2Argb == other.color2Argb &&
+            uStrength == other.uStrength &&
+            uDensity == other.uDensity &&
+            phase == other.phase &&
+            uSpeed == other.uSpeed &&
+            distance == other.distance &&
+            fovDeg == other.fovDeg &&
+            posX == other.posX &&
+            rotZDeg == other.rotZDeg &&
+            brightness == other.brightness &&
+            grainAmt == other.grainAmt &&
+            envAmt == other.envAmt &&
+            bassLift == other.bassLift
+    }
+
+    override fun hashCode(): Int {
+        var result = widthPx.hashCode()
+        result = 31 * result + heightPx.hashCode()
+        result = 31 * result + color0Argb.hashCode()
+        result = 31 * result + color1Argb.hashCode()
+        result = 31 * result + color2Argb.hashCode()
+        result = 31 * result + uStrength.hashCode()
+        result = 31 * result + uDensity.hashCode()
+        result = 31 * result + phase.hashCode()
+        result = 31 * result + uSpeed.hashCode()
+        result = 31 * result + distance.hashCode()
+        result = 31 * result + fovDeg.hashCode()
+        result = 31 * result + posX.hashCode()
+        result = 31 * result + rotZDeg.hashCode()
+        result = 31 * result + brightness.hashCode()
+        result = 31 * result + grainAmt.hashCode()
+        result = 31 * result + envAmt.hashCode()
+        result = 31 * result + bassLift.hashCode()
+        return result
+    }
+}
 
 /**
  * Single centralized hardware-only shader gate & factory (`KNOWN-BUGS.md` §1) for app-owned
  * AGSL effects (`HALO_AGSL`; glass chrome uses QWEA0 `:liquidglass`).
  * No other file in `:app` constructs `RuntimeShader` or `RenderEffect.createRuntimeShaderEffect`.
+ *
+ * `KNOWN-BUGS.md` §24 fix: Halo effects are memoized per surface key and rebuilt only when the
+ * uniform set actually changes. Skia snapshots uniforms into the image filter at creation
+ * (`SkRuntimeImageFilter` copy-constructs `fRuntimeEffectBuilder`), so a cached effect is safe to
+ * reuse across draw passes — including QWEA0 glass backdrop-capture passes — and no RenderEffect
+ * is allocated per frame or per pass.
  */
 class HardwareShaderHost(
     private val policy: HardwareShaderPolicy = HardwareShaderPolicy(),
@@ -42,6 +115,13 @@ class HardwareShaderHost(
     private var haloShader: Any? = null
     private var frame2Unlocked: Boolean = false
     private var promotionScheduled: Boolean = false
+
+    private class HaloFxCacheEntry {
+        val uniforms: HaloUniforms = HaloUniforms()
+        var fx: RenderEffect? = null
+    }
+
+    private val haloFxCache = HashMap<Any, HaloFxCacheEntry>()
 
     fun onFrame2ScheduledTick() {
         frame2Unlocked = true
@@ -70,6 +150,7 @@ class HardwareShaderHost(
     }
 
     fun buildHaloEffect(
+        surfaceKey: Any,
         nativeCanvas: Canvas,
         uniforms: HaloUniforms,
         onScheduleFrame2: () -> Unit,
@@ -78,8 +159,16 @@ class HardwareShaderHost(
         if (mode != ShaderRenderMode.RUNTIME_SHADER || !nativeCanvas.isHardwareAccelerated || Build.VERSION.SDK_INT < 33) {
             return ShaderRenderMode.MATTE_FALLBACK to null
         }
+        val entry = haloFxCache.getOrPut(surfaceKey) { HaloFxCacheEntry() }
+        val cached = entry.fx
+        if (cached != null && entry.uniforms == uniforms) {
+            return ShaderRenderMode.RUNTIME_SHADER to cached
+        }
         val fx = Api33Impl.buildHaloEffect(getOrCreateHaloShader(), uniforms)
-        return ShaderRenderMode.RUNTIME_SHADER to fx.asComposeRenderEffect()
+        val composeFx = fx.asComposeRenderEffect()
+        entry.uniforms.copyFrom(uniforms)
+        entry.fx = composeFx
+        return ShaderRenderMode.RUNTIME_SHADER to composeFx
     }
 
     @RequiresApi(33)

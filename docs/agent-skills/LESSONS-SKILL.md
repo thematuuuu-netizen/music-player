@@ -9,18 +9,47 @@ only from evidence — a phone verdict, a crash trace, a proven root
 cause — never speculation, never the agent grading its own work.
 Repeating a lesson below is a defect, not bad luck.
 
+## 2026-12-18 — Search press-light experiment rejected; remove it and close the phase
+- Phone verdicts: at `ec9d9de`, Search was white instead of hamburger grey
+  and its light was invisible. At `0af076b`, the replacement spot was still
+  not visible on the glass.
+- Proven root cause for the first failure: a white tint at light-mode alpha
+  0.24 over a light page made the disc white; a white spot peaking at 0.20
+  had no contrast there. The restart used the QWEA0 disc unchanged and tried
+  a white 0.22 peak, 0.55× radius, transparent-ended Gaussian-style stops,
+  bounded progress, and 0.5/300 spring; the phone verdict still rejected the
+  light. No root cause for that second invisibility is claimed.
+- Removal order: the user ordered the press light removed entirely and
+  declared the phase closed; do not implement another version or propose
+  alternatives.
+- Guard: restore Search exactly to the no-light QWEA0 state at `466a990`;
+  no press-light state, draw layer, or opt-in remains in `app/` or `design/`.
+  The Search icon/callback and every other surface remain unchanged.
+  `scripts/check-pitfalls.sh` passes 24 checks; this phase is closed by the
+  user's phone verdict and removal order.
+
+
 ## 2026-12-18 — press glow rendered as a raw white square
 - Phone verdict: REJECTED (build `362855f`). Pressing a glass button
   showed a hard white square instead of a soft round glow under the
   finger.
 - Proven root cause: the Prismal press light was reimplemented with a
   Compose radial-gradient brush instead of Prismal's AGSL smoothstep
-  falloff (`PrismalPressRipple.kt`). Same numbers, wrong mechanism.
+  falloff. Exact source verified at PrismalAGSL master commit
+  `8f9d1160305f9becb2755e490b9c1038fe87b6ec`: wash/highlight/spring/fallback
+  in `PrismalPressRipple.kt:41-44,71-96`; imported shader in
+  `internal/PrismalAgslShaders.kt:40-41`, whose
+  `agsl/press_ripple.agsl:6-9` contains the circular smoothstep.
 - Rule: never substitute the mechanism when porting an interaction.
-  Take the source's actual shader/spring code; if an exact port is
-  impossible, stop and report the limit instead of inventing a
+  Use the exact AGSL and spring behind the central hardware gate; use
+  the plain-white fallback only when the shader is unavailable. If an
+  exact port is impossible, stop and report rather than inventing a
   replacement.
-- Guard: one button first, phone gate, before applying to all buttons.
+- Historical guard: the Stage 3 `PrismalPressGlowTest` asserted that
+  overlay's source values and Search-only opt-in. It was intentionally
+  deleted in Stage 3E with the rejected overlay implementation. The later
+  Prismal integration was removed in restart commit `466a990`; the current
+  implementation is the isolated QWEA0 Search spot documented above.
 
 ## 2026-12-18 — every glass disc displaced from its icon
 - Phone verdict: REJECTED (build `362855f`). All glass discs sat
@@ -81,6 +110,32 @@ Repeating a lesson below is a defect, not bad luck.
   the cap is discarded, never accumulated.
 - Guard: hard-fling test to both edges in the phone checklist.
 
+## 2026-12-17 — tempo bubble sampled the Songs page, tempo was misplaced
+- Phone verdict: Stage 2 fixed the hamburger crash and overscroll, but the tempo bubble still showed the Songs list through it and Playback Speed remained in the wrong place.
+- Proven root cause: `PlaybackSpeedRulerCard` used `backdrop?.backdropView`, which is `backdropContentView` behind the modal. The Now Playing music-settings sheet is drawn in `modalOverlayView`, so the bubble sampled the page instead of the card surface beneath it. The same ruler was also composed in the hamburger drawer and the separate audio sheet.
+- Rule: a modal glass element samples a dedicated sibling surface inside that sheet, behind the glass; never the modal host containing it and never the global page backdrop. Tempo appears only in the intended Now Playing Music Settings sheet.
+- QWEA0 structure: tag `v2.0.11`, `LiquidGlassButton.kt:48-60` embeds its label in the glass view; `LiquidGlassView.kt:756-768,780-805` captures an explicitly assigned source view and warns against self/descendant sources.
+- Guard: source-contract test asserts a sheet-card sibling is created before the QWEA0 view, only one `PlaybackSpeedRulerCard` call remains in Now Playing, and neither the Drawer nor standalone audio sheet contains a speed ruler. Phone checklist checks the sheet-surface refraction and drawer placement.
+
+## 2026-12-17 — fling release timing and search-list scope
+- Phone verdicts: the 2.5A hard-fling stretch was absent; 2.5B restored
+  the approved 12% cap but held it for about two seconds before release.
+  Direct at-edge pulls remained approved. Search-console pulls moved the
+  whole page; only the results list should move.
+- Proven root cause of the hold: at `8578edf`,
+  `SongListOverScroll.kt:68-78` applied the capped offset during SideEffect,
+  while `:91-96` started its spring only in `onPostFling`, after the child
+  fling completed. Proven root cause of whole-page movement: before 2.5C,
+  `ChromeAndSettingsOverlays.kt:289-302` attached the connection and
+  translation to the outer Column containing search chrome and the list.
+- Rule: start the same zero-velocity release spring at first edge contact,
+  preserve the approved cap and direct-pull path, and attach search overscroll
+  only to the results LazyColumn—not its containing console.
+- Guard: source-contract tests require the edge spring in SideEffect, no
+  deferred edge spring in onPostFling, and search transform/nested-scroll
+  modifiers on the LazyColumn while the console remains unshifted. Phone
+  checklist checks immediate return and a stationary search page.
+
 ## Method lesson — 2026-12-18
 Six fixes shipped with no phone gate between them and the whole round
 had to be selectively rolled back. Binding method now: one
@@ -88,4 +143,12 @@ interaction, one commit, phone gate, then the next. If the phone
 verdict is wrong, only that one commit reverts; previously accepted
 phases are never rolled back.
 
-- Helium complete-file returns drop declarations/imports (MainActivity gradient round be82086: permission, PlaybackSessionService, HaloRenderDebug unresolved). Verify declaration diff vs base before push.
+## 2026-12-19 Helium/glasmio/tab-bar errors
+- Verify Helium complete-file returns before push: declaration-name diff vs current, brace balance, and tail check (markdown fence/checklist appended at FloatingGlassDock.kt:3174 caused syntax error).
+- ImageVector path builder: curveTo, not cubicTo.
+- Glasmio needs GlasmioBackdropHost or crashes; minSdk 31; +80MB with icons; heavier than liquidum selection. Reverted.
+- SfSymbol package io.github.neoruaa.glasmio.icons; GlasmioTabItem param symbol=.
+- Dock signature changes break MainActivity call site; keep defaults.
+- Imitation from screenshots fails; give exact source files.
+
+- Main was an incomplete copy of press-light-helium-test 239c5cd (missing PlaybackSessionService, AudioPermissionFlow, Halo files, truncated LiquidumGlassButton/Chrome): main builds red with unresolved imports. Before pushing to main, diff full tree vs phone-approved branch and verify no dropped declarations/imports and overlay call sites.

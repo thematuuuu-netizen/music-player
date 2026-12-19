@@ -2,6 +2,8 @@ package com.spike.glass.design
 
 import com.spike.glass.design.player.BassEnergyTracker
 import com.spike.glass.design.player.FiveBandEqProcessor
+import com.spike.glass.design.player.HaloPhaseMotion
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
@@ -10,12 +12,14 @@ import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.HaloConfig
 import com.spike.glass.design.tokens.MotionStyleChoice
 import com.spike.glass.design.tokens.RepeatMode
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PlaybackAndLibraryMathTest {
@@ -25,6 +29,121 @@ class PlaybackAndLibraryMathTest {
         assertEquals(204_000L, PlaybackTimeFormat.parseDurationMs("3:24"))
         assertEquals("3:24", PlaybackTimeFormat.formatDurationMs(204_000L))
         assertEquals("0:05", PlaybackTimeFormat.formatDurationMs(5_200L))
+    }
+
+    @Test
+    fun pitchControlsUseBoundedEqualTemperedSemitoneSteps() {
+        for (semitones in -24..24) {
+            val ratio = PlaybackRateMath.ratioForSemitones(semitones)
+            assertTrue(ratio in 0.25f..4f)
+            assertEquals(semitones, PlaybackRateMath.semitonesFromRatio(ratio))
+        }
+        assertEquals(0.25f, PlaybackRateMath.ratioForSemitones(-24))
+        assertEquals(0.5f, PlaybackRateMath.ratioForSemitones(-12))
+        assertEquals(1f, PlaybackRateMath.ratioForSemitones(0))
+        assertEquals(2f, PlaybackRateMath.ratioForSemitones(12))
+        assertEquals(4f, PlaybackRateMath.ratioForSemitones(24))
+        assertEquals(PlaybackRateMath.ratioForSemitones(1), PlaybackRateMath.stepPitchBySemitone(1f, 1), 1e-6f)
+        assertEquals(PlaybackRateMath.ratioForSemitones(-1), PlaybackRateMath.stepPitchBySemitone(1f, -1), 1e-6f)
+        assertEquals(-24, PlaybackRateMath.semitonesFromRatio(0.1f))
+        assertEquals(24, PlaybackRateMath.semitonesFromRatio(8f))
+        assertEquals(PlaybackRateMath.ratioForSemitones(-24), PlaybackRateMath.stepPitchBySemitone(PlaybackRateMath.ratioForSemitones(-24), -1))
+        assertEquals(PlaybackRateMath.ratioForSemitones(24), PlaybackRateMath.stepPitchBySemitone(PlaybackRateMath.ratioForSemitones(24), 1))
+        assertEquals(1f, PlaybackRateMath.coerceRatio(Float.NaN))
+        assertEquals(0.25f, PlaybackRateMath.coercePitchRatio(0.1f))
+        assertEquals(4f, PlaybackRateMath.coercePitchRatio(6f))
+        assertEquals(0.25f, PlaybackRateMath.coerceSpeedRatio(0.1f))
+        assertEquals(1.75f, PlaybackRateMath.coerceSpeedRatio(3f))
+        assertEquals("+24 st", PlaybackRateMath.formatSemitones(4f))
+        assertEquals("0 st", PlaybackRateMath.formatSemitones(1f))
+    }
+
+    @Test
+    fun playbackControlsKeepSpeedAndPitchIndependentAndUseTheSharedBounds() {
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("repo root not found")
+        val controller = File(root, "app/src/main/kotlin/com/spike/glass/app/player/AudioPlaybackController.kt").readText()
+        val settings = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt").readText()
+        val nowPlaying = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt").readText()
+        val service = File(root, "app/src/main/kotlin/com/spike/glass/app/player/PlaybackSessionService.kt").readText()
+        assertTrue(controller.contains("PlaybackParameters(speed, pitch)"))
+        assertTrue(service.contains(".setEnableAudioOutputPlaybackParameters(true)"))
+        assertTrue(service.contains(".setAudioProcessors(arrayOf(processor))"))
+        assertTrue(controller.contains("speed = PlaybackRateMath.coerceSpeedRatio(newSpeed)"))
+        assertTrue(controller.contains("pitch = PlaybackRateMath.coercePitchRatio(newPitch)"))
+        assertTrue(settings.contains("PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)"))
+        assertTrue(settings.contains("PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)"))
+        assertTrue(settings.contains("fun PlaybackSpeedRulerCard("))
+        assertTrue(settings.contains("SPEED_RULER_VALUE_PER_TICK = 0.01f"))
+        assertTrue(settings.contains("String.format(Locale.ROOT, \"%.2fx\", value)"))
+        assertTrue(nowPlaying.contains("onValueChange = onSetSpeed"))
+        assertTrue(nowPlaying.contains("PlaybackSpeedRulerCard("))
+        val drawer = settings.substringAfter("fun DrawerAndSettingsPanel(")
+            .substringBefore("fun SettingsGroupCard(")
+        val standaloneAudioSheet = nowPlaying.substringAfter("fun NowPlayingAudioSheet(")
+        assertFalse(drawer.contains("PlaybackSpeedRulerCard("), "tempo is not a Drawer setting")
+        assertFalse(standaloneAudioSheet.contains("PlaybackSpeedRulerCard("), "tempo is only in Now Playing Music Settings")
+        assertEquals(1, Regex("PlaybackSpeedRulerCard\\(").findAll(nowPlaying).count())
+        assertTrue(nowPlaying.contains("PlaybackRateMath.formatSemitones(settings.playbackPitch)"))
+    }
+
+    @Test
+    fun tempoValueBubbleUsesQweaClearGlassAndItsOwnCenteredContent() {
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("repo root not found")
+        val settings = File(root, "app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt").readText()
+        val speedCard = settings.substringAfter("fun PlaybackSpeedRulerCard(")
+            .substringBefore("private const val SPEED_RULER_VALUE_PER_TICK")
+
+        assertTrue(speedCard.contains("val bubbleSurfaceColor = Color(tokens.surfaceArgb)"))
+        assertTrue(speedCard.contains("FrameLayout(ctx).apply"))
+        assertTrue(speedCard.contains("val surfaceView = View(ctx).apply"))
+        assertTrue(speedCard.contains("backdropSource = surfaceView"))
+        assertTrue(speedCard.indexOf("val surfaceView = View(ctx)") < speedCard.indexOf("val glassView = BatterySafeLiquidGlassView(ctx)"))
+        assertTrue(speedCard.contains("72.dp.roundToPx()"))
+        assertTrue(speedCard.contains("32.dp.roundToPx()"))
+        assertTrue(speedCard.contains("Gravity.TOP or Gravity.CENTER_HORIZONTAL"))
+        assertFalse(speedCard.contains("LocalView.current"), "the modal host contains the bubble and must not be sampled")
+        assertFalse(speedCard.contains("backdrop?.backdropView"), "the global page backdrop must not be sampled")
+        assertTrue(speedCard.contains("Qwea0GlassConfigs.applyClearButton("))
+        assertTrue(speedCard.contains("glassView.addView("))
+        assertTrue(speedCard.contains("FrameLayout.LayoutParams.MATCH_PARENT"))
+        assertTrue(speedCard.contains("Gravity.CENTER"))
+        assertTrue(speedCard.contains("textAlignment = View.TEXT_ALIGNMENT_CENTER"))
+        assertTrue(speedCard.contains("text = display"))
+        assertFalse(speedCard.contains("BasicText(\n                    text = display"))
+    }
+
+    @Test
+    fun haloPhaseClockEasesVelocityToRestWithoutReseedingOnTrackSelection() {
+        var rate = 0f
+        repeat(18) { rate = HaloPhaseMotion.approachRate(rate, 1f, 0.05, reduceMotion = false) }
+        assertTrue(rate > 0.9f)
+
+        var previous = rate
+        repeat(60) {
+            rate = HaloPhaseMotion.approachRate(rate, 0f, 0.05, reduceMotion = false)
+            assertTrue(rate <= previous, "pause must monotonically ease phase velocity")
+            previous = rate
+        }
+        assertEquals(0f, rate)
+        assertEquals(0f, HaloPhaseMotion.phaseDelta(0.05, 0.2f, 0f))
+        assertTrue(HaloPhaseMotion.phaseDelta(0.05, 0.2f, 1f) > 0f)
+        assertEquals(0f, HaloPhaseMotion.approachRate(rate, 1f, 0.05, reduceMotion = true))
+
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+            ?: error("repo root not found")
+        val controller = File(root, "app/src/main/kotlin/com/spike/glass/app/player/AudioPlaybackController.kt").readText()
+        val selection = controller.substringAfter("private fun selectIndexAndPlay(index: Int)")
+            .substringBefore("private fun restoreQueueFromSession(")
+        val stepper = File(root, "app/src/main/kotlin/com/spike/glass/app/glass/HaloSurface.kt").readText()
+        assertFalse(controller.contains("haloSongSeededId"))
+        assertFalse(selection.contains("haloPhase ="), "track changes must not assign a new phase seed")
+        assertTrue(controller.contains("HaloPhaseMotion.approachRate("))
+        assertTrue(stepper.contains("val shouldRun = active && !reduceMotion"))
     }
 
     @Test

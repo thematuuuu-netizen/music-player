@@ -2,6 +2,7 @@ package com.spike.glass.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AccentPalette
 import com.spike.glass.design.tokens.AppFontChoice
@@ -30,6 +31,7 @@ data class AppSettingsState(
     val songTitleOverrides: Map<Int, String> = emptyMap(),
     val songArtistOverrides: Map<Int, String> = emptyMap(),
     val hasRequestedAudioPermission: Boolean = false,
+    val hasDismissedAudioRationale: Boolean = false,
 ) {
     companion object {
         val DEFAULT_FAVORITE_IDS: Set<Int> = setOf(3, 9, 16, 22, 30)
@@ -113,8 +115,8 @@ class PrefsStore(context: Context) {
             palette = palette,
             fontChoiceId = AppFontChoice.fromId(prefs.getString(KEY_FONT_CHOICE, AppFontChoice.SANS.id)).id,
             motionStyleId = MotionStyleChoice.fromId(prefs.getString(KEY_MOTION_STYLE, MotionStyleChoice.LIQUIDUM.id)).id,
-            playbackSpeed = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f),
-            playbackPitch = prefs.getFloat(KEY_PLAYBACK_PITCH, 1.0f).coerceIn(0.5f, 2.0f),
+            playbackSpeed = PlaybackRateMath.coerceSpeedRatio(prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f)),
+            playbackPitch = PlaybackRateMath.coercePitchRatio(prefs.getFloat(KEY_PLAYBACK_PITCH, 1.0f)),
             eqEnabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
             eqBandsDb = eqBands,
             lyricsFontScale = prefs.getFloat(KEY_LYRICS_FONT_SCALE, 1.05f).coerceIn(0.8f, 1.6f),
@@ -125,6 +127,11 @@ class PrefsStore(context: Context) {
             songTitleOverrides = titleOverrides,
             songArtistOverrides = artistOverrides,
             hasRequestedAudioPermission = prefs.getBoolean(KEY_AUDIO_PERMISSION_REQUESTED, false),
+            // Preserve existing installs where the old flag also recorded rationale dismissal.
+            hasDismissedAudioRationale = prefs.getBoolean(
+                KEY_AUDIO_RATIONALE_DISMISSED,
+                prefs.getBoolean(KEY_AUDIO_PERMISSION_REQUESTED, false),
+            ),
         )
     }
 
@@ -165,11 +172,11 @@ class PrefsStore(context: Context) {
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, speed.coerceIn(0.5f, 2.0f)).apply()
+        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, PlaybackRateMath.coerceSpeedRatio(speed)).apply()
     }
 
     fun setPlaybackPitch(pitch: Float) {
-        prefs.edit().putFloat(KEY_PLAYBACK_PITCH, pitch.coerceIn(0.5f, 2.0f)).apply()
+        prefs.edit().putFloat(KEY_PLAYBACK_PITCH, PlaybackRateMath.coercePitchRatio(pitch)).apply()
     }
 
     fun setEqEnabled(enabled: Boolean) {
@@ -211,6 +218,10 @@ class PrefsStore(context: Context) {
 
     fun setHasRequestedAudioPermission(requested: Boolean) {
         prefs.edit().putBoolean(KEY_AUDIO_PERMISSION_REQUESTED, requested).apply()
+    }
+
+    fun setHasDismissedAudioRationale(dismissed: Boolean) {
+        prefs.edit().putBoolean(KEY_AUDIO_RATIONALE_DISMISSED, dismissed).apply()
     }
 
     private fun encodeStringMap(map: Map<Int, String>): String =
@@ -285,5 +296,6 @@ class PrefsStore(context: Context) {
         private const val KEY_TITLE_OVERRIDES = "song_title_overrides"
         private const val KEY_ARTIST_OVERRIDES = "song_artist_overrides"
         private const val KEY_AUDIO_PERMISSION_REQUESTED = "audio_permission_requested"
+        private const val KEY_AUDIO_RATIONALE_DISMISSED = "audio_rationale_dismissed"
     }
 }

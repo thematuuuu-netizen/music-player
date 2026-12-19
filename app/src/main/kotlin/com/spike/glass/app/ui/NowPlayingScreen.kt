@@ -1,5 +1,7 @@
 package com.spike.glass.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -48,15 +50,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -64,6 +70,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -88,6 +95,9 @@ import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.glass.AnimatedHaloSurface
 import com.spike.glass.app.glass.BatterySafeLiquidGlassView
+import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
+import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
+import com.spike.glass.app.glass.CapsulePressHaloRenderer
 import com.spike.glass.app.glass.HaloFrameStepper
 import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
@@ -97,6 +107,8 @@ import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.AudioPlaybackController
+import com.spike.glass.design.player.PauseColorMath
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.PlaybackUiState
@@ -105,11 +117,32 @@ import com.spike.glass.design.tokens.ArtworkScrimTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
-import kotlin.math.PI
-import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
+import kotlinx.coroutines.launch
+
+/**
+ * Pause-gradient ease duration (`§4`). The prompt mandates an ease but states no duration —
+ * 450 ms is a CHOSEN constant, flagged as such; `FastOutSlowInEasing` is the standard ease.
+ */
+private const val NP_PAUSE_EASE_MS = 450
+
+/**
+ * Output damping for the Now Playing control capsule's `GlassPressPhysics` transform so it
+ * stretches and drifts noticeably less on finger drag with the same spring feel.
+ * (`GlassPressPhysics.kt` is outside the editable sources here; buttons are untouched.)
+ */
+private const val NP_CAPSULE_SCALE_RESPONSE = 0.40f
+private const val NP_CAPSULE_DRIFT_RESPONSE = 0.40f
+
+/** `§4`: eases one gradient palette colour toward dark monochrome as the pause factor rises. */
+private fun Color.pauseAdjusted(factor: Float): Color =
+    if (factor <= 0f) {
+        this
+    } else {
+        // toArgb() is Int; the math is Long ARGB — normalize and come back via Color(Int).
+        Color(PauseColorMath.monoDarkenArgb(toArgb().toLong() and 0xFFFFFFFFL, factor).toInt())
+    }
 
 enum class NowPlayingSheet {
     NONE,
@@ -124,13 +157,8 @@ enum class NowPlayingSheet {
  * Layer 1 (`glassOverlayView`) QWEA0 glass controls refract live Halo or static cover-palette
  * gradient cleanly (`KNOWN-BUGS.md` §18).
  *
- * Each real gradient is independently wired to its own floating bubble section:
- * - `NP_COVER_BG`: cover-palette vertical gradient
- * - `NP_COVERLESS_BG`: coverless NP backdrop halo/gradient (separate from lyrics & capsule)
- * - `NP_COVERLESS_CARD`: coverless square artwork card halo/gradient
- * - `NP_LYRICS_BG`: lyrics-open backdrop halo/gradient
- * - `NP_TOP_SCRIM`: top contrast scrim
- * - `NP_BOTTOM_SCRIM`: bottom contrast scrim
+ * - Cover present (`!showLyrics`): static blur-free vertical gradient from cover palette + sharp rounded square cover.
+ * - Coverless or Lyrics open: animated `HALO_AGSL` (`<= 128px` render buffer, pauses when not playing/foreground).
  */
 @Composable
 fun NowPlayingBackdropLayer(
@@ -142,32 +170,12 @@ fun NowPlayingBackdropLayer(
     reduceMotion: Boolean,
     tokens: AppColorTokens,
     transitionProgress: Float,
-    gradientController: GradientTuningController? = LocalGradientTuningController.current,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: true
     val isForeground = backdrop?.isForeground != false
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
-
-    // Observe live tuning updates and refresh glass refraction
-    val gradVersion = gradientController?.renderVersion ?: 0
-    LaunchedEffect(backdrop, gradVersion) {
-        backdrop?.invalidateAllGlassViews()
-    }
-
-    val coverBgCfg = gradientController?.configOf(GradientSectionId.NP_COVER_BG)
-        ?: remember { GradientSectionConfig.defaultFor(GradientSectionId.NP_COVER_BG, 1) }
-    val coverlessBgCfg = gradientController?.configOf(GradientSectionId.NP_COVERLESS_BG)
-        ?: remember { GradientSectionConfig.defaultFor(GradientSectionId.NP_COVERLESS_BG, 2) }
-    val coverlessCardCfg = gradientController?.configOf(GradientSectionId.NP_COVERLESS_CARD)
-        ?: remember { GradientSectionConfig.defaultFor(GradientSectionId.NP_COVERLESS_CARD, 3) }
-    val lyricsBgCfg = gradientController?.configOf(GradientSectionId.NP_LYRICS_BG)
-        ?: remember { GradientSectionConfig.defaultFor(GradientSectionId.NP_LYRICS_BG, 4) }
-    val topScrimCfg = gradientController?.configOf(GradientSectionId.NP_TOP_SCRIM)
-        ?: remember { GradientSectionConfig.defaultFor(GradientSectionId.NP_TOP_SCRIM, 5) }
-    val bottomScrimCfg = gradientController?.configOf(GradientSectionId.NP_BOTTOM_SCRIM)
-        ?: remember { GradientSectionConfig.defaultFor(GradientSectionId.NP_BOTTOM_SCRIM, 6) }
 
     val coverSrc = remember(song.id, resolvedCoverIndex, settings.songCoverOverrides) {
         CoverLoader.resolvedCoverSource(song, settings.songCoverOverrides).let { src ->
@@ -177,16 +185,24 @@ fun NowPlayingBackdropLayer(
     val coverBitmap = CoverLoader.rememberCoverBitmap(coverSrc, 768)
     val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverBitmap != null)
     val showHaloBackdrop = showLyrics || coverBitmap == null
-    val activeHaloCfg = if (showLyrics) lyricsBgCfg else coverlessBgCfg
 
-    val animateHalo = showHaloBackdrop && activeHaloCfg.enabled && isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
+    // §4: ONE animated factor at rest when finished — pause eases ONLY the gradient palette
+    // colours to dark monochrome and resume eases them back. No overlay exists above the
+    // cover/text/icons/capsule; the gradient itself is never removed.
+    val pauseFactor by animateFloatAsState(
+        targetValue = if (isPlaying) 0f else 1f,
+        animationSpec = tween(durationMillis = NP_PAUSE_EASE_MS, easing = FastOutSlowInEasing),
+        label = "npPauseFade",
+    )
+
+    val animateHalo = showHaloBackdrop && isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
     DisposableEffect(backdrop, animateHalo) {
         val endMotion = if (animateHalo) backdrop?.beginAnimationMotion() else null
         onDispose { endMotion?.invoke() }
     }
 
     HaloFrameStepper(
-        active = showHaloBackdrop && activeHaloCfg.enabled && isForeground && transitionProgress > 0.001f,
+        active = showHaloBackdrop && isForeground && transitionProgress > 0.001f,
         player = player,
         reduceMotion = reduceMotion,
         onTicked = { backdrop?.invalidateAllGlassViews() },
@@ -208,142 +224,54 @@ fun NowPlayingBackdropLayer(
             .background(bgBase),
     ) {
         if (!showHaloBackdrop && coverBitmap != null && coverPalette != null) {
-            if (coverBgCfg.enabled && coverBgCfg.intensity > 0.004f) {
-                val baseTop = if (isDark) {
-                    lerp(Color(coverPalette.second), bgBase, 0.22f)
-                } else {
-                    lerp(Color(coverPalette.second), bgBase, 0.42f)
-                }
-                val baseMid = if (isDark) {
-                    lerp(Color(coverPalette.first), bgBase, 0.36f)
-                } else {
-                    lerp(Color(coverPalette.first), bgBase, 0.58f)
-                }
-                val bottomFade = coverBgCfg.softness.coerceIn(0.10f, 1.0f)
-                val baseBottom = lerp(Color(coverPalette.third), bgBase, bottomFade)
-
-                val tintColor = gradientSectionColor(coverBgCfg, isDark, alphaOverride = 1f)
-                val tintMix = (coverBgCfg.saturation * 0.65f).coerceIn(0f, 1f)
-
-                val topTinted = if (tintMix > 0.005f) lerp(baseTop, tintColor, tintMix) else baseTop
-                val midTinted = if (tintMix > 0.005f) lerp(baseMid, tintColor, tintMix * 0.85f) else baseMid
-                val bottomTinted = if (tintMix > 0.005f) lerp(baseBottom, tintColor, tintMix * 0.55f) else baseBottom
-
-                val strength = coverBgCfg.intensity.coerceIn(0f, 1f)
-                val topColor = lerp(bgBase, topTinted, strength)
-                val midColor = lerp(bgBase, midTinted, strength)
-                val bottomColor = lerp(bgBase, bottomTinted, strength)
-                val midStop = coverBgCfg.spread.coerceIn(0.15f, 0.85f)
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0f to topColor,
-                                    midStop to midColor,
-                                    1f to bottomColor,
-                                ),
-                            ),
-                        ),
-                )
-            }
-        } else if (activeHaloCfg.enabled && activeHaloCfg.intensity > 0.004f) {
-            val liftScale = (activeHaloCfg.spread / 0.65f).coerceIn(0f, 2.2f)
+            val topColor = (if (isDark) {
+                lerp(Color(coverPalette.second), bgBase, 0.22f)
+            } else {
+                lerp(Color(coverPalette.second), bgBase, 0.42f)
+            }).pauseAdjusted(pauseFactor)
+            val midColor = (if (isDark) {
+                lerp(Color(coverPalette.first), bgBase, 0.36f)
+            } else {
+                lerp(Color(coverPalette.first), bgBase, 0.58f)
+            }).pauseAdjusted(pauseFactor)
+            val bottomColor = (if (isDark) {
+                lerp(Color(coverPalette.third), bgBase, 0.74f)
+            } else {
+                lerp(Color(coverPalette.third), bgBase, 0.78f)
+            }).pauseAdjusted(pauseFactor)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(topColor, midColor, bottomColor))),
+            )
+        } else {
             AnimatedHaloSurface(
                 phase = player.haloPhase,
-                brightness = player.bassBrightnessMultiplier * activeHaloCfg.intensity.coerceIn(0f, 1.5f),
-                bassLift = player.bassEnergyNormalized * liftScale,
+                brightness = player.bassBrightnessMultiplier,
+                bassLift = player.bassEnergyNormalized,
                 reduceMotion = reduceMotion,
+                pauseFactor = pauseFactor,
                 maxBufferPx = 128,
                 modifier = Modifier.fillMaxSize(),
             )
-            // Optional tint gradient overlay for independent coverless / lyrics NP grading
-            if (activeHaloCfg.saturation > 0.01f) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val cx = w * activeHaloCfg.centerX
-                    val cy = h * activeHaloCfg.centerY
-                    val radius = (maxOf(w, h) * 0.82f * activeHaloCfg.spread).coerceAtLeast(1f)
-                    val overlayAlpha = (activeHaloCfg.saturation * 0.72f * activeHaloCfg.intensity).coerceIn(0f, 0.90f)
-                    val midStop = (0.28f + activeHaloCfg.softness * 0.42f).coerceIn(0.15f, 0.90f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0f to gradientSectionColor(activeHaloCfg, isDark, overlayAlpha),
-                                midStop to gradientSectionColor(activeHaloCfg, isDark, overlayAlpha * 0.42f),
-                                1f to gradientSectionColor(activeHaloCfg, isDark, 0f),
-                            ),
-                            center = Offset(cx, cy),
-                            radius = radius,
-                        ),
-                    )
-                }
-            }
         }
 
-        // Separate Top & Bottom protective contrast scrims
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val h = size.height
-            if (h <= 1f) return@Canvas
-
-            if (topScrimCfg.enabled && topScrimCfg.intensity > 0.004f) {
-                val baseTopScrim = if (isDark) Color(ArtworkScrimTokens.SCRIM_TOP_ARGB) else bgBase
-                val topTinted = if (topScrimCfg.saturation > 0.01f) {
-                    lerp(baseTopScrim, gradientSectionColor(topScrimCfg, isDark, 1f), topScrimCfg.saturation * 0.75f)
-                } else {
-                    baseTopScrim
-                }
-                val topAlpha = if (isDark) {
-                    if (showHaloBackdrop) (topScrimCfg.intensity * 2.0f).coerceIn(0f, 1f) else topScrimCfg.intensity.coerceIn(0f, 1f)
-                } else {
-                    if (showHaloBackdrop) (topScrimCfg.intensity * 1.1f).coerceIn(0f, 1f) else (topScrimCfg.intensity * 0.52f).coerceIn(0f, 1f)
-                }
-                val topEnd = (h * topScrimCfg.spread.coerceIn(0.15f, 1.0f)).coerceAtLeast(1f)
-                val midStop = (0.30f + topScrimCfg.softness * 0.45f).coerceIn(0.15f, 0.90f)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0f to topTinted.copy(alpha = topAlpha),
-                            midStop to topTinted.copy(alpha = topAlpha * 0.36f * topScrimCfg.softness),
-                            1f to Color.Transparent,
-                        ),
-                        startY = 0f,
-                        endY = topEnd,
-                    ),
-                )
-            }
-
-            if (bottomScrimCfg.enabled && bottomScrimCfg.intensity > 0.004f) {
-                val baseBottomScrim = if (isDark) Color(ArtworkScrimTokens.SCRIM_BOTTOM_ARGB) else bgBase
-                val bottomTinted = if (bottomScrimCfg.saturation > 0.01f) {
-                    lerp(baseBottomScrim, gradientSectionColor(bottomScrimCfg, isDark, 1f), bottomScrimCfg.saturation * 0.75f)
-                } else {
-                    baseBottomScrim
-                }
-                val bottomAlpha = if (isDark) {
-                    if (showHaloBackdrop) (bottomScrimCfg.intensity * 1.83f).coerceIn(0f, 1f) else bottomScrimCfg.intensity.coerceIn(0f, 1f)
-                } else {
-                    if (showHaloBackdrop) (bottomScrimCfg.intensity * 1.08f).coerceIn(0f, 1f) else (bottomScrimCfg.intensity * 0.54f).coerceIn(0f, 1f)
-                }
-                val bottomSpan = (h * bottomScrimCfg.spread.coerceIn(0.15f, 1.0f)).coerceAtLeast(1f)
-                val startY = (h - bottomSpan).coerceAtLeast(0f)
-                val midStop = (0.10f + (1f - bottomScrimCfg.softness) * 0.45f).coerceIn(0.08f, 0.85f)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0f to Color.Transparent,
-                            midStop to bottomTinted.copy(alpha = bottomAlpha * 0.36f * bottomScrimCfg.softness),
-                            1f to bottomTinted.copy(alpha = bottomAlpha),
-                        ),
-                        startY = startY,
-                        endY = h,
-                    ),
-                )
-            }
+        // Protective contrast scrim for top artist/title & bottom capsule legibility matching active theme
+        val topScrim = if (isDark) {
+            Color(ArtworkScrimTokens.SCRIM_TOP_ARGB).copy(alpha = if (showHaloBackdrop) 0.85f else 0.42f)
+        } else {
+            bgBase.copy(alpha = if (showHaloBackdrop) 0.46f else 0.22f)
         }
+        val bottomScrim = if (isDark) {
+            Color(ArtworkScrimTokens.SCRIM_BOTTOM_ARGB).copy(alpha = if (showHaloBackdrop) 0.88f else 0.48f)
+        } else {
+            bgBase.copy(alpha = if (showHaloBackdrop) 0.52f else 0.26f)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(topScrim, Color.Transparent, bottomScrim))),
+        )
 
         // Centered 88%-width artwork card OR synced lyrics stage between top header and bottom capsule
         BoxWithConstraints(
@@ -397,43 +325,15 @@ fun NowPlayingBackdropLayer(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else if (coverlessCardCfg.enabled && coverlessCardCfg.intensity > 0.004f) {
-                        val cardLiftScale = (coverlessCardCfg.spread / 0.70f).coerceIn(0f, 2.2f)
+                    } else {
                         AnimatedHaloSurface(
                             phase = player.haloPhase,
-                            brightness = player.bassBrightnessMultiplier * coverlessCardCfg.intensity.coerceIn(0f, 1.5f),
-                            bassLift = player.bassEnergyNormalized * cardLiftScale,
+                            brightness = player.bassBrightnessMultiplier,
+                            bassLift = player.bassEnergyNormalized,
                             reduceMotion = reduceMotion,
+                            pauseFactor = pauseFactor,
                             maxBufferPx = 128,
                             modifier = Modifier.fillMaxSize(),
-                        )
-                        if (coverlessCardCfg.saturation > 0.01f) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val w = size.width
-                                val h = size.height
-                                val cx = w * coverlessCardCfg.centerX
-                                val cy = h * coverlessCardCfg.centerY
-                                val radius = (maxOf(w, h) * 0.85f * coverlessCardCfg.spread).coerceAtLeast(1f)
-                                val overlayAlpha = (coverlessCardCfg.saturation * 0.75f * coverlessCardCfg.intensity).coerceIn(0f, 0.92f)
-                                val midStop = (0.28f + coverlessCardCfg.softness * 0.40f).coerceIn(0.15f, 0.88f)
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colorStops = arrayOf(
-                                            0f to gradientSectionColor(coverlessCardCfg, isDark, overlayAlpha),
-                                            midStop to gradientSectionColor(coverlessCardCfg, isDark, overlayAlpha * 0.45f),
-                                            1f to gradientSectionColor(coverlessCardCfg, isDark, 0f),
-                                        ),
-                                        center = Offset(cx, cy),
-                                        radius = radius,
-                                    ),
-                                )
-                            }
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(strictInk.copy(alpha = if (isDark) 0.08f else 0.05f)),
                         )
                     }
                 }
@@ -446,9 +346,8 @@ fun NowPlayingBackdropLayer(
  * Layer 1 (`glassOverlayView`) Now Playing chrome matching reference layout (`IMG_20261210_023205.jpg`
  * & `IMG_20261210_030156.jpg`):
  * - Top-left `CLEAR` Exit circle + top-center Artist & Title
- * - 88%-width `REGULAR` QWEA0 glass capsule with its own separate `NP_CAPSULE` gradient overlay:
- *   optional synced lyric line, top-right Heart, flanking-times Seekbar,
- *   5 non-disc transport buttons (Shuffle, Prev, Play/Pause, Next, Repeat)
+ * - 88%-width `REGULAR` QWEA0 glass capsule: optional synced lyric line, top-right Heart,
+ *   flanking-times Seekbar, 5 non-disc transport buttons (Shuffle, Prev, Play/Pause, Next, Repeat)
  * - Bottom-left `CLEAR` Lyrics circle + bottom-right `CLEAR` Music Settings circle
  */
 @Composable
@@ -466,7 +365,6 @@ fun NowPlayingGlassOverlay(
     transitionProgress: Float,
     onCollapse: () -> Unit,
     onToggleFavorite: () -> Unit,
-    gradientController: GradientTuningController? = LocalGradientTuningController.current,
 ) {
     val density = LocalDensity.current
     val font = LocalAppFontFamily.current
@@ -474,12 +372,7 @@ fun NowPlayingGlassOverlay(
     val themeEnv = LocalGlassThemeEnv.current
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: true
-
-    // Observe separate NP capsule gradient section
-    @Suppress("UNUSED_VARIABLE")
-    val gradVersion = gradientController?.renderVersion ?: 0
-    val capsuleGradCfg = gradientController?.configOf(GradientSectionId.NP_CAPSULE)
-        ?: remember { GradientSectionConfig.defaultFor(GradientSectionId.NP_CAPSULE, 7) }
+    val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
     val strictInk = strictIconInk(isDark)
     val primaryInk = strictInk
@@ -488,7 +381,7 @@ fun NowPlayingGlassOverlay(
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
     var scrubbingProgress by remember { mutableStateOf<Float?>(null) }
 
-    val lyricsLines = remember(song.id) { LyricsCatalog.linesFor(song) }
+    val lyricsLines = LyricsCatalog.rememberLinesFor(song)
     val activeLyricIndex by remember(lyricsLines) {
         derivedStateOf { LyricsCatalog.activeLineIndex(lyricsLines, player.positionMs) }
     }
@@ -517,6 +410,13 @@ fun NowPlayingGlassOverlay(
     var capsuleTick by remember { mutableIntStateOf(0) }
     var capsuleHeightPx by remember { mutableIntStateOf(0) }
     var npCapsuleGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+
+    val haloScope = rememberCoroutineScope()
+    val capsuleHaloProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val capsuleHaloRenderer = remember { CapsulePressHaloRenderer() }
+    var capsuleHaloDownPos by remember { mutableStateOf(Offset.Zero) }
+    var capsuleHaloPos by remember { mutableStateOf(Offset.Zero) }
+    var capsuleHaloDragDist by remember { mutableFloatStateOf(0f) }
 
     DisposableEffect(backdrop, npCapsuleGlassRef) {
         val view = npCapsuleGlassRef
@@ -579,6 +479,7 @@ fun NowPlayingGlassOverlay(
                     },
             ) {
                 LiquidumGlassButton(
+                    pressLight = true,
                     icon = AppIcons.ChevronDown,
                     contentDescription = "Exit Now Playing",
                     buttonWidth = 48.dp,
@@ -631,10 +532,10 @@ fun NowPlayingGlassOverlay(
         @Suppress("UNUSED_VARIABLE")
         val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
         val pxPerDp = density.density
-        val pressSx = capsulePress.scaleX
-        val pressSy = capsulePress.scaleY
-        val pressDx = capsulePress.driftXDp * pxPerDp
-        val pressDy = capsulePress.driftYDp * pxPerDp
+        val pressSx = 1f + (capsulePress.scaleX - 1f) * NP_CAPSULE_SCALE_RESPONSE
+        val pressSy = 1f + (capsulePress.scaleY - 1f) * NP_CAPSULE_SCALE_RESPONSE
+        val pressDx = capsulePress.driftXDp * NP_CAPSULE_DRIFT_RESPONSE * pxPerDp
+        val pressDy = capsulePress.driftYDp * NP_CAPSULE_DRIFT_RESPONSE * pxPerDp
 
         Box(
             modifier = Modifier
@@ -649,16 +550,32 @@ fun NowPlayingGlassOverlay(
                         val d = density.density
                         capsulePress.pointerDown(down.position.x.toDouble() / d, down.position.y.toDouble() / d)
                         capsuleTicker = true
+                        capsuleHaloDownPos = down.position
+                        capsuleHaloPos = down.position
+                        capsuleHaloDragDist = 0f
+                        haloScope.launch {
+                            if (currentReduceMotion) capsuleHaloProgress.snapTo(1f)
+                            else capsuleHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                        }
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id }
                             if (change == null || !change.pressed) {
                                 capsulePress.pointerUp()
+                                haloScope.launch {
+                                    if (currentReduceMotion) capsuleHaloProgress.snapTo(0f)
+                                    else capsuleHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                }
                                 break
                             } else {
                                 capsulePress.pointerMove(
                                     change.position.x.toDouble() / d,
                                     change.position.y.toDouble() / d,
+                                )
+                                capsuleHaloPos = change.position
+                                capsuleHaloDragDist = hypot(
+                                    change.position.x - capsuleHaloDownPos.x,
+                                    change.position.y - capsuleHaloDownPos.y,
                                 )
                             }
                         }
@@ -689,8 +606,7 @@ fun NowPlayingGlassOverlay(
                 },
                 update = { glassView ->
                     npCapsuleGlassRef = glassView
-                    Qwea0GlassConfigs.applyRegularCapsule(
-                        view = glassView,
+                    val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = capsuleHeightPx.toFloat().coerceAtLeast(120f),
                         isDark = isDark,
                         reduceTransparency = reduceTransparency,
@@ -698,65 +614,53 @@ fun NowPlayingGlassOverlay(
                         isDynamic = backdrop?.isDynamicActive ?: false,
                         backdropSource = backdrop?.backdropView,
                     )
-                    glassView.cornerRadius = 28f * pxPerDp
+                    if (glassView.appliedConfigKey != cfg) {
+                        glassView.appliedConfigKey = cfg
+                        Qwea0GlassConfigs.applyRegularCapsule(
+                            view = glassView,
+                            shortSidePx = capsuleHeightPx.toFloat().coerceAtLeast(120f),
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = backdrop?.isForeground ?: true,
+                            isDynamic = backdrop?.isDynamicActive ?: false,
+                            backdropSource = backdrop?.backdropView,
+                        )
+                        glassView.cornerRadius = 28f * pxPerDp
+                        glassView.invalidate()
+                    }
                     glassView.scaleX = pressSx
                     glassView.scaleY = pressSy
                     glassView.translationX = pressDx
                     glassView.translationY = pressDy
-                    glassView.invalidate()
                 },
                 modifier = Modifier.matchParentSize(),
             )
 
-            // Separate tunable NP Capsule gradient layer (moves with capsule press physics)
-            if (capsuleGradCfg.enabled && capsuleGradCfg.intensity > 0.004f) {
-                Canvas(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer {
-                            scaleX = pressSx
-                            scaleY = pressSy
-                            translationX = pressDx
-                            translationY = pressDy
-                        }
-                        .clip(RoundedCornerShape(28.dp)),
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 1f || h <= 1f) return@Canvas
-                    val rad = capsuleGradCfg.angleDeg.toDouble() * PI / 180.0
-                    val dx = cos(rad).toFloat()
-                    val dy = sin(rad).toFloat()
-                    val halfDiag = sqrt(w * w + h * h) * 0.5f * capsuleGradCfg.spread.coerceAtLeast(0.2f)
-                    val center = Offset(w * 0.5f, h * 0.5f)
-                    val start = Offset(center.x - dx * halfDiag, center.y - dy * halfDiag)
-                    val end = Offset(center.x + dx * halfDiag, center.y + dy * halfDiag)
-                    val midStop = (0.30f + capsuleGradCfg.softness * 0.40f).coerceIn(0.15f, 0.88f)
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colorStops = arrayOf(
-                                0f to gradientSectionColor(capsuleGradCfg, isDark, capsuleGradCfg.intensity),
-                                midStop to gradientSectionColor(capsuleGradCfg, isDark, capsuleGradCfg.intensity * (0.34f + capsuleGradCfg.softness * 0.24f)),
-                                1f to gradientSectionColor(capsuleGradCfg, isDark, 0f),
-                            ),
-                            start = start,
-                            end = end,
-                        ),
-                    )
-                    // Subtle sheen along top capsule rim tied to softness
-                    val sheenAlpha = (capsuleGradCfg.intensity * capsuleGradCfg.softness * 0.35f).coerceIn(0f, 0.35f)
-                    if (sheenAlpha > 0.005f) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0f to Color.White.copy(alpha = sheenAlpha),
-                                    0.38f to Color.Transparent,
-                                ),
-                            ),
-                        )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = pressSx
+                        scaleY = pressSy
+                        translationX = pressDx
+                        translationY = pressDy
+                        shape = RoundedCornerShape(28.dp)
+                        clip = true
                     }
-                }
-            }
+                    .drawBehind {
+                        val p = capsuleHaloProgress.value.coerceIn(0f, 1f)
+                        if (p > 0.001f) {
+                            capsuleHaloRenderer.draw(
+                                scope = this,
+                                cornerRadiusPx = 28f * pxPerDp,
+                                position = capsuleHaloPos,
+                                dragDistancePx = capsuleHaloDragDist,
+                                isDark = isDark,
+                                progress = p,
+                            )
+                        }
+                    },
+            )
 
             Column(
                 modifier = Modifier
@@ -776,17 +680,18 @@ fun NowPlayingGlassOverlay(
                         .defaultMinSize(minHeight = 44.dp),
                 ) {
                     if (activeLyricLine != null) {
+                        // §5 compact real lyric: current line only, small, never multi-line fill.
                         BasicText(
                             text = activeLyricLine,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
                                 fontFamily = font,
                                 color = primaryInk,
-                                fontSize = 14.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
-                                lineHeight = 19.sp,
+                                lineHeight = 15.sp,
                             ),
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -794,11 +699,12 @@ fun NowPlayingGlassOverlay(
                         )
                     }
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                        LiquidumPressIconButton(
+                        LiquidumGlassButton(
+                            pressLight = true,
                             icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
                             contentDescription = if (isFavorite) "Unlike" else "Like",
-                            buttonWidth = 44.dp,
-                            buttonHeight = 44.dp,
+                            buttonWidth = 48.dp,
+                            buttonHeight = 48.dp,
                             iconSize = 20.dp,
                             tintOverride = strictInk.copy(alpha = if (isFavorite) 1f else 0.70f),
                             onClick = onToggleFavorite,
@@ -897,7 +803,8 @@ fun NowPlayingGlassOverlay(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     TransportStateDotSlot(active = player.shuffleEnabled, dotColor = strictInk) {
-                        LiquidumPressIconButton(
+                        LiquidumGlassButton(
+                            pressLight = true,
                             icon = AppIcons.Shuffle,
                             contentDescription = if (player.shuffleEnabled) "Shuffle on" else "Shuffle off",
                             buttonWidth = 48.dp,
@@ -939,7 +846,8 @@ fun NowPlayingGlassOverlay(
                         label = if (player.repeatMode == RepeatMode.ONE) "1" else null,
                         dotColor = strictInk,
                     ) {
-                        LiquidumPressIconButton(
+                        LiquidumGlassButton(
+                            pressLight = true,
                             icon = AppIcons.Repeat,
                             contentDescription = when (player.repeatMode) {
                                 RepeatMode.OFF -> "Repeat off"
@@ -971,6 +879,7 @@ fun NowPlayingGlassOverlay(
                 },
         ) {
             LiquidumGlassButton(
+                pressLight = true,
                 icon = AppIcons.Lyrics,
                 contentDescription = if (showLyrics) "Hide lyrics" else "Show lyrics",
                 buttonWidth = 50.dp,
@@ -980,6 +889,7 @@ fun NowPlayingGlassOverlay(
                 onClick = onToggleLyrics,
             )
             LiquidumGlassButton(
+                pressLight = true,
                 icon = AppIcons.Settings,
                 contentDescription = "Music Settings",
                 buttonWidth = 50.dp,
@@ -1127,7 +1037,7 @@ private fun SyncedLyricsStage(
     modifier: Modifier = Modifier,
 ) {
     val font = LocalAppFontFamily.current
-    val lines = remember(song.id) { LyricsCatalog.linesFor(song) }
+    val lines = LyricsCatalog.rememberLinesFor(song)
     val activeIdx by remember(lines) {
         derivedStateOf { LyricsCatalog.activeLineIndex(lines, positionMsProvider()) }
     }
@@ -1676,21 +1586,22 @@ private fun NowPlayingMusicSettingsSheet(
                 }
             }
 
-            AudioParameterStepperCard(
-                title = "Speed",
-                valueText = "${settings.playbackSpeed}x",
+            PlaybackSpeedRulerCard(
+                value = settings.playbackSpeed,
                 tokens = tokens,
-                onDecrease = { onSetSpeed((settings.playbackSpeed - 0.05f).coerceIn(0.5f, 2.0f)) },
+                onValueChange = onSetSpeed,
                 onReset = { onSetSpeed(1.0f) },
-                onIncrease = { onSetSpeed((settings.playbackSpeed + 0.05f).coerceIn(0.5f, 2.0f)) },
             )
             AudioParameterStepperCard(
                 title = "Pitch",
-                valueText = "${settings.playbackPitch}x",
+                valueText = PlaybackRateMath.formatSemitones(settings.playbackPitch),
                 tokens = tokens,
-                onDecrease = { onSetPitch((settings.playbackPitch - 0.05f).coerceIn(0.5f, 2.0f)) },
+                onDecrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)) },
                 onReset = { onSetPitch(1.0f) },
-                onIncrease = { onSetPitch((settings.playbackPitch + 0.05f).coerceIn(0.5f, 2.0f)) },
+                onIncrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)) },
+                decreaseLabel = "− 1 st",
+                resetLabel = "0 st Reset",
+                increaseLabel = "+ 1 st",
             )
             SettingsSwitchRow(
                 title = "5-Band Equalizer",
@@ -1718,7 +1629,6 @@ private fun NowPlayingMusicSettingsSheet(
 fun NowPlayingAudioSheet(
     settings: AppSettingsState,
     tokens: AppColorTokens,
-    onSetSpeed: (Float) -> Unit,
     onSetPitch: (Float) -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
     onSetEqBands: (List<Float>) -> Unit,
@@ -1749,24 +1659,19 @@ fun NowPlayingAudioSheet(
             verticalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
         ) {
             BasicText(
-                text = "Audio EQ, Pitch & Speed",
+                text = "Audio EQ & Pitch",
                 style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold),
             )
             AudioParameterStepperCard(
-                title = "Speed",
-                valueText = "${settings.playbackSpeed}x",
-                tokens = tokens,
-                onDecrease = { onSetSpeed((settings.playbackSpeed - 0.05f).coerceIn(0.5f, 2.0f)) },
-                onReset = { onSetSpeed(1.0f) },
-                onIncrease = { onSetSpeed((settings.playbackSpeed + 0.05f).coerceIn(0.5f, 2.0f)) },
-            )
-            AudioParameterStepperCard(
                 title = "Pitch",
-                valueText = "${settings.playbackPitch}x",
+                valueText = PlaybackRateMath.formatSemitones(settings.playbackPitch),
                 tokens = tokens,
-                onDecrease = { onSetPitch((settings.playbackPitch - 0.05f).coerceIn(0.5f, 2.0f)) },
+                onDecrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)) },
                 onReset = { onSetPitch(1.0f) },
-                onIncrease = { onSetPitch((settings.playbackPitch + 0.05f).coerceIn(0.5f, 2.0f)) },
+                onIncrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)) },
+                decreaseLabel = "− 1 st",
+                resetLabel = "0 st Reset",
+                increaseLabel = "+ 1 st",
             )
             SettingsSwitchRow(
                 title = "5-Band Equalizer",

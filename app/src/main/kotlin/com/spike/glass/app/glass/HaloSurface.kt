@@ -1,5 +1,6 @@
 package com.spike.glass.app.glass
 
+import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -7,7 +8,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.IntSize
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.design.glass.ShaderRenderMode
 import com.spike.glass.design.physics.PlaybackUiState
+import com.spike.glass.design.player.PauseColorMath
 import com.spike.glass.design.tokens.HaloConfig
 import kotlin.math.ceil
 import kotlin.math.min
@@ -27,11 +28,101 @@ import kotlin.math.roundToInt
 fun strictIconInk(isDark: Boolean): Color = if (isDark) Color.White else Color.Black
 
 /**
+ * Size-keyed brush cache so the Halo draw path allocates nothing per frame (`§7`): a gradient
+ * brush is rebuilt only when its target size changes (i.e., on layout).
+ */
+private class HaloBrushCache {
+    private var baseKeyW = -1f
+    private var baseKeyH = -1f
+    private var baseKeyF = -1f
+    private var baseBrush: Brush? = null
+    private var fullKeyW = -1f
+    private var fullKeyH = -1f
+    private var fullKeyF = -1f
+    private var fullBrush: Brush? = null
+
+    private fun gradient(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float): Brush =
+        Brush.radialGradient(
+            colors = listOf(
+                Color(PauseColorMath.monoDarkenArgb(haloCfg.color0Argb, pauseFactor)),
+                Color(PauseColorMath.monoDarkenArgb(haloCfg.color1Argb, pauseFactor)),
+                Color(PauseColorMath.monoDarkenArgb(haloCfg.color2Argb, pauseFactor)),
+            ),
+            center = Offset(w * 0.28f, h * 0.36f),
+            radius = maxOf(w, h) * 0.95f,
+        )
+
+    fun baseBrush(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float): Brush {
+        val cached = baseBrush
+        if (cached != null && baseKeyW == w && baseKeyH == h && baseKeyF == pauseFactor) return cached
+        val fresh = gradient(w, h, haloCfg, pauseFactor)
+        baseBrush = fresh
+        baseKeyW = w
+        baseKeyH = h
+        baseKeyF = pauseFactor
+        return fresh
+    }
+
+    fun fullBrush(w: Float, h: Float, haloCfg: HaloConfig, pauseFactor: Float): Brush {
+        val cached = fullBrush
+        if (cached != null && fullKeyW == w && fullKeyH == h && fullKeyF == pauseFactor) return cached
+        val fresh = gradient(w, h, haloCfg, pauseFactor)
+        fullBrush = fresh
+        fullKeyW = w
+        fullKeyH = h
+        fullKeyF = pauseFactor
+        return fresh
+    }
+}
+
+/**
+ * Debug-only flicker instrumentation (`KNOWN-BUGS.md` §24). NEVER active in release: counters
+ * only advance when [debuggable] is set from `ApplicationInfo.FLAG_DEBUGGABLE` at startup, and
+ * the release build never sets it, so the hot path is one volatile read.
+ */
+object HaloRenderDebug {
+    @Volatile
+    var debuggable: Boolean = false
+
+    private var passes: Int = 0
+    private var shaderPasses: Int = 0
+    private var fallbackPasses: Int = 0
+    private var windowStartMs: Long = 0L
+
+    fun onDrawPass(shaderUsed: Boolean) {
+        if (!debuggable) return
+        passes++
+        if (shaderUsed) shaderPasses++ else fallbackPasses++
+        val now = System.currentTimeMillis()
+        if (windowStartMs == 0L) windowStartMs = now
+        if (now - windowStartMs >= 1000L) {
+            Log.d(
+                "HaloRenderDebug",
+                "drawPasses/s=$passes shaderPasses=$shaderPasses matteFallbackPasses=$fallbackPasses",
+            )
+            passes = 0
+            shaderPasses = 0
+            fallbackPasses = 0
+            windowStartMs = now
+        }
+    }
+}
+
+/**
  * Hardware-gated animated 3D Halo surface (`HALO_AGSL`) whose internal render buffer is strictly
  * capped at `<= 128px` (`maxBufferPx`) per side for lightweight GPU draw across:
  * 1) Coverless mini-player 52dp circle,
  * 2) Coverless Now Playing rounded square card, and
  * 3) Now Playing synced lyrics backdrop.
+ *
+ * `KNOWN-BUGS.md` §24 fix: the two remembered layers are reused across draw passes (window pass
+ * and QWEA0 glass backdrop-capture passes), so their content must NEVER degrade to black and the
+ * shared effect must NEVER be nulled:
+ * - `haloBaseLayer` records the matte radial gradient (not a black rect), so any pass that ever
+ *   executes the layer without its effect shows the matte look, never a black frame;
+ * - the matte fallback draws its gradient directly and does not touch `haloEffectLayer`;
+ * - the effect itself is memoized per surface in [HardwareShaderHost] and rebuilt only when the
+ *   animated uniforms change, so no per-frame/per-pass RenderEffect allocation exists.
  */
 @Composable
 fun AnimatedHaloSurface(
@@ -39,6 +130,7 @@ fun AnimatedHaloSurface(
     brightness: Float,
     bassLift: Float,
     reduceMotion: Boolean,
+    pauseFactor: Float = 0f,
     modifier: Modifier = Modifier,
     maxBufferPx: Int = 128,
 ) {
@@ -46,6 +138,9 @@ fun AnimatedHaloSurface(
     val haloCfg = remember { HaloConfig() }
     val haloBaseLayer = rememberGraphicsLayer()
     val haloEffectLayer = rememberGraphicsLayer()
+    val uniforms = remember { HaloUniforms() }
+    val surfaceKey = remember { Any() }
+    val brushCache = remember { HaloBrushCache() }
 
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
@@ -66,28 +161,30 @@ fun AnimatedHaloSurface(
         if (backdrop != null) {
             haloBaseLayer.clip = false
             haloBaseLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
-                drawRect(Color.Black, size = Size(haloW.toFloat(), haloH.toFloat()))
+                // Matte gradient base — never a black rect (§24): if this layer is ever drawn
+                // without its RenderEffect, it must show the matte look, not a black frame.
+                drawRect(brush = brushCache.baseBrush(haloW.toFloat(), haloH.toFloat(), haloCfg, pauseFactor))
             }
-            val uniforms = HaloUniforms(
-                widthPx = haloW.toFloat(),
-                heightPx = haloH.toFloat(),
-                color0Argb = haloCfg.color0Argb,
-                color1Argb = haloCfg.color1Argb,
-                color2Argb = haloCfg.color2Argb,
-                uStrength = haloCfg.uStrength,
-                uDensity = haloCfg.uDensity,
-                phase = phase,
-                uSpeed = haloCfg.uSpeed,
-                distance = haloCfg.distance,
-                fovDeg = haloCfg.fovDeg,
-                posX = haloCfg.positionX,
-                rotZDeg = haloCfg.rotationZDeg,
-                brightness = if (reduceMotion) haloCfg.brightness else brightness,
-                grainAmt = 0.032f,
-                envAmt = 0.28f,
-                bassLift = if (reduceMotion) 0f else bassLift,
-            )
+            uniforms.widthPx = haloW.toFloat()
+            uniforms.heightPx = haloH.toFloat()
+            uniforms.color0Argb = PauseColorMath.monoDarkenArgb(haloCfg.color0Argb, pauseFactor)
+            uniforms.color1Argb = PauseColorMath.monoDarkenArgb(haloCfg.color1Argb, pauseFactor)
+            uniforms.color2Argb = PauseColorMath.monoDarkenArgb(haloCfg.color2Argb, pauseFactor)
+            uniforms.uStrength = haloCfg.uStrength
+            uniforms.uDensity = haloCfg.uDensity
+            uniforms.phase = phase
+            uniforms.uSpeed = haloCfg.uSpeed
+            uniforms.distance = haloCfg.distance
+            uniforms.fovDeg = haloCfg.fovDeg
+            uniforms.posX = haloCfg.positionX
+            uniforms.rotZDeg = haloCfg.rotationZDeg
+            uniforms.brightness = if (reduceMotion) haloCfg.brightness else brightness
+            uniforms.grainAmt = 0.032f
+            uniforms.envAmt = 0.28f
+            uniforms.bassLift = if (reduceMotion) 0f else bassLift
+
             val (mode, fx) = backdrop.shaderHost.buildHaloEffect(
+                surfaceKey = surfaceKey,
                 nativeCanvas = drawContext.canvas.nativeCanvas,
                 uniforms = uniforms,
                 onScheduleFrame2 = { backdrop.scheduleFrame2IfNeeded() },
@@ -109,25 +206,18 @@ fun AnimatedHaloSurface(
             }
         }
         if (!shaderUsed) {
-            haloEffectLayer.renderEffect = null
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(haloCfg.color0Argb),
-                        Color(haloCfg.color1Argb),
-                        Color(haloCfg.color2Argb),
-                    ),
-                    center = Offset(size.width * 0.28f, size.height * 0.36f),
-                    radius = size.maxDimension * 0.95f,
-                ),
-            )
+            // Matte fallback draws its gradient directly and MUST NOT mutate haloEffectLayer:
+            // nulling the shared effect here would expose the recorded base content to every
+            // already-recorded drawLayer reference from earlier passes (§24).
+            drawRect(brush = brushCache.fullBrush(size.width, size.height, haloCfg, pauseFactor))
         }
+        HaloRenderDebug.onDrawPass(shaderUsed)
     }
 }
 
 /**
- * Steps [AudioPlaybackController.haloPhase] at ~30 fps ONLY while a visible Halo surface is
- * actively playing (`isPlaying && !reduceMotion`). Freezes completely at rest/paused.
+ * Owns the single shared [AudioPlaybackController.haloPhase] clock while a Halo surface is visible.
+ * On pause it continues briefly as the controller eases angular velocity to zero, then stops.
  */
 @Composable
 fun HaloFrameStepper(
@@ -138,13 +228,17 @@ fun HaloFrameStepper(
 ) {
     val haloCfg = remember { HaloConfig() }
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
-    val shouldRun = active && isPlaying && !reduceMotion
+    val shouldRun = active && !reduceMotion
 
-    LaunchedEffect(shouldRun) {
-        if (!shouldRun) return@LaunchedEffect
+    LaunchedEffect(shouldRun, isPlaying) {
+        if (!shouldRun) {
+            player.stopHaloMotion()
+            return@LaunchedEffect
+        }
         var lastNs = 0L
         var accumSec = 0.0
-        while (shouldRun) {
+        var keepStepping = true
+        while (keepStepping) {
             withFrameNanos { ns ->
                 if (lastNs == 0L) {
                     lastNs = ns
@@ -153,7 +247,7 @@ fun HaloFrameStepper(
                     lastNs = ns
                     accumSec += dt
                     if (accumSec >= 1.0 / 30.0) {
-                        player.stepHaloFrame(
+                        val stillMoving = player.stepHaloFrame(
                             dtSec = accumSec,
                             uSpeed = haloCfg.uSpeed,
                             rangeMin = haloCfg.rangeMin,
@@ -162,6 +256,7 @@ fun HaloFrameStepper(
                         )
                         onTicked?.invoke()
                         accumSec = 0.0
+                        if (!isPlaying && !stillMoving) keepStepping = false
                     }
                 }
             }

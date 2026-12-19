@@ -75,6 +75,8 @@ import com.spike.glass.app.ui.AudioPermissionRationaleModal
 import com.spike.glass.app.ui.ChangeCoverSheet
 import com.spike.glass.app.ui.DetailRoute
 import com.spike.glass.app.ui.DrawerAndSettingsPanel
+import com.spike.glass.app.ui.GradientTuningBubblesOverlay
+import com.spike.glass.app.ui.GradientTuningController
 import com.spike.glass.app.ui.LibraryScreenHost
 import com.spike.glass.app.ui.LocalAppFontFamily
 import com.spike.glass.app.ui.LocalMotionStyle

@@ -1,11 +1,13 @@
 package com.spike.glass.app.player
 
+import android.content.ComponentName
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -14,7 +16,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.media3.common.AudioAttributes as Media3AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -22,16 +23,16 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioRendererEventListener
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.Executor
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
 import com.spike.glass.design.player.BassEnergyTracker
 import com.spike.glass.design.player.FiveBandEqProcessor
+import com.spike.glass.design.player.HaloPhaseMotion
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.RepeatMode
@@ -47,12 +48,13 @@ data class PlaybackSnapshot(
 )
 
 /**
- * Unified Media3 (`ExoPlayer` + `MediaSession`) & fallback synthetic PCM controller (`§§2, 4, 5`).
+ * App-facing state/controller for the service-owned Media3 player and the existing synthetic PCM fallback.
  *
- * - Real device tracks (`song.contentUri != null`): decoded via Media3 `ExoPlayer` with live
+ * - Real device tracks (`song.contentUri != null`): decoded via the service's Media3 `ExoPlayer` with live
  *   `PlaybackParameters(speed, pitch)` and `EqAndBassAudioProcessor` (`FiveBandEqProcessor` +
  *   20–140 Hz `BassEnergyTracker` with `+8%` cap and zero microphone permission).
- * - Synthetic fallback tracks (`song.contentUri == null`): synthesized via bounded PCM `AudioTrack`.
+ * - Synthetic fallback tracks (`song.contentUri == null`): streamed as bounded PCM WAV through the same service-owned
+ *   Media3 session, so system media controls remain available; the legacy AudioTrack generator remains a connection fallback.
  * - Zero background audio workers, zero bass analysis, zero timers when paused, stopped, or idle.
  */
 @OptIn(UnstableApi::class)
@@ -85,13 +87,26 @@ class AudioPlaybackController(
     var durationMs by mutableLongStateOf(180_000L)
         private set
 
-    var repeatMode by mutableStateOf(RepeatMode.OFF)
-    var shuffleEnabled by mutableStateOf(false)
+    private val repeatModeState = mutableStateOf(RepeatMode.OFF)
+    var repeatMode: RepeatMode
+        get() = repeatModeState.value
+        set(value) {
+            repeatModeState.value = value
+            mediaController?.repeatMode = value.toMedia3RepeatMode()
+        }
 
-    var speed by mutableFloatStateOf(initialSpeed.coerceIn(0.5f, 2.0f))
+    private val shuffleEnabledState = mutableStateOf(false)
+    var shuffleEnabled: Boolean
+        get() = shuffleEnabledState.value
+        set(value) {
+            shuffleEnabledState.value = value
+            mediaController?.shuffleModeEnabled = value
+        }
+
+    var speed by mutableFloatStateOf(PlaybackRateMath.coerceSpeedRatio(initialSpeed))
         private set
 
-    var pitch by mutableFloatStateOf(initialPitch.coerceIn(0.5f, 2.0f))
+    var pitch by mutableFloatStateOf(PlaybackRateMath.coercePitchRatio(initialPitch))
         private set
 
     var eqEnabled by mutableStateOf(initialEqEnabled)
@@ -109,10 +124,13 @@ class AudioPlaybackController(
     var haloPhase by mutableFloatStateOf(0f)
         private set
 
+    private var haloRateFactor: Float = 0f
+
     var lastPlaybackError by mutableStateOf<String?>(null)
         private set
 
-    private var haloSongSeededId: Int = -1
+    var onPlaybackRequested: (() -> Unit)? = null
+
 
     var sleepTimerRemainingMs by mutableLongStateOf(0L)
         private set
@@ -139,8 +157,13 @@ class AudioPlaybackController(
         setEqualizer(initialEqEnabled, initialEqBandsDb)
     }
 
-    private var exoPlayer: ExoPlayer? = null
-    private var mediaSession: MediaSession? = null
+    private var mediaController: MediaController? = null
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    init {
+        context?.let(::connectToPlaybackService)
+    }
 
     @Volatile
     private var audioWorkerRunning = false
@@ -223,7 +246,7 @@ class AudioPlaybackController(
         if (playbackState == PlaybackUiState.PLAYING) {
             playbackSnapshot = playbackSnapshot.copy(playbackState = PlaybackUiState.PAUSED)
             mediaAudioProcessor.setPlaybackActive(false)
-            exoPlayer?.pause()
+            mediaController?.pause()
             stopAudioWorker()
         }
     }
@@ -232,9 +255,9 @@ class AudioPlaybackController(
         val song = currentSong ?: return
         if (playbackState != PlaybackUiState.PLAYING) {
             playbackSnapshot = PlaybackSnapshot(song = song, playbackState = PlaybackUiState.PLAYING)
-            if (song.contentUri != null) {
+            if (hasServiceItem(song)) {
                 mediaAudioProcessor.setPlaybackActive(true)
-                ensureMedia3Player()?.let { player ->
+                mediaController?.let { player ->
                     player.playbackParameters = PlaybackParameters(speed, pitch)
                     player.play()
                 }
@@ -247,8 +270,8 @@ class AudioPlaybackController(
     fun stopAndClear() {
         stopAudioWorker()
         mediaAudioProcessor.setPlaybackActive(false)
-        exoPlayer?.stop()
-        exoPlayer?.clearMediaItems()
+        mediaController?.stop()
+        mediaController?.clearMediaItems()
         queue.clear()
         currentIndex = -1
         positionMs = 0L
@@ -265,8 +288,8 @@ class AudioPlaybackController(
     fun seekTo(ms: Long) {
         val clamped = ms.coerceIn(0L, durationMs)
         positionMs = clamped
-        if (currentSong?.contentUri != null) {
-            exoPlayer?.seekTo(clamped)
+        if (currentSong?.let(::hasServiceItem) == true) {
+            mediaController?.seekTo(clamped)
         }
     }
 
@@ -276,14 +299,14 @@ class AudioPlaybackController(
             sleepStopAfterCurrentTrack = false
             pause()
             positionMs = 0L
-            if (currentSong?.contentUri != null) exoPlayer?.seekTo(0L)
+            if (currentSong?.let(::hasServiceItem) == true) mediaController?.seekTo(0L)
             return
         }
         if (fromAutoAdvance && repeatMode == RepeatMode.ONE) {
             positionMs = 0L
-            if (currentSong?.contentUri != null) {
-                exoPlayer?.seekTo(0L)
-                exoPlayer?.play()
+            if (currentSong?.let(::hasServiceItem) == true) {
+                mediaController?.seekTo(0L)
+                mediaController?.play()
             }
             return
         }
@@ -316,13 +339,13 @@ class AudioPlaybackController(
     }
 
     fun setAudioSpeed(newSpeed: Float) {
-        speed = newSpeed.coerceIn(0.5f, 2.0f)
-        exoPlayer?.playbackParameters = PlaybackParameters(speed, pitch)
+        speed = PlaybackRateMath.coerceSpeedRatio(newSpeed)
+        mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
     fun setAudioPitch(newPitch: Float) {
-        pitch = newPitch.coerceIn(0.5f, 2.0f)
-        exoPlayer?.playbackParameters = PlaybackParameters(speed, pitch)
+        pitch = PlaybackRateMath.coercePitchRatio(newPitch)
+        mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
     fun setEqualizer(enabled: Boolean, bandsDb: List<Float>) {
@@ -367,8 +390,8 @@ class AudioPlaybackController(
             sleepTimerRemainingMs = rem
         }
 
-        val player = exoPlayer
-        if (song.contentUri != null && player != null) {
+        val player = mediaController
+        if (hasServiceItem(song) && player != null) {
             val dur = player.duration
             if (dur != C.TIME_UNSET && dur > 0L) {
                 durationMs = dur
@@ -385,128 +408,221 @@ class AudioPlaybackController(
     }
 
     /**
-     * Steps Halo phase (`<= 30 fps` caller) and smoothed 20–140 Hz bass brightness lift (`+8%` cap).
-     * Never resets phase when paused/hidden (`KNOWN-BUGS §6`).
+     * Advances the one shared Halo phase (`<= 30 fps` caller) and eases its velocity to rest on
+     * pause. Track selection never seeds or resets this phase; only playback position changes.
      */
-    fun stepHaloFrame(dtSec: Double, uSpeed: Float, rangeMin: Float, rangeMax: Float, reduceMotion: Boolean) {
+    fun stepHaloFrame(dtSec: Double, uSpeed: Float, rangeMin: Float, rangeMax: Float, reduceMotion: Boolean): Boolean {
         val song = currentSong
-        val active = song != null && playbackState == PlaybackUiState.PLAYING && !reduceMotion
-        if (active) {
+        val targetRate = if (song != null && playbackState == PlaybackUiState.PLAYING && !reduceMotion) 1f else 0f
+        haloRateFactor = HaloPhaseMotion.approachRate(
+            current = haloRateFactor,
+            target = targetRate,
+            dtSeconds = dtSec,
+            reduceMotion = reduceMotion,
+        )
+        if (haloRateFactor > HaloPhaseMotion.RATE_EPSILON) {
             val span = (rangeMax - rangeMin).coerceAtLeast(1f)
-            haloPhase = ((haloPhase + (dtSec * uSpeed * 2.5).toFloat()) % span)
+            haloPhase = (haloPhase + HaloPhaseMotion.phaseDelta(dtSec, uSpeed, haloRateFactor)) % span
         }
-        val tracker = if (song?.contentUri != null) mediaBassTracker else syntheticBassTracker
-        bassBrightnessMultiplier = tracker.stepAnalysisFrame(isPlaying = active, reduceMotion = reduceMotion)
+        val isPlaying = targetRate > 0f
+        val tracker = if (song?.let(::hasServiceItem) == true) mediaBassTracker else syntheticBassTracker
+        bassBrightnessMultiplier = tracker.stepAnalysisFrame(isPlaying = isPlaying, reduceMotion = reduceMotion)
         bassEnergyNormalized = tracker.smoothedLevel
+        return haloRateFactor > HaloPhaseMotion.RATE_EPSILON
+    }
+
+    fun stopHaloMotion() {
+        haloRateFactor = 0f
     }
 
     fun release() {
         stopAudioWorker()
-        mediaAudioProcessor.setPlaybackActive(false)
-        runCatching { mediaSession?.release() }
-        mediaSession = null
-        runCatching { exoPlayer?.release() }
-        exoPlayer = null
+        val future = mediaControllerFuture
+        mediaControllerFuture = null
+        mediaController = null
+        if (future != null) {
+            runCatching { MediaController.releaseFuture(future) }
+        }
     }
 
     private fun selectIndexAndPlay(index: Int) {
+        onPlaybackRequested?.invoke()
         currentIndex = index
         val song = queue[index]
         lastPlaybackError = null
-        if (haloSongSeededId != song.id) {
-            haloSongSeededId = song.id
-            haloPhase = (song.id.and(0xFF) * 1.37f) % 20f
-        }
         durationMs = if (song.durationMs > 0L) song.durationMs else PlaybackTimeFormat.parseDurationMs(song.duration)
         positionMs = 0L
         playbackSnapshot = PlaybackSnapshot(song = song, playbackState = PlaybackUiState.PLAYING)
         eqProcessor.resetState()
 
-        if (song.contentUri != null && appContext != null) {
+        if (appContext != null && mediaController != null) {
             stopAudioWorker()
             mediaAudioProcessor.setPlaybackActive(true)
-            val player = ensureMedia3Player()
-            if (player != null) {
-                val metadata = MediaMetadata.Builder()
-                    .setTitle(song.title)
-                    .setArtist(song.artist)
-                    .setAlbumTitle(song.album)
-                    .setArtworkUri(song.albumArtUri?.let(Uri::parse))
-                    .build()
-                val item = MediaItem.Builder()
-                    .setMediaId(song.id.toString())
-                    .setUri(Uri.parse(song.contentUri))
-                    .setMediaMetadata(metadata)
-                    .build()
-                player.setMediaItem(item)
-                player.playbackParameters = PlaybackParameters(speed, pitch)
-                player.prepare()
-                player.play()
-                return
-            }
+            mediaController?.let(::setServiceQueueAndPlay)
+            return
         }
 
-        // Synthetic fallback (or unit tests without Android Context)
+        // Keep the legacy local fallback active only until the service connection is available.
         mediaAudioProcessor.setPlaybackActive(false)
-        exoPlayer?.pause()
-        startAudioWorkerIfNeeded()
+        mediaController?.let { it.stop(); it.clearMediaItems() }
+        if (song.contentUri == null) startAudioWorkerIfNeeded()
     }
 
-    private fun ensureMedia3Player(): ExoPlayer? {
-        val ctx = appContext ?: return null
-        exoPlayer?.let { return it }
-
-        val renderersFactory = object : DefaultRenderersFactory(ctx) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioOutputPlaybackParams: Boolean,
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(false)
-                    .setEnableAudioOutputPlaybackParameters(false)
-                    .setAudioProcessors(arrayOf(mediaAudioProcessor))
-                    .build()
-            }
-        }
-
-        val player = ExoPlayer.Builder(ctx, renderersFactory)
-            .setAudioAttributes(
-                Media3AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                true,
+    private fun restoreQueueFromSession(player: MediaController) {
+        if (queue.isNotEmpty() || player.mediaItemCount == 0) return
+        for (index in 0 until player.mediaItemCount) {
+            val item = player.getMediaItemAt(index)
+            val id = item.mediaId.toIntOrNull() ?: continue
+            val metadata = item.mediaMetadata
+            val duration = metadata.durationMs ?: 0L
+            queue.add(
+                Song(
+                    id = id,
+                    title = metadata.title?.toString().orEmpty().ifBlank { "Untitled Track" },
+                    artist = metadata.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
+                    album = metadata.albumTitle?.toString().orEmpty().ifBlank { "Single" },
+                    duration = PlaybackTimeFormat.formatDurationMs(duration),
+                    coverIndex = null,
+                    contentUri = item.localConfiguration?.uri?.toString()
+                        ?.takeUnless { Uri.parse(it).scheme == SyntheticMediaDataSourceFactory.SYNTHETIC_SCHEME },
+                    albumArtUri = metadata.artworkUri?.toString(),
+                    isLocal = true,
+                    durationMs = duration,
+                ),
             )
-            .build()
+        }
+        if (queue.isNotEmpty()) {
+            currentIndex = player.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
+            val song = queue[currentIndex]
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            durationMs = player.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+                ?: song.durationMs.takeIf { it > 0L }
+                ?: durationMs
+            playbackSnapshot = PlaybackSnapshot(
+                song,
+                if (player.playWhenReady) PlaybackUiState.PLAYING else PlaybackUiState.PAUSED,
+            )
+        }
+    }
 
-        player.addListener(
-            object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY) {
-                        val d = player.duration
-                        if (d != C.TIME_UNSET && d > 0L) {
-                            durationMs = d
+    private fun connectToPlaybackService(context: Context) {
+        PlaybackSessionService.installAudioProcessor(mediaAudioProcessor)
+        val token = SessionToken(
+            context,
+            ComponentName(context, PlaybackSessionService::class.java),
+        )
+        val future = MediaController.Builder(context, token).buildAsync()
+        mediaControllerFuture = future
+        future.addListener(
+            {
+                val connected = try {
+                    future.get()
+                } catch (error: Exception) {
+                    lastPlaybackError = error.cause?.localizedMessage ?: error.localizedMessage
+                    currentSong?.takeIf { it.contentUri != null }?.let { song ->
+                        playbackSnapshot = PlaybackSnapshot(song, PlaybackUiState.PAUSED)
+                    }
+                    return@addListener
+                }
+                if (mediaControllerFuture !== future) {
+                    connected.release()
+                    return@addListener
+                }
+                mediaController = connected
+                val hasExistingSessionQueue = connected.mediaItemCount > 0
+                restoreQueueFromSession(connected)
+                if (hasExistingSessionQueue) {
+                    repeatModeState.value = when (connected.repeatMode) {
+                        Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+                        Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+                        else -> RepeatMode.OFF
+                    }
+                    shuffleEnabledState.value = connected.shuffleModeEnabled
+                }
+                connected.addListener(object : Player.Listener {
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        val id = mediaItem?.mediaId?.toIntOrNull() ?: return
+                        val index = queue.indexOfFirst { it.id == id }
+                        if (index >= 0) {
+                            currentIndex = index
+                            val song = queue[index]
+                            playbackSnapshot = PlaybackSnapshot(song, playbackState)
+                            positionMs = connected.currentPosition.coerceAtLeast(0L)
+                            durationMs = connected.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+                                ?: song.durationMs.takeIf { it > 0L }
+                                ?: durationMs
                         }
-                    } else if (state == Player.STATE_ENDED) {
-                        if (currentSong?.contentUri != null && playbackState == PlaybackUiState.PLAYING) {
+                    }
+
+                    override fun onPlaybackStateChanged(state: Int) {
+                        if (state == Player.STATE_READY) {
+                            connected.duration.takeIf { it > 0L && it != C.TIME_UNSET }?.let { durationMs = it }
+                        } else if (state == Player.STATE_ENDED && currentSong?.let(::hasServiceItem) == true) {
                             skipNext(fromAutoAdvance = true)
                         }
                     }
-                }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    lastPlaybackError = error.localizedMessage ?: "Audio playback error"
-                    if (playbackState == PlaybackUiState.PLAYING) {
-                        pause()
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        val song = currentSong ?: return
+                        playbackSnapshot = PlaybackSnapshot(
+                            song,
+                            if (playWhenReady) PlaybackUiState.PLAYING else PlaybackUiState.PAUSED,
+                        )
                     }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        lastPlaybackError = error.localizedMessage ?: "Audio playback error"
+                        if (playbackState == PlaybackUiState.PLAYING) pause()
+                    }
+                })
+                connected.playbackParameters = PlaybackParameters(speed, pitch)
+                connected.repeatMode = repeatMode.toMedia3RepeatMode()
+                connected.shuffleModeEnabled = shuffleEnabled
+                if (!hasExistingSessionQueue && currentSong != null) {
+                    stopAudioWorker()
+                    setServiceQueueAndPlay(connected)
                 }
             },
+            Executor { runnable -> mainHandler.post(runnable) },
         )
+    }
 
-        exoPlayer = player
-        mediaSession = runCatching { MediaSession.Builder(ctx, player).build() }.getOrNull()
-        return player
+    private fun setServiceQueueAndPlay(player: MediaController) {
+        if (queue.isEmpty()) return
+        val currentId = currentSong?.id
+        val startIndex = queue.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        val items = queue.map { song ->
+            val metadata = MediaMetadata.Builder()
+                .setTitle(song.title)
+                .setArtist(song.artist)
+                .setAlbumTitle(song.album)
+                .setDurationMs(song.durationMs.takeIf { it > 0L })
+                .apply { song.albumArtUri?.let { setArtworkUri(Uri.parse(it)) } }
+                .build()
+            MediaItem.Builder()
+                .setMediaId(song.id.toString())
+                .setUri(song.contentUri?.let { Uri.parse(it) } ?: Uri.parse("${SyntheticMediaDataSourceFactory.SYNTHETIC_SCHEME}://track/${song.id}"))
+                .setMediaMetadata(metadata)
+                .build()
+        }
+        player.setMediaItems(items, startIndex, 0L)
+        player.playbackParameters = PlaybackParameters(speed, pitch)
+        player.repeatMode = repeatMode.toMedia3RepeatMode()
+        player.shuffleModeEnabled = shuffleEnabled
+        player.prepare()
+        player.play()
+    }
+
+    private fun hasServiceItem(song: Song): Boolean {
+        val player = mediaController ?: return false
+        val index = player.currentMediaItemIndex
+        return index in 0 until player.mediaItemCount && player.getMediaItemAt(index).mediaId == song.id.toString()
+    }
+
+    private fun RepeatMode.toMedia3RepeatMode(): Int = when (this) {
+        RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+        RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        RepeatMode.ALL -> Player.REPEAT_MODE_ALL
     }
 
     private fun startAudioWorkerIfNeeded() {
