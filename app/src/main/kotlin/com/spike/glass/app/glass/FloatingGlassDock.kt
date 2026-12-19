@@ -1212,7 +1212,7 @@ private fun Qwea0TabBarCapsule(
                 }
 
                 val tabCount = items.size.coerceAtLeast(1)
-                val padPx = TAB_BAR_INNER_PAD_DP * density
+                val padPx = TAB_BAR_INNER_PAD_DP * density.density
                 val innerW = (barWidthPx - padPx * 2f).coerceAtLeast(1f)
                 val slotW = innerW / tabCount.toFloat()
                 val pillH = (barHeightPx - padPx * 2f).coerceAtLeast(24f)
@@ -1631,7 +1631,7 @@ fun FloatingGlassDock(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val itemsNow = currentTabItems
                             val count = itemsNow.size.coerceAtLeast(1)
-                            val padPx = TAB_BAR_INNER_PAD_DP * density
+                            val padPx = TAB_BAR_INNER_PAD_DP * density.density
                             val innerW = (size.width - padPx * 2f).coerceAtLeast(1f)
                             val slotW = innerW / count.toFloat()
 
