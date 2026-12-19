@@ -70,10 +70,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -117,8 +117,13 @@ import com.spike.glass.design.tokens.ArtworkScrimTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.launch
 
 /**
@@ -144,6 +149,70 @@ private fun Color.pauseAdjusted(factor: Float): Color =
         Color(PauseColorMath.monoDarkenArgb(toArgb().toLong() and 0xFFFFFFFFL, factor).toInt())
     }
 
+/**
+ * Piecewise-linear monotonic mapping anchored so [defaultSpread] produces [defaultOut],
+ * `0.15f` produces [minOut], and `1.50f` produces [maxOut].
+ */
+private fun mapSpreadAnchored(
+    spread: Float,
+    defaultSpread: Float,
+    minOut: Float,
+    defaultOut: Float,
+    maxOut: Float,
+): Float {
+    val s = spread.coerceIn(0.15f, 1.50f)
+    return if (s <= defaultSpread) {
+        val t = ((s - 0.15f) / (defaultSpread - 0.15f).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+        minOut + (defaultOut - minOut) * t
+    } else {
+        val t = ((s - defaultSpread) / (1.50f - defaultSpread).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+        defaultOut + (maxOut - defaultOut) * t
+    }
+}
+
+private fun scaledHaloBassLift(rawBassLift: Float, cfg: GradientSectionConfig?): Float {
+    if (cfg == null) return rawBassLift
+    val baseSpread = cfg.id.defaultSpread.coerceAtLeast(0.15f)
+    return (rawBassLift * (cfg.spread / baseSpread)).coerceAtLeast(0f)
+}
+
+@Composable
+private fun HaloTintOverlay(
+    cfg: GradientSectionConfig,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (cfg.saturation <= 0.004f || cfg.intensity <= 0.004f) return
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+        val cx = w * cfg.centerX
+        val cy = h * cfg.centerY
+        val radius = (max(w, h) * 0.72f * cfg.spread.coerceIn(0.15f, 1.5f)).coerceAtLeast(1f)
+        val peakAlpha = (cfg.saturation.coerceIn(0f, 1f) * cfg.intensity.coerceIn(0f, 1f) * 0.75f)
+            .coerceIn(0f, 1f)
+        val tintBase = Color.hsv(
+            hue = normalizeHue(cfg.hue),
+            saturation = 0.78f,
+            value = if (isDark) 0.90f else 0.78f,
+            alpha = 1f,
+        )
+        val midStop = (0.20f + cfg.softness * 0.55f).coerceIn(0.12f, 0.88f)
+        drawRect(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0f to tintBase.copy(alpha = peakAlpha),
+                    midStop to tintBase.copy(alpha = peakAlpha * (0.28f + cfg.softness * 0.28f)),
+                    1f to tintBase.copy(alpha = 0f),
+                ),
+                center = Offset(cx, cy),
+                radius = radius,
+            ),
+        )
+    }
+}
+
 enum class NowPlayingSheet {
     NONE,
     QUEUE,
@@ -159,6 +228,9 @@ enum class NowPlayingSheet {
  *
  * - Cover present (`!showLyrics`): static blur-free vertical gradient from cover palette + sharp rounded square cover.
  * - Coverless or Lyrics open: animated `HALO_AGSL` (`<= 128px` render buffer, pauses when not playing/foreground).
+ *
+ * All Now Playing gradient sections read live settings from [LocalGradientTuningController]:
+ * OFF = gradient actually skipped/not drawn, ON = drawn with live parameter overrides.
  */
 @Composable
 fun NowPlayingBackdropLayer(
@@ -173,9 +245,17 @@ fun NowPlayingBackdropLayer(
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
+    val gradCtrl = LocalGradientTuningController.current
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: true
     val isForeground = backdrop?.isForeground != false
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
+
+    val coverBgCfg = gradCtrl?.configOf(GradientSectionId.NP_COVER_BG)
+    val coverlessBgCfg = gradCtrl?.configOf(GradientSectionId.NP_COVERLESS_BG)
+    val coverlessCardCfg = gradCtrl?.configOf(GradientSectionId.NP_COVERLESS_CARD)
+    val lyricsBgCfg = gradCtrl?.configOf(GradientSectionId.NP_LYRICS_BG)
+    val topScrimCfg = gradCtrl?.configOf(GradientSectionId.NP_TOP_SCRIM)
+    val bottomScrimCfg = gradCtrl?.configOf(GradientSectionId.NP_BOTTOM_SCRIM)
 
     val coverSrc = remember(song.id, resolvedCoverIndex, settings.songCoverOverrides) {
         CoverLoader.resolvedCoverSource(song, settings.songCoverOverrides).let { src ->
@@ -185,6 +265,15 @@ fun NowPlayingBackdropLayer(
     val coverBitmap = CoverLoader.rememberCoverBitmap(coverSrc, 768)
     val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverBitmap != null)
     val showHaloBackdrop = showLyrics || coverBitmap == null
+    val isCoverReady = !showHaloBackdrop && coverBitmap != null && coverPalette != null
+
+    val activeHaloCfg = if (showLyrics) lyricsBgCfg else coverlessBgCfg
+    val bgHaloVisible = !isCoverReady &&
+        (activeHaloCfg?.enabled ?: true) &&
+        ((activeHaloCfg?.intensity ?: 1f) > 0.004f)
+    val cardHaloVisible = !showLyrics && coverBitmap == null &&
+        (coverlessCardCfg?.enabled ?: true) &&
+        ((coverlessCardCfg?.intensity ?: 1f) > 0.004f)
 
     // §4: ONE animated factor at rest when finished — pause eases ONLY the gradient palette
     // colours to dark monochrome and resume eases them back. No overlay exists above the
@@ -195,14 +284,14 @@ fun NowPlayingBackdropLayer(
         label = "npPauseFade",
     )
 
-    val animateHalo = showHaloBackdrop && isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
+    val animateHalo = (bgHaloVisible || cardHaloVisible) && isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
     DisposableEffect(backdrop, animateHalo) {
         val endMotion = if (animateHalo) backdrop?.beginAnimationMotion() else null
         onDispose { endMotion?.invoke() }
     }
 
     HaloFrameStepper(
-        active = showHaloBackdrop && isForeground && transitionProgress > 0.001f,
+        active = (bgHaloVisible || cardHaloVisible) && isForeground && transitionProgress > 0.001f,
         player = player,
         reduceMotion = reduceMotion,
         onTicked = { backdrop?.invalidateAllGlassViews() },
@@ -223,55 +312,212 @@ fun NowPlayingBackdropLayer(
             }
             .background(bgBase),
     ) {
-        if (!showHaloBackdrop && coverBitmap != null && coverPalette != null) {
-            val topColor = (if (isDark) {
-                lerp(Color(coverPalette.second), bgBase, 0.22f)
-            } else {
-                lerp(Color(coverPalette.second), bgBase, 0.42f)
-            }).pauseAdjusted(pauseFactor)
-            val midColor = (if (isDark) {
-                lerp(Color(coverPalette.first), bgBase, 0.36f)
-            } else {
-                lerp(Color(coverPalette.first), bgBase, 0.58f)
-            }).pauseAdjusted(pauseFactor)
-            val bottomColor = (if (isDark) {
-                lerp(Color(coverPalette.third), bgBase, 0.74f)
-            } else {
-                lerp(Color(coverPalette.third), bgBase, 0.78f)
-            }).pauseAdjusted(pauseFactor)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(topColor, midColor, bottomColor))),
-            )
-        } else {
+        if (isCoverReady) {
+            val coverBgEnabled = coverBgCfg?.enabled ?: true
+            val coverBgStrength = coverBgCfg?.intensity ?: 1.0f
+            if (coverBgEnabled && coverBgStrength > 0.004f) {
+                val baseTop = if (isDark) {
+                    lerp(Color(coverPalette!!.second), bgBase, 0.22f)
+                } else {
+                    lerp(Color(coverPalette!!.second), bgBase, 0.42f)
+                }
+                val baseMid = if (isDark) {
+                    lerp(Color(coverPalette.first), bgBase, 0.36f)
+                } else {
+                    lerp(Color(coverPalette.first), bgBase, 0.58f)
+                }
+                val bottomFade = if (coverBgCfg != null) {
+                    if (isDark) coverBgCfg.softness.coerceIn(0.10f, 1.0f)
+                    else (coverBgCfg.softness + 0.04f).coerceIn(0.10f, 1.0f)
+                } else {
+                    if (isDark) 0.74f else 0.78f
+                }
+                val baseBottom = lerp(Color(coverPalette.third), bgBase, bottomFade)
+
+                val tintMix = (coverBgCfg?.saturation ?: 0f).coerceIn(0f, 1f)
+                val tintColor = if (tintMix > 0.004f && coverBgCfg != null) {
+                    Color.hsv(
+                        hue = normalizeHue(coverBgCfg.hue),
+                        saturation = 0.74f,
+                        value = if (isDark) 0.86f else 0.76f,
+                        alpha = 1f,
+                    )
+                } else {
+                    null
+                }
+                val topColor = (if (tintColor != null) lerp(baseTop, tintColor, tintMix) else baseTop)
+                    .pauseAdjusted(pauseFactor)
+                    .copy(alpha = coverBgStrength)
+                val midColor = (if (tintColor != null) lerp(baseMid, tintColor, tintMix) else baseMid)
+                    .pauseAdjusted(pauseFactor)
+                    .copy(alpha = coverBgStrength)
+                val bottomColor = (if (tintColor != null) lerp(baseBottom, tintColor, tintMix * 0.65f) else baseBottom)
+                    .pauseAdjusted(pauseFactor)
+                    .copy(alpha = coverBgStrength)
+                val midStop = if (coverBgCfg != null) {
+                    mapSpreadAnchored(
+                        spread = coverBgCfg.spread,
+                        defaultSpread = GradientSectionId.NP_COVER_BG.defaultSpread,
+                        minOut = 0.10f,
+                        defaultOut = 0.50f,
+                        maxOut = 0.92f,
+                    )
+                } else {
+                    0.50f
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0f to topColor,
+                                    midStop to midColor,
+                                    1f to bottomColor,
+                                ),
+                            ),
+                        ),
+                )
+            }
+        } else if (bgHaloVisible) {
+            val haloBrightness = (player.bassBrightnessMultiplier * (activeHaloCfg?.intensity ?: 1f)).coerceAtLeast(0f)
+            val haloBassLift = scaledHaloBassLift(player.bassEnergyNormalized, activeHaloCfg)
+            val haloAlpha = (activeHaloCfg?.intensity ?: 1f).coerceIn(0f, 1f)
             AnimatedHaloSurface(
                 phase = player.haloPhase,
-                brightness = player.bassBrightnessMultiplier,
-                bassLift = player.bassEnergyNormalized,
+                brightness = haloBrightness,
+                bassLift = haloBassLift,
                 reduceMotion = reduceMotion,
                 pauseFactor = pauseFactor,
                 maxBufferPx = 128,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(haloAlpha),
+            )
+            if (activeHaloCfg != null) {
+                HaloTintOverlay(
+                    cfg = activeHaloCfg,
+                    isDark = isDark,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        // Protective contrast scrim for top artist/title (NP_TOP_SCRIM)
+        val topScrimEnabled = topScrimCfg?.enabled ?: true
+        val topScrimAlpha = topScrimCfg?.intensity ?: (
+            if (isDark) {
+                if (showHaloBackdrop) 0.85f else 0.42f
+            } else {
+                if (showHaloBackdrop) 0.46f else 0.22f
+            }
+        )
+        if (topScrimEnabled && topScrimAlpha > 0.004f) {
+            val baseTopScrim = if (isDark) Color(ArtworkScrimTokens.SCRIM_TOP_ARGB) else bgBase
+            val topTintMix = (topScrimCfg?.saturation ?: 0f).coerceIn(0f, 1f)
+            val topScrimColor = if (topTintMix > 0.004f && topScrimCfg != null) {
+                lerp(
+                    baseTopScrim,
+                    Color.hsv(
+                        hue = normalizeHue(topScrimCfg.hue),
+                        saturation = 0.72f,
+                        value = if (isDark) 0.85f else 0.70f,
+                        alpha = 1f,
+                    ),
+                    topTintMix,
+                )
+            } else {
+                baseTopScrim
+            }
+            val topEnd = if (topScrimCfg != null) {
+                mapSpreadAnchored(
+                    spread = topScrimCfg.spread,
+                    defaultSpread = GradientSectionId.NP_TOP_SCRIM.defaultSpread,
+                    minOut = 0.10f,
+                    defaultOut = 0.50f,
+                    maxOut = 1.00f,
+                )
+            } else {
+                0.50f
+            }
+            val topSoft = (topScrimCfg?.softness ?: 0.55f).coerceIn(0.10f, 0.95f)
+            val topMid = (topEnd * topSoft).coerceIn(0.02f, (topEnd - 0.02f).coerceAtLeast(0.02f))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to topScrimColor.copy(alpha = topScrimAlpha.coerceIn(0f, 1f)),
+                                topMid to topScrimColor.copy(
+                                    alpha = (topScrimAlpha * (0.25f + 0.35f * topSoft)).coerceIn(0f, 1f),
+                                ),
+                                topEnd to Color.Transparent,
+                            ),
+                        ),
+                    ),
             )
         }
 
-        // Protective contrast scrim for top artist/title & bottom capsule legibility matching active theme
-        val topScrim = if (isDark) {
-            Color(ArtworkScrimTokens.SCRIM_TOP_ARGB).copy(alpha = if (showHaloBackdrop) 0.85f else 0.42f)
-        } else {
-            bgBase.copy(alpha = if (showHaloBackdrop) 0.46f else 0.22f)
-        }
-        val bottomScrim = if (isDark) {
-            Color(ArtworkScrimTokens.SCRIM_BOTTOM_ARGB).copy(alpha = if (showHaloBackdrop) 0.88f else 0.48f)
-        } else {
-            bgBase.copy(alpha = if (showHaloBackdrop) 0.52f else 0.26f)
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(topScrim, Color.Transparent, bottomScrim))),
+        // Protective contrast scrim for bottom capsule (NP_BOTTOM_SCRIM)
+        val bottomScrimEnabled = bottomScrimCfg?.enabled ?: true
+        val bottomScrimAlpha = bottomScrimCfg?.intensity ?: (
+            if (isDark) {
+                if (showHaloBackdrop) 0.88f else 0.48f
+            } else {
+                if (showHaloBackdrop) 0.52f else 0.26f
+            }
         )
+        if (bottomScrimEnabled && bottomScrimAlpha > 0.004f) {
+            val baseBottomScrim = if (isDark) Color(ArtworkScrimTokens.SCRIM_BOTTOM_ARGB) else bgBase
+            val bottomTintMix = (bottomScrimCfg?.saturation ?: 0f).coerceIn(0f, 1f)
+            val bottomScrimColor = if (bottomTintMix > 0.004f && bottomScrimCfg != null) {
+                lerp(
+                    baseBottomScrim,
+                    Color.hsv(
+                        hue = normalizeHue(bottomScrimCfg.hue),
+                        saturation = 0.72f,
+                        value = if (isDark) 0.85f else 0.70f,
+                        alpha = 1f,
+                    ),
+                    bottomTintMix,
+                )
+            } else {
+                baseBottomScrim
+            }
+            val bottomHeight = if (bottomScrimCfg != null) {
+                mapSpreadAnchored(
+                    spread = bottomScrimCfg.spread,
+                    defaultSpread = GradientSectionId.NP_BOTTOM_SCRIM.defaultSpread,
+                    minOut = 0.10f,
+                    defaultOut = 0.50f,
+                    maxOut = 1.00f,
+                )
+            } else {
+                0.50f
+            }
+            val bottomStart = (1f - bottomHeight).coerceIn(0f, 0.90f)
+            val bottomSoft = (bottomScrimCfg?.softness ?: 0.55f).coerceIn(0.10f, 0.95f)
+            val bottomMid = (1f - bottomHeight * bottomSoft).coerceIn(
+                (bottomStart + 0.02f).coerceAtMost(0.98f),
+                0.98f,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                bottomStart to Color.Transparent,
+                                bottomMid to bottomScrimColor.copy(
+                                    alpha = (bottomScrimAlpha * (0.25f + 0.35f * bottomSoft)).coerceIn(0f, 1f),
+                                ),
+                                1f to bottomScrimColor.copy(alpha = bottomScrimAlpha.coerceIn(0f, 1f)),
+                            ),
+                        ),
+                    ),
+            )
+        }
 
         // Centered 88%-width artwork card OR synced lyrics stage between top header and bottom capsule
         BoxWithConstraints(
@@ -325,16 +571,28 @@ fun NowPlayingBackdropLayer(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else {
+                    } else if (cardHaloVisible) {
+                        val cardBrightness = (player.bassBrightnessMultiplier * (coverlessCardCfg?.intensity ?: 1f)).coerceAtLeast(0f)
+                        val cardBassLift = scaledHaloBassLift(player.bassEnergyNormalized, coverlessCardCfg)
+                        val cardAlpha = (coverlessCardCfg?.intensity ?: 1f).coerceIn(0f, 1f)
                         AnimatedHaloSurface(
                             phase = player.haloPhase,
-                            brightness = player.bassBrightnessMultiplier,
-                            bassLift = player.bassEnergyNormalized,
+                            brightness = cardBrightness,
+                            bassLift = cardBassLift,
                             reduceMotion = reduceMotion,
                             pauseFactor = pauseFactor,
                             maxBufferPx = 128,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(cardAlpha),
                         )
+                        if (coverlessCardCfg != null) {
+                            HaloTintOverlay(
+                                cfg = coverlessCardCfg,
+                                isDark = isDark,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
             }
@@ -370,6 +628,8 @@ fun NowPlayingGlassOverlay(
     val font = LocalAppFontFamily.current
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
+    val gradCtrl = LocalGradientTuningController.current
+    val capsuleCfg = gradCtrl?.configOf(GradientSectionId.NP_CAPSULE)
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: true
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
@@ -648,6 +908,39 @@ fun NowPlayingGlassOverlay(
                         clip = true
                     }
                     .drawBehind {
+                        // NP_CAPSULE gradient overlay: OFF = not drawn, ON = live angle/span/sheen/hue/sat/opacity
+                        if (capsuleCfg != null && capsuleCfg.enabled && capsuleCfg.intensity > 0.004f) {
+                            val w = size.width
+                            val h = size.height
+                            if (w > 1f && h > 1f) {
+                                val rad = capsuleCfg.angleDeg.toDouble() * PI / 180.0
+                                val dx = cos(rad).toFloat()
+                                val dy = sin(rad).toFloat()
+                                val halfSpan = sqrt(w * w + h * h) * 0.5f * capsuleCfg.spread.coerceIn(0.15f, 1.5f)
+                                val center = Offset(w * 0.5f, h * 0.5f)
+                                val start = Offset(center.x - dx * halfSpan, center.y - dy * halfSpan)
+                                val end = Offset(center.x + dx * halfSpan, center.y + dy * halfSpan)
+                                val baseCol = gradientSectionColor(capsuleCfg, isDark, capsuleCfg.intensity)
+                                val sheenBase = lerp(baseCol, Color.White, (0.28f * capsuleCfg.softness).coerceIn(0f, 0.5f))
+                                val midStop = (0.26f + capsuleCfg.softness * 0.44f).coerceIn(0.12f, 0.88f)
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colorStops = arrayOf(
+                                            0f to baseCol,
+                                            midStop to sheenBase.copy(
+                                                alpha = (capsuleCfg.intensity * (0.34f + capsuleCfg.softness * 0.30f)).coerceIn(0f, 1f),
+                                            ),
+                                            1f to baseCol.copy(
+                                                alpha = (capsuleCfg.intensity * 0.10f * capsuleCfg.softness).coerceIn(0f, 1f),
+                                            ),
+                                        ),
+                                        start = start,
+                                        end = end,
+                                    ),
+                                )
+                            }
+                        }
+
                         val p = capsuleHaloProgress.value.coerceIn(0f, 1f)
                         if (p > 0.001f) {
                             capsuleHaloRenderer.draw(

@@ -75,10 +75,12 @@ import com.spike.glass.app.ui.AudioPermissionRationaleModal
 import com.spike.glass.app.ui.ChangeCoverSheet
 import com.spike.glass.app.ui.DetailRoute
 import com.spike.glass.app.ui.DrawerAndSettingsPanel
+import com.spike.glass.app.ui.GradientTuningBackdropLayer
 import com.spike.glass.app.ui.GradientTuningBubblesOverlay
 import com.spike.glass.app.ui.GradientTuningController
 import com.spike.glass.app.ui.LibraryScreenHost
 import com.spike.glass.app.ui.LocalAppFontFamily
+import com.spike.glass.app.ui.LocalGradientTuningController
 import com.spike.glass.app.ui.LocalMotionStyle
 import com.spike.glass.app.ui.NowPlayingAudioSheet
 import com.spike.glass.app.ui.NowPlayingBackdropLayer
@@ -107,6 +109,7 @@ private class MusicPlayerAppState(
     val prefsStore: PrefsStore,
     val player: AudioPlaybackController,
     val backdropState: GlassBackdropState,
+    val gradientController: GradientTuningController,
     initialSettings: AppSettingsState,
     initialPermission: Boolean,
     initialSystemDark: Boolean,
@@ -312,10 +315,14 @@ class MainActivity : ComponentActivity() {
             backdropView = backdropContentView
         }
 
+        // Single shared instance across backdropContentView, glassOverlayView, and modalOverlayView
+        val gradientController = GradientTuningController(this)
+
         val state = MusicPlayerAppState(
             prefsStore = prefsStore,
             player = player,
             backdropState = backdropState,
+            gradientController = gradientController,
             initialSettings = initialSettings,
             initialPermission = initialPermission,
             initialSystemDark = systemDarkNow,
@@ -424,8 +431,14 @@ class MainActivity : ComponentActivity() {
         }
 
         glassOverlayView.setContent {
-            GlassChromeLayer(state = state)
-            GradientTuningBubblesOverlay(controller = remember { GradientTuningController(this@MainActivity) }, isDark = state.isDark, tokens = state.tokens)
+            ProvideAppLocals(state) {
+                GlassChromeLayer(state = state)
+                GradientTuningBubblesOverlay(
+                    controller = state.gradientController,
+                    isDark = state.isDark,
+                    tokens = state.tokens,
+                )
+            }
         }
 
         modalOverlayView.setContent {
@@ -497,6 +510,7 @@ private fun ProvideAppLocals(
         LocalGlassThemeEnv provides themeEnv,
         LocalAppFontFamily provides appFontFamily,
         LocalMotionStyle provides motionStyle,
+        LocalGradientTuningController provides state.gradientController,
         content = content,
     )
 }
@@ -616,8 +630,9 @@ private fun BackdropCoordinatorAndContent(
     }
 
     val npProgress = state.npAnimatable.value
+    val gradientRenderVersion = state.gradientController.renderVersion
 
-    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route changes
+    // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route / gradient changes
     LaunchedEffect(
         state.selectedTab,
         state.detailRoute,
@@ -628,6 +643,7 @@ private fun BackdropCoordinatorAndContent(
         loadedSong?.id,
         state.nowPlayingShowLyrics,
         npProgress < 0.99f,
+        gradientRenderVersion,
     ) {
         state.backdropState.notifySceneChanged()
     }
@@ -782,128 +798,133 @@ private fun BackdropCoordinatorAndContent(
                     transitionProgress = npProgress,
                 )
             }
+
+            // Ambient FX gradients rendered into backdropContentView (Child 0) so QWEA0 glass refracts them live
+            GradientTuningBackdropLayer(
+                controller = state.gradientController,
+                isDark = isDark,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
 
 @Composable
 private fun GlassChromeLayer(state: MusicPlayerAppState) {
-    ProvideAppLocals(state) {
-        val loadedSong = state.player.currentSong
-        val npProgress = state.npAnimatable.value
-        val tokens = state.tokens
+    val loadedSong = state.player.currentSong
+    val npProgress = state.npAnimatable.value
+    val tokens = state.tokens
 
-        val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
-            loadedSong?.let { CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides) }
-                ?: CoverLoader.CoverSource()
-        }
-        val miniCoverBitmap = CoverLoader.rememberCoverBitmap(miniCoverSource, 160)
-        val miniCoverlessActive = loadedSong != null &&
-            miniCoverBitmap == null &&
-            npProgress < 0.05f &&
-            state.backdropState.isForeground
+    val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
+        loadedSong?.let { CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides) }
+            ?: CoverLoader.CoverSource()
+    }
+    val miniCoverBitmap = CoverLoader.rememberCoverBitmap(miniCoverSource, 160)
+    val miniCoverlessActive = loadedSong != null &&
+        miniCoverBitmap == null &&
+        npProgress < 0.05f &&
+        state.backdropState.isForeground
 
-        HaloFrameStepper(
-            active = miniCoverlessActive,
-            player = state.player,
-            reduceMotion = state.reduceMotion,
-        )
+    HaloFrameStepper(
+        active = miniCoverlessActive,
+        player = state.player,
+        reduceMotion = state.reduceMotion,
+    )
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (npProgress < 0.99f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = (1f - npProgress * 0.65f).coerceIn(0f, 1f) },
-                ) {
-                    TopRightPersistentChrome(
-                        visible = !state.searchOpen,
-                        reduceMotion = state.reduceMotion,
-                        onSearchClick = {
-                            state.searchOriginDetailRoute = state.detailRoute
-                            state.detailOpenedFromSearch = false
-                            state.searchOpen = true
-                            state.drawerSettingsOpen = false
-                        },
-                        onMenuClick = {
-                            state.drawerSettingsOpen = !state.drawerSettingsOpen
-                        },
-                        modifier = Modifier.align(Alignment.TopEnd),
-                    )
-
-                    FloatingGlassDock(
-                        selectedTab = state.selectedTab,
-                        onTabSelected = { tab ->
-                            state.selectedTab = tab
-                            state.detailRoute = DetailRoute.None
-                            state.detailOpenedFromSearch = false
-                            state.searchOriginDetailRoute = null
-                            state.drawerSettingsOpen = false
-                            state.searchOpen = false
-                            state.dockCompactState.onTabSwitched()
-                        },
-                        showTabLabels = state.settings.showTabLabels,
-                        miniPlayer = MiniPlayerDisplayState(
-                            song = loadedSong,
-                            playbackState = state.player.playbackState,
-                            resolvedCoverIndex = loadedSong?.let {
-                                CoverLoader.resolvedCoverIndex(it, state.settings.songCoverOverrides)
-                            },
-                            coverSource = miniCoverSource,
-                            resolvedTitle = loadedSong?.let {
-                                CoverLoader.resolvedTitle(it, state.settings.songTitleOverrides)
-                            }.orEmpty(),
-                            resolvedArtist = loadedSong?.let {
-                                CoverLoader.resolvedArtist(it, state.settings.songArtistOverrides)
-                            }.orEmpty(),
-                            haloPhase = state.player.haloPhase,
-                            haloBrightness = state.player.bassBrightnessMultiplier,
-                            haloBassLift = state.player.bassEnergyNormalized,
-                        ),
-                        progressProvider = {
-                            val d = state.player.durationMs
-                            if (d > 0L) (state.player.positionMs.toFloat() / d.toFloat()).coerceIn(0f, 1f) else 0f
-                        },
-                        onTogglePlayPause = { state.player.togglePlayPause(state.songs) },
-                        onNextTrack = { state.player.skipNext() },
-                        onOpenNowPlaying = {
-                            if (loadedSong != null) state.nowPlayingOpen = true
-                        },
-                        onMenuClick = {
-                            state.drawerSettingsOpen = !state.drawerSettingsOpen
-                        },
-                        compactState = state.dockCompactState,
-                        onBottomInsetDpChanged = { state.bottomInsetDp = it },
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
-                }
-            }
-
-            if (npProgress > 0.001f && loadedSong != null) {
-                NowPlayingGlassOverlay(
-                    song = loadedSong,
-                    resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
-                    resolvedArtist = CoverLoader.resolvedArtist(loadedSong, state.settings.songArtistOverrides),
-                    isFavorite = loadedSong.id in state.settings.favoriteSongIds,
-                    showLyrics = state.nowPlayingShowLyrics,
-                    onToggleLyrics = { state.nowPlayingShowLyrics = !state.nowPlayingShowLyrics },
-                    onOpenSheet = { state.nowPlayingSheet = it },
-                    player = state.player,
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (npProgress < 0.99f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = (1f - npProgress * 0.65f).coerceIn(0f, 1f) },
+            ) {
+                TopRightPersistentChrome(
+                    visible = !state.searchOpen,
                     reduceMotion = state.reduceMotion,
-                    tokens = tokens,
-                    transitionProgress = npProgress,
-                    onCollapse = { state.nowPlayingOpen = false },
-                    onToggleFavorite = {
-                        val next = if (loadedSong.id in state.settings.favoriteSongIds) {
-                            state.settings.favoriteSongIds - loadedSong.id
-                        } else {
-                            state.settings.favoriteSongIds + loadedSong.id
-                        }
-                        state.prefsStore.setFavorites(next)
-                        state.settings = state.settings.copy(favoriteSongIds = next)
+                    onSearchClick = {
+                        state.searchOriginDetailRoute = state.detailRoute
+                        state.detailOpenedFromSearch = false
+                        state.searchOpen = true
+                        state.drawerSettingsOpen = false
                     },
+                    onMenuClick = {
+                        state.drawerSettingsOpen = !state.drawerSettingsOpen
+                    },
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
+
+                FloatingGlassDock(
+                    selectedTab = state.selectedTab,
+                    onTabSelected = { tab ->
+                        state.selectedTab = tab
+                        state.detailRoute = DetailRoute.None
+                        state.detailOpenedFromSearch = false
+                        state.searchOriginDetailRoute = null
+                        state.drawerSettingsOpen = false
+                        state.searchOpen = false
+                        state.dockCompactState.onTabSwitched()
+                    },
+                    showTabLabels = state.settings.showTabLabels,
+                    miniPlayer = MiniPlayerDisplayState(
+                        song = loadedSong,
+                        playbackState = state.player.playbackState,
+                        resolvedCoverIndex = loadedSong?.let {
+                            CoverLoader.resolvedCoverIndex(it, state.settings.songCoverOverrides)
+                        },
+                        coverSource = miniCoverSource,
+                        resolvedTitle = loadedSong?.let {
+                            CoverLoader.resolvedTitle(it, state.settings.songTitleOverrides)
+                        }.orEmpty(),
+                        resolvedArtist = loadedSong?.let {
+                            CoverLoader.resolvedArtist(it, state.settings.songArtistOverrides)
+                        }.orEmpty(),
+                        haloPhase = state.player.haloPhase,
+                        haloBrightness = state.player.bassBrightnessMultiplier,
+                        haloBassLift = state.player.bassEnergyNormalized,
+                    ),
+                    progressProvider = {
+                        val d = state.player.durationMs
+                        if (d > 0L) (state.player.positionMs.toFloat() / d.toFloat()).coerceIn(0f, 1f) else 0f
+                    },
+                    onTogglePlayPause = { state.player.togglePlayPause(state.songs) },
+                    onNextTrack = { state.player.skipNext() },
+                    onOpenNowPlaying = {
+                        if (loadedSong != null) state.nowPlayingOpen = true
+                    },
+                    onMenuClick = {
+                        state.drawerSettingsOpen = !state.drawerSettingsOpen
+                    },
+                    compactState = state.dockCompactState,
+                    onBottomInsetDpChanged = { state.bottomInsetDp = it },
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
+        }
+
+        if (npProgress > 0.001f && loadedSong != null) {
+            NowPlayingGlassOverlay(
+                song = loadedSong,
+                resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
+                resolvedArtist = CoverLoader.resolvedArtist(loadedSong, state.settings.songArtistOverrides),
+                isFavorite = loadedSong.id in state.settings.favoriteSongIds,
+                showLyrics = state.nowPlayingShowLyrics,
+                onToggleLyrics = { state.nowPlayingShowLyrics = !state.nowPlayingShowLyrics },
+                onOpenSheet = { state.nowPlayingSheet = it },
+                player = state.player,
+                reduceMotion = state.reduceMotion,
+                tokens = tokens,
+                transitionProgress = npProgress,
+                onCollapse = { state.nowPlayingOpen = false },
+                onToggleFavorite = {
+                    val next = if (loadedSong.id in state.settings.favoriteSongIds) {
+                        state.settings.favoriteSongIds - loadedSong.id
+                    } else {
+                        state.settings.favoriteSongIds + loadedSong.id
+                    }
+                    state.prefsStore.setFavorites(next)
+                    state.settings = state.settings.copy(favoriteSongIds = next)
+                },
+            )
         }
     }
 }
