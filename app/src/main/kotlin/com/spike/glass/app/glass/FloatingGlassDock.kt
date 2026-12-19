@@ -927,6 +927,7 @@ fun FloatingGlassDock(
                     items = tabItems,
                     selectedKey = selectedTab,
                     onSelected = onTabSelected,
+                    onReselect = null,
                     onExpand = expandAction,
                     compactProgress = barCompactState,
                     compactSize = compactSizeDp,
@@ -936,13 +937,13 @@ fun FloatingGlassDock(
                     backdrop = backdrop,
                     compactItem = null,
                     style = navBarStyle,
-                    equalHorizontalTabs = navBarStyle == GlasmioNavigationBarStyle.Horizontal,
                 )
             } else {
                 GlasmioNavigationBar(
                     items = tabItems,
                     selectedKey = selectedTab,
                     onSelected = onTabSelected,
+                    onReselect = null,
                     onExpand = expandAction,
                     compactProgress = barCompactState,
                     compactSize = compactSizeDp,
@@ -951,7 +952,6 @@ fun FloatingGlassDock(
                         .width(expandedBarWidthDp.dp),
                     compactItem = null,
                     style = navBarStyle,
-                    equalHorizontalTabs = navBarStyle == GlasmioNavigationBarStyle.Horizontal,
                 )
             }
 
