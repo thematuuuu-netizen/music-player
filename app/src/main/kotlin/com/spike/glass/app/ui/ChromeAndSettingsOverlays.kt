@@ -1,3 +1,4 @@
+// app/src/main/java/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt
 package com.spike.glass.app.ui
 
 import android.graphics.RectF
@@ -57,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -115,6 +117,7 @@ import com.spike.glass.app.glass.BatterySafeLiquidGlassView
 import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
 import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
 import com.spike.glass.app.glass.CapsulePressHaloRenderer
+import com.spike.glass.app.glass.GlassDockChromeBridge
 import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LiquidumSwitch
@@ -152,13 +155,12 @@ enum class SettingsSectionTab(val label: String) {
 }
 
 /**
- * Shared window-space anchors so the persistent top-right Search & Menu buttons
- * hand off directly to the unified QWEA0 Liquid Merge surface in [SearchOverlayPanel]
- * and reverse cleanly back to their exact coordinates on dismiss.
+ * Shared window-space anchor so the persistent top-right Search glass circle hands off
+ * directly to the unified QWEA0 Liquid Merge surface in [SearchOverlayPanel] and reverses
+ * cleanly back into its exact coordinates on dismiss.
  */
 private object SearchMorphAnchor {
     var searchButtonWindowRect: Rect? by mutableStateOf(null)
-    var menuButtonWindowRect: Rect? by mutableStateOf(null)
     var morphActive: Boolean by mutableStateOf(false)
     var capsuleReady: Boolean by mutableStateOf(false)
 }
@@ -213,17 +215,30 @@ private fun applyUnifiedSearchGlass(
 }
 
 /**
- * Persistent top-right Search & Settings `CLEAR` glass buttons with Liquidum `_BarMotion`
- * enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
+ * Persistent top-right Search `CLEAR` glass circle with Liquidum `_BarMotion` enter/exit
+ * springs. The Hamburger menu button now lives in a separate glass circle at the right of
+ * the bottom tab bar; `onMenuClick` is forwarded via [GlassDockChromeBridge].
  */
 @Composable
 fun TopRightPersistentChrome(
     visible: Boolean,
     reduceMotion: Boolean,
     onSearchClick: () -> Unit,
-    onMenuClick: () -> Unit,
+    onMenuClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val currentOnMenuClick by rememberUpdatedState(onMenuClick)
+    SideEffect {
+        GlassDockChromeBridge.onMenuClick = currentOnMenuClick
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (GlassDockChromeBridge.onMenuClick === currentOnMenuClick) {
+                GlassDockChromeBridge.onMenuClick = null
+            }
+        }
+    }
+
     val backdrop = LocalGlassBackdrop.current
     val targetScale = if (visible) 1f else 0.5f
     val targetAlpha = if (visible) 1f else 0f
@@ -259,9 +274,6 @@ fun TopRightPersistentChrome(
         !reduceMotion &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-    val hideMenuForMerge = hideSearchForMerge &&
-        SearchMorphAnchor.menuButtonWindowRect != null
-
     if (!visible && (animAlpha <= 0.002f || hideSearchForMerge)) return
 
     Row(
@@ -294,31 +306,6 @@ fun TopRightPersistentChrome(
                 enabled = visible && !hideSearchForMerge,
                 onClick = onSearchClick,
                 pressLight = true,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .onGloballyPositioned { coords ->
-                    if (visible && animScale >= 0.99f && !hideMenuForMerge) {
-                        SearchMorphAnchor.menuButtonWindowRect = coords.boundsInWindow()
-                    }
-                }
-                .graphicsLayer {
-                    if (hideMenuForMerge) {
-                        alpha = 0f
-                    } else {
-                        scaleX = animScale
-                        scaleY = animScale
-                        alpha = animAlpha.coerceIn(0f, 1f)
-                    }
-                },
-        ) {
-            LiquidumGlassButton(
-                pressLight = true,
-                icon = AppIcons.Menu,
-                contentDescription = "Settings and navigation menu",
-                enabled = visible && !hideMenuForMerge,
-                onClick = onMenuClick,
             )
         }
     }
@@ -367,7 +354,7 @@ fun SearchOverlayPanel(
         animationSpec = if (reduceMotion) snap() else if (visible) {
             spring(dampingRatio = 0.80f, stiffness = 400f)
         } else {
-            spring(dampingRatio = 0.94f, stiffness = 460f)
+            spring(dampingRatio = 0.90f, stiffness = 440f)
         },
         label = "searchOpen",
     )
@@ -380,20 +367,27 @@ fun SearchOverlayPanel(
     var unifiedGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     var quickSongsBackdropView by remember { mutableStateOf<FrameLayout?>(null) }
 
-    // Done button immediate micro-interaction state (button-level press light + swell/stretch/drag)
-    val donePressPhysics = remember { GlassPressPhysics(76.0, DesignTokens.MIN_TOUCH_TARGET_DP.toDouble()) }.apply {
+    // Circular X Close button immediate micro-interaction state
+    val closePressPhysics = remember {
+        GlassPressPhysics(
+            DesignTokens.MIN_TOUCH_TARGET_DP.toDouble(),
+            DesignTokens.MIN_TOUCH_TARGET_DP.toDouble(),
+        )
+    }.apply {
         this.reduceMotion = reduceMotion
     }
-    var doneTickerRunning by remember { mutableStateOf(false) }
-    var doneAnimTick by remember { mutableIntStateOf(0) }
-    val doneLightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
-    val doneLightRenderer = remember { CapsulePressHaloRenderer() }
-    var doneLightDownPos by remember { mutableStateOf(Offset.Zero) }
-    var doneLightPos by remember { mutableStateOf(Offset.Zero) }
-    var doneLightDragDist by remember { mutableFloatStateOf(0f) }
+    var closeTickerRunning by remember { mutableStateOf(false) }
+    var closeAnimTick by remember { mutableIntStateOf(0) }
+    val closeLightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val closeLightRenderer = remember { CapsulePressHaloRenderer() }
+    var closeLightDownPos by remember { mutableStateOf(Offset.Zero) }
+    var closeLightPos by remember { mutableStateOf(Offset.Zero) }
+    var closeLightDragDist by remember { mutableFloatStateOf(0f) }
 
-    // Search capsule halo/rim-only interaction state (observes without consuming field/clear taps)
-    val searchPressPhysics = remember { GlassPressPhysics(260.0, DesignTokens.MIN_TOUCH_TARGET_DP.toDouble()) }.apply {
+    // Search capsule halo/rim-only interaction state
+    val searchPressPhysics = remember {
+        GlassPressPhysics(260.0, DesignTokens.MIN_TOUCH_TARGET_DP.toDouble())
+    }.apply {
         this.reduceMotion = reduceMotion
     }
     var searchTickerRunning by remember { mutableStateOf(false) }
@@ -404,18 +398,18 @@ fun SearchOverlayPanel(
     var searchLightPos by remember { mutableStateOf(Offset.Zero) }
     var searchLightDragDist by remember { mutableFloatStateOf(0f) }
 
-    val anyPressTicker = doneTickerRunning || searchTickerRunning
+    val anyPressTicker = closeTickerRunning || searchTickerRunning
 
-    LaunchedEffect(doneTickerRunning) {
-        if (!doneTickerRunning) return@LaunchedEffect
+    LaunchedEffect(closeTickerRunning) {
+        if (!closeTickerRunning) return@LaunchedEffect
         var lastNs = 0L
-        while (doneTickerRunning) {
+        while (closeTickerRunning) {
             withFrameNanos { ns ->
                 val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
                 lastNs = ns
-                val active = donePressPhysics.tick(dt)
-                doneAnimTick++
-                if (!active) doneTickerRunning = false
+                val active = closePressPhysics.tick(dt)
+                closeAnimTick++
+                if (!active) closeTickerRunning = false
             }
         }
     }
@@ -508,15 +502,15 @@ fun SearchOverlayPanel(
     var morphOriginX by remember { mutableFloatStateOf(0f) }
     var morphOriginY by remember { mutableFloatStateOf(0f) }
     var capsuleWindowRect by remember { mutableStateOf<Rect?>(null) }
-    var doneWindowRect by remember { mutableStateOf<Rect?>(null) }
+    var closeWindowRect by remember { mutableStateOf<Rect?>(null) }
     var headerHeightPx by remember { mutableIntStateOf(0) }
 
     val tClamped = openProgress.coerceIn(0f, 1f)
 
-    // Strict non-overlapping phase separation so Home and Quick Songs NEVER ghost over each other:
-    //   0.00..0.38: Home fades out behind opaque bg scrim while glass stretches & bridges.
-    //   0.38..0.84: Scrim is 100% opaque; Quick Songs rises/settles cleanly beneath the glass console.
-    //   Close (1->0) plays the exact reverse: Quick Songs retracts/hides before Home reveals.
+    // Strict non-overlapping phase separation:
+    //   0.00..0.38: Home fades out behind opaque bg scrim while Search circle splits/stretches.
+    //   0.38..0.84: Scrim is 100% opaque; Quick Songs settles beneath the glass console.
+    //   Close (1->0) reverses cleanly with X melting back into Search capsule -> Search circle.
     val scrimAlpha = if (reduceMotion) {
         if (visible) 1f else 0f
     } else {
@@ -538,12 +532,7 @@ fun SearchOverlayPanel(
     } else {
         scrimAlpha
     }
-    val menuIconAlpha = if (useLiquidMerge) {
-        1f - morphSmoothstep(0.06f, 0.42f, tClamped)
-    } else {
-        0f
-    }
-    val doneTextAlpha = if (useLiquidMerge) {
+    val closeIconAlpha = if (useLiquidMerge) {
         morphSmoothstep(0.42f, 0.88f, tClamped)
     } else {
         scrimAlpha
@@ -555,33 +544,28 @@ fun SearchOverlayPanel(
     }
 
     val capWin = capsuleWindowRect
-    val doneWin = doneWindowRect
+    val closeWin = closeWindowRect
     val searchBtnWin = SearchMorphAnchor.searchButtonWindowRect
-    val menuBtnWin = SearchMorphAnchor.menuButtonWindowRect
 
     val capLocal = capWin?.let {
         Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
     }
-    val doneLocal = doneWin?.let {
+    val closeLocal = closeWin?.let {
         Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
     }
     val searchBtnLocal = searchBtnWin?.let {
         Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
     }
-    val menuBtnLocal = menuBtnWin?.let {
-        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
-    }
 
     val hasSearchMorph = searchBtnLocal != null && capLocal != null
-    val hasMenuMorph = menuBtnLocal != null && doneLocal != null
-    val hasRestRects = capLocal != null && doneLocal != null
+    val hasCloseMorph = searchBtnLocal != null && closeLocal != null
+    val hasRestRects = capLocal != null && closeLocal != null
 
-    DisposableEffect(isMergeActive, hasSearchMorph, hasMenuMorph) {
-        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph && hasMenuMorph
+    DisposableEffect(isMergeActive, hasSearchMorph) {
+        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph
         onDispose {}
     }
 
-    // Updated State references for the live sibling ComposeView hosting Quick Songs + bg scrim.
     val latestBg by rememberUpdatedState(bg)
     val latestFont by rememberUpdatedState(font)
     val latestTokens by rememberUpdatedState(tokens)
@@ -611,22 +595,19 @@ fun SearchOverlayPanel(
     val latestOnToggleFavorite by rememberUpdatedState(onToggleFavorite)
     val latestOnOpenSongMore by rememberUpdatedState(onOpenSongMore)
 
-    // Keep one stable backdrop source throughout the overlay transition so QWEA0 never
-    // rebinds/flashes mid-morph when scrimAlpha crosses 0.99f.
     val effectiveGlassBackdrop = quickSongsBackdropView ?: backdropSource
     val isForeground = backdrop?.isForeground ?: true
     val isDynamicGlass = isMergeActive || isListScrolling || anyPressTicker || (backdrop?.isDynamicActive ?: false)
 
-    // Read animated press ticks so Layer 3 QWEA0 shapes update live on every press/drag frame
     @Suppress("UNUSED_VARIABLE")
-    val doneTickRead = doneAnimTick
+    val closeTickRead = closeAnimTick
     @Suppress("UNUSED_VARIABLE")
     val searchTickRead = searchAnimTick
 
-    val doneSX = donePressPhysics.scaleX
-    val doneSY = donePressPhysics.scaleY
-    val doneDriftXPx = donePressPhysics.driftXDp * densityPx
-    val doneDriftYPx = donePressPhysics.driftYDp * densityPx
+    val closeSX = closePressPhysics.scaleX
+    val closeSY = closePressPhysics.scaleY
+    val closeDriftXPx = closePressPhysics.driftXDp * densityPx
+    val closeDriftYPx = closePressPhysics.driftYDp * densityPx
 
     val capSX = 1f + (searchPressPhysics.scaleX - 1f) * 0.40f
     val capSY = 1f + (searchPressPhysics.scaleY - 1f) * 0.65f
@@ -655,9 +636,7 @@ fun SearchOverlayPanel(
                 ),
         )
 
-        // Layer 2: full-screen live sibling backing (opaque bg + Quick Songs LazyColumn) that
-        // scrolls directly underneath the floating glass console so QWEA0 refracts & blurs real
-        // song artwork and rows with no separate white header sheet.
+        // Layer 2: full-screen live sibling backing (opaque bg + Quick Songs LazyColumn).
         AndroidView(
             factory = { ctx ->
                 FrameLayout(ctx).apply {
@@ -838,14 +817,13 @@ fun SearchOverlayPanel(
                 },
         )
 
-        // Layer 3: ONE unified QWEA0 Liquid Merge glass surface owning BOTH shapes at all times
-        // (opening, at rest with live press deformation, and closing) so there is zero crossfade,
-        // zero rest/morph seam, and identical white frosted matte QWEA0 material on both shapes.
+        // Layer 3: ONE unified QWEA0 Liquid Merge glass surface morphing the single top-right
+        // Search circle into Search capsule (primary) + circular X Close button (secondary),
+        // and reversing cleanly with a molten metaball bridge when closing.
         val maxBottom = maxOf(
             capLocal?.bottom ?: 0f,
-            doneLocal?.bottom ?: 0f,
+            closeLocal?.bottom ?: 0f,
             searchBtnLocal?.bottom ?: 0f,
-            menuBtnLocal?.bottom ?: 0f,
             with(density) { (DesignTokens.MIN_TOUCH_TARGET_DP.dp + DesignTokens.SPACE_LG_DP.dp).toPx() },
         )
         val glassSurfaceHeightPx = (maxBottom + 48f * densityPx).coerceAtLeast(140f * densityPx)
@@ -887,17 +865,14 @@ fun SearchOverlayPanel(
                 }
                 view.alpha = glassAlpha
 
-                // Slight vertical plumpness mid-morph (Video 3 elastic liquid droplet feel)
                 val midPlumpPx = morphMidPulse * 1.6f * densityPx
 
-                // Primary shape: Search button circle -> Search capsule (+ live press swell/drift)
+                // Primary shape: Search button circle <-> Search capsule (+ live press swell/drift)
                 when {
                     useLiquidMerge && hasSearchMorph -> {
                         val b = searchBtnLocal!!
                         val c = capLocal!!
-                        // Left edge reaches smoothly outward while right edge lingers briefly near
-                        // the Menu/Done body so both shapes form one molten body before separating.
-                        val leftP = morphLerp(openProgress, morphSmoothstep(0f, 0.78f, tClamped), 0.38f)
+                        val leftP = morphLerp(openProgress, morphSmoothstep(0f, 0.78f, tClamped), 0.40f)
                         val rightP = morphSmoothstep(0.14f, 0.90f, tClamped)
                         val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
 
@@ -906,7 +881,6 @@ fun SearchOverlayPanel(
                         var rawTop = morphLerp(b.top, c.top, vertP) - midPlumpPx
                         var rawBottom = morphLerp(b.bottom, c.bottom, vertP) + midPlumpPx
 
-                        // Apply Search capsule press/drag deformation smoothly around its center
                         val cx = (rawLeft + rawRight) * 0.5f + capDriftXPx
                         val cy = (rawTop + rawBottom) * 0.5f + capDriftYPx
                         val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * capSX
@@ -939,25 +913,23 @@ fun SearchOverlayPanel(
                     }
                 }
 
-                // Secondary shape: Menu/Hamburger circle -> Done glass capsule (+ live press swell/drift)
+                // Secondary shape: splits out from Search circle <-> circular X Close glass button
                 when {
-                    useLiquidMerge && hasMenuMorph -> {
-                        val m = menuBtnLocal!!
-                        val d = doneLocal!!
-                        val doneLeftP = morphSmoothstep(0.16f, 0.92f, tClamped)
-                        val doneRightP = morphSmoothstep(0f, 0.85f, tClamped)
+                    useLiquidMerge && hasCloseMorph -> {
+                        val s = searchBtnLocal!!
+                        val x = closeLocal!!
+                        val closeP = morphSmoothstep(0.10f, 0.90f, tClamped)
                         val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
 
-                        var rawLeft = morphLerp(m.left, d.left, doneLeftP)
-                        var rawRight = morphLerp(m.right, d.right, doneRightP)
-                        var rawTop = morphLerp(m.top, d.top, vertP) - midPlumpPx * 0.8f
-                        var rawBottom = morphLerp(m.bottom, d.bottom, vertP) + midPlumpPx * 0.8f
+                        var rawLeft = morphLerp(s.left, x.left, closeP)
+                        var rawRight = morphLerp(s.right, x.right, closeP)
+                        var rawTop = morphLerp(s.top, x.top, vertP) - midPlumpPx * 0.8f
+                        var rawBottom = morphLerp(s.bottom, x.bottom, vertP) + midPlumpPx * 0.8f
 
-                        // Apply Done button immediate press/drag deformation around its center
-                        val cx = (rawLeft + rawRight) * 0.5f + doneDriftXPx
-                        val cy = (rawTop + rawBottom) * 0.5f + doneDriftYPx
-                        val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * doneSX
-                        val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * doneSY
+                        val cx = (rawLeft + rawRight) * 0.5f + closeDriftXPx
+                        val cy = (rawTop + rawBottom) * 0.5f + closeDriftYPx
+                        val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * closeSX
+                        val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * closeSY
                         rawLeft = cx - hw
                         rawRight = cx + hw
                         rawTop = cy - hh
@@ -969,10 +941,9 @@ fun SearchOverlayPanel(
                         val bottom = rawBottom.coerceAtLeast(top + 2f)
                         val corner = minOf(right - left, bottom - top) / 2f
 
-                        // Strong viscous metaball bridge peaking mid-morph, zero at both rest ends
                         val bridgePeak = sin((tClamped / 0.88f).coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f)
                         val smoothingPx = if (hasSearchMorph && tClamped > 0.004f && tClamped < 0.90f) {
-                            (bridgePeak * (0.65f + 0.35f * bridgePeak) * 36f * densityPx).coerceIn(0f, 180f)
+                            (bridgePeak * (0.65f + 0.35f * bridgePeak) * 34f * densityPx).coerceIn(0f, 180f)
                         } else {
                             0f
                         }
@@ -982,11 +953,11 @@ fun SearchOverlayPanel(
                             smoothing = smoothingPx,
                         )
                     }
-                    doneLocal != null -> {
-                        val cx = (doneLocal.left + doneLocal.right) * 0.5f + doneDriftXPx
-                        val cy = (doneLocal.top + doneLocal.bottom) * 0.5f + doneDriftYPx
-                        val hw = (doneLocal.width * 0.5f).coerceAtLeast(1f) * doneSX
-                        val hh = (doneLocal.height * 0.5f).coerceAtLeast(1f) * doneSY
+                    closeLocal != null -> {
+                        val cx = (closeLocal.left + closeLocal.right) * 0.5f + closeDriftXPx
+                        val cy = (closeLocal.top + closeLocal.bottom) * 0.5f + closeDriftYPx
+                        val hw = (closeLocal.width * 0.5f).coerceAtLeast(1f) * closeSX
+                        val hh = (closeLocal.height * 0.5f).coerceAtLeast(1f) * closeSY
                         val corner = minOf(hw, hh)
                         view.setSecondaryShape(
                             rect = RectF(cx - hw, cy - hh, cx + hw, cy + hh),
@@ -1012,8 +983,7 @@ fun SearchOverlayPanel(
                 .zIndex(2f),
         )
 
-        // Layer 4: interactive header row measured at exact resting bounds (unscaled so morph
-        // anchors match frame 0). All visible frosted matte glass comes exclusively from Layer 3.
+        // Layer 4: interactive header row at exact top position (same place as before).
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1028,7 +998,6 @@ fun SearchOverlayPanel(
                     .fillMaxWidth()
                     .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
             ) {
-                // Search capsule: halo/rim-only glow (less light than buttons); icon stays sharp always
                 val searchHaloValue = searchHaloProgress.value.coerceIn(0f, 1f)
 
                 Box(
@@ -1044,7 +1013,6 @@ fun SearchOverlayPanel(
                             )
                         }
                         .pointerInput(Unit) {
-                            // Observe on Initial pass without consuming so BasicTextField focus & Clear button work unchanged
                             awaitEachGesture {
                                 val down = awaitFirstDown(
                                     requireUnconsumed = false,
@@ -1095,7 +1063,6 @@ fun SearchOverlayPanel(
                             }
                         },
                 ) {
-                    // Subtle elevation shadow matching floating QWEA0 capsule (no white background fill)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -1115,7 +1082,6 @@ fun SearchOverlayPanel(
                             ),
                     )
 
-                    // Capsule halo/rim-only overlay (less light than buttons; NO body wash)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -1231,30 +1197,26 @@ fun SearchOverlayPanel(
 
                 Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
 
-                // Done glass capsule button: immediate micro-interaction (press light, swell,
-                // stretch, drag); icon & label remain sharp always.
-                val doneLightValue = doneLightProgress.value.coerceIn(0f, 1f)
+                // Circular X Close glass button matching the Search & Hamburger glass circles.
+                val closeLightValue = closeLightProgress.value.coerceIn(0f, 1f)
 
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
-                            minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
-                        )
+                        .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
                         .onGloballyPositioned { coords ->
-                            doneWindowRect = coords.boundsInWindow()
+                            closeWindowRect = coords.boundsInWindow()
                             val d = density.density
-                            donePressPhysics.setSize(
+                            closePressPhysics.setSize(
                                 (coords.size.width / d).toDouble(),
                                 (coords.size.height / d).toDouble(),
                             )
                         }
                         .semantics {
                             role = Role.Button
-                            contentDescription = "Done"
+                            contentDescription = "Close search"
                             if (currentVisible) {
-                                onClick(label = "Done") {
+                                onClick(label = "Close search") {
                                     currentOnDismiss()
                                     true
                                 }
@@ -1266,32 +1228,32 @@ fun SearchOverlayPanel(
                                 if (!currentVisible) return@awaitEachGesture
                                 down.consume()
                                 val d = density.density
-                                val hitMarginPx = with(density) { 24.dp.toPx() }
-                                donePressPhysics.pointerDown(
+                                val hitMarginPx = with(density) { 20.dp.toPx() }
+                                closePressPhysics.pointerDown(
                                     down.position.x.toDouble() / d,
                                     down.position.y.toDouble() / d,
                                 )
-                                doneTickerRunning = true
-                                doneLightDownPos = down.position
-                                doneLightPos = down.position
-                                doneLightDragDist = 0f
+                                closeTickerRunning = true
+                                closeLightDownPos = down.position
+                                closeLightPos = down.position
+                                closeLightDragDist = 0f
                                 interactionScope.launch {
-                                    if (currentReduceMotion) doneLightProgress.snapTo(1f)
-                                    else doneLightProgress.animateTo(1f, SEARCH_PRESS_LIGHT_IN_SPRING)
+                                    if (currentReduceMotion) closeLightProgress.snapTo(1f)
+                                    else closeLightProgress.animateTo(1f, SEARCH_PRESS_LIGHT_IN_SPRING)
                                 }
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                     if (change == null || !change.pressed) {
                                         change?.consume()
-                                        donePressPhysics.pointerUp()
+                                        closePressPhysics.pointerUp()
                                         interactionScope.launch {
                                             try {
-                                                if (currentReduceMotion) doneLightProgress.snapTo(0f)
-                                                else doneLightProgress.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
+                                                if (currentReduceMotion) closeLightProgress.snapTo(0f)
+                                                else closeLightProgress.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
                                             } finally {
-                                                if (doneLightProgress.value <= 0.002f) {
-                                                    doneLightDragDist = 0f
+                                                if (closeLightProgress.value <= 0.002f) {
+                                                    closeLightDragDist = 0f
                                                 }
                                             }
                                         }
@@ -1304,64 +1266,62 @@ fun SearchOverlayPanel(
                                         break
                                     } else {
                                         change.consume()
-                                        donePressPhysics.pointerMove(
+                                        closePressPhysics.pointerMove(
                                             change.position.x.toDouble() / d,
                                             change.position.y.toDouble() / d,
                                         )
-                                        doneLightPos = change.position
-                                        doneLightDragDist = hypot(
-                                            change.position.x - doneLightDownPos.x,
-                                            change.position.y - doneLightDownPos.y,
+                                        closeLightPos = change.position
+                                        closeLightDragDist = hypot(
+                                            change.position.x - closeLightDownPos.x,
+                                            change.position.y - closeLightDownPos.y,
                                         )
                                     }
                                 }
                             }
                         },
                 ) {
-                    // Elevation shadow matching LiquidumGlassButton (lifts immediately on press)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .graphicsLayer {
-                                alpha = if (useLiquidMerge && hasMenuMorph) morphSmoothstep(0.18f, 0.72f, tClamped) else scrimAlpha
-                                scaleX = doneSX
-                                scaleY = doneSY
-                                translationX = doneDriftXPx
-                                translationY = doneDriftYPx
+                                alpha = if (useLiquidMerge && hasCloseMorph) morphSmoothstep(0.18f, 0.72f, tClamped) else scrimAlpha
+                                scaleX = closeSX
+                                scaleY = closeSY
+                                translationX = closeDriftXPx
+                                translationY = closeDriftYPx
                             }
                             .shadow(
-                                elevation = (10f + 4.5f * doneLightValue).dp,
+                                elevation = (10f + 4.5f * closeLightValue).dp,
                                 shape = CircleShape,
                                 clip = false,
                                 ambientColor = Color.Black.copy(
-                                    alpha = if (isDark) 0.28f + 0.10f * doneLightValue else 0.14f + 0.06f * doneLightValue,
+                                    alpha = if (isDark) 0.28f + 0.10f * closeLightValue else 0.14f + 0.06f * closeLightValue,
                                 ),
                                 spotColor = Color.Black.copy(
-                                    alpha = if (isDark) 0.36f + 0.12f * doneLightValue else 0.20f + 0.08f * doneLightValue,
+                                    alpha = if (isDark) 0.36f + 0.12f * closeLightValue else 0.20f + 0.08f * closeLightValue,
                                 ),
                             ),
                     )
 
-                    // Button-level press light (inset 3px rim highlight + inset 6px glow + soft sheen, NO white dot)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .graphicsLayer {
-                                scaleX = doneSX
-                                scaleY = doneSY
-                                translationX = doneDriftXPx
-                                translationY = doneDriftYPx
+                                scaleX = closeSX
+                                scaleY = closeSY
+                                translationX = closeDriftXPx
+                                translationY = closeDriftYPx
                                 shape = CircleShape
                                 clip = true
                             }
                             .drawBehind {
-                                val p = doneLightProgress.value.coerceIn(0f, 1f)
+                                val p = closeLightProgress.value.coerceIn(0f, 1f)
                                 if (p > 0.001f) {
-                                    doneLightRenderer.draw(
+                                    closeLightRenderer.draw(
                                         scope = this,
                                         cornerRadiusPx = size.minDimension * 0.5f,
-                                        position = doneLightPos,
-                                        dragDistancePx = doneLightDragDist,
+                                        position = closeLightPos,
+                                        dragDistancePx = closeLightDragDist,
                                         isDark = isDark,
                                         progress = p,
                                         haloOnly = false,
@@ -1371,70 +1331,25 @@ fun SearchOverlayPanel(
                             },
                     )
 
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val labelSwellX = (1f + 0.14f * (doneSX - 1f)).coerceIn(0.95f, 1.18f)
-                                val labelSwellY = (1f + 0.14f * (doneSY - 1f)).coerceIn(0.95f, 1.18f)
-                                scaleX = labelSwellX
-                                scaleY = labelSwellY
-                                translationX = doneDriftXPx
-                                translationY = doneDriftYPx
-                            }
-                            .padding(horizontal = 18.dp),
-                    ) {
-                        val menuGlideX = if (useLiquidMerge && hasMenuMorph) {
-                            val startCx = (menuBtnLocal!!.left + menuBtnLocal.right) / 2f
-                            val endCx = (doneLocal!!.left + doneLocal.right) / 2f
-                            (startCx - endCx) * (1f - openProgress)
-                        } else {
-                            0f
-                        }
-                        val menuGlideY = if (useLiquidMerge && hasMenuMorph) {
-                            val startCy = (menuBtnLocal!!.top + menuBtnLocal.bottom) / 2f
-                            val endCy = (doneLocal!!.top + doneLocal.bottom) / 2f
-                            (startCy - endCy) * (1f - openProgress)
-                        } else {
-                            0f
-                        }
-
-                        if (menuIconAlpha > 0.01f) {
-                            Image(
-                                imageVector = AppIcons.Menu,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(iconInk),
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer {
-                                        val s = 0.80f + 0.20f * menuIconAlpha
-                                        translationX = menuGlideX
-                                        translationY = menuGlideY
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = menuIconAlpha
-                                    },
-                            )
-                        }
-
-                        if (doneTextAlpha > 0.01f) {
-                            BasicText(
-                                text = "Done",
-                                maxLines = 1,
-                                style = TextStyle(
-                                    fontFamily = font,
-                                    color = accent,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                modifier = Modifier.graphicsLayer {
-                                    val s = 0.88f + 0.12f * doneTextAlpha
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = doneTextAlpha
+                    if (closeIconAlpha > 0.01f) {
+                        val iconSwellX = (1f + 0.14f * (closeSX - 1f)).coerceIn(0.95f, 1.18f)
+                        val iconSwellY = (1f + 0.14f * (closeSY - 1f)).coerceIn(0.95f, 1.18f)
+                        val bloomScale = 0.65f + 0.35f * closeIconAlpha
+                        Image(
+                            imageVector = AppIcons.Close,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(iconInk),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer {
+                                    scaleX = iconSwellX * bloomScale
+                                    scaleY = iconSwellY * bloomScale
+                                    rotationZ = -45f * (1f - closeIconAlpha)
+                                    translationX = closeDriftXPx
+                                    translationY = closeDriftYPx
+                                    alpha = closeIconAlpha
                                 },
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -1505,6 +1420,10 @@ fun DrawerAndSettingsPanel(
     fun matchesFilter(vararg keywords: String): Boolean =
         filter.isEmpty() || keywords.any { it.lowercase().contains(filter) }
 
+    val drawerTabs = remember {
+        listOf(GlassTab.HOME, GlassTab.SONGS, GlassTab.PLAYLISTS, GlassTab.FAVORITES)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1548,7 +1467,7 @@ fun DrawerAndSettingsPanel(
 
             Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_DP.dp))
 
-            // Drawer quick-navigation strip across all 6 tabs + Now Playing
+            // Drawer quick-navigation strip across the 4 tabs + Now Playing
             Row(
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
                 modifier = Modifier
@@ -1566,7 +1485,7 @@ fun DrawerAndSettingsPanel(
                         },
                     )
                 }
-                GlassTab.entries.forEach { tab ->
+                drawerTabs.forEach { tab ->
                     PrimaryActionPill(
                         label = tab.label,
                         container = cardBg,
@@ -1581,7 +1500,7 @@ fun DrawerAndSettingsPanel(
 
             Spacer(modifier = Modifier.height(DesignTokens.SPACE_SM_MD_DP.dp))
 
-            // Searchable settings filter (`levyra-reference.md`)
+            // Searchable settings filter
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1997,10 +1916,6 @@ fun PlaybackSpeedRulerCard(
                     }
                 },
         ) {
-            // QWEA0 v2.0.11 LiquidGlassButton.kt:48-60 keeps content inside the glass view;
-            // LiquidGlassView.kt:756-768,772-805 captures an explicitly supplied View and documents
-            // the source/host relationship. Keep the
-            // source a same-sheet sibling surface, never the modal host or global page backdrop.
             AndroidView(
                 factory = { ctx ->
                     FrameLayout(ctx).apply {
@@ -2471,7 +2386,6 @@ fun ChangeCoverSheet(
             }
         }
     }
-
 }
 
 @Composable
@@ -2537,7 +2451,6 @@ fun AddToPlaylistModal(
         }
     }
 }
-
 
 @Composable
 fun AddTracksToPlaylistModal(
@@ -2635,7 +2548,6 @@ fun AddTracksToPlaylistModal(
         }
     }
 }
-
 
 @Composable
 fun AudioPermissionRationaleModal(
