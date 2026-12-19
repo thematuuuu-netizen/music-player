@@ -1,4 +1,3 @@
-// app/src/main/java/com/spike/glass/app/glass/FloatingGlassDock.kt
 package com.spike.glass.app.glass
 
 import android.graphics.RectF
@@ -94,6 +93,7 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
+import io.github.neoruaa.glasmio.ui.SfSymbol
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -429,6 +429,31 @@ private const val COMPACT_MINI_HEIGHT_RATIO = 0.72f
 private const val COMPACT_MINI_WIDTH_RATIO = 0.76f
 private const val COMPACT_MIN_HEIGHT_DP = 42f
 
+private val DEFAULT_DOCK_TAB_ITEMS: List<GlasmioTabItem<GlassTab>> by lazy {
+    listOf(
+        GlasmioTabItem(
+            key = GlassTab.HOME,
+            label = "Home",
+            icon = SfSymbol.House,
+        ),
+        GlasmioTabItem(
+            key = GlassTab.SONGS,
+            label = "Songs",
+            icon = SfSymbol.MusicNote,
+        ),
+        GlasmioTabItem(
+            key = GlassTab.PLAYLISTS,
+            label = "Playlists",
+            icon = SfSymbol.MusicNoteList,
+        ),
+        GlasmioTabItem(
+            key = GlassTab.FAVORITES,
+            label = "Favorites",
+            icon = SfSymbol.Heart,
+        ),
+    )
+}
+
 /** Crisp SF-Symbols-style 8-tooth outlined settings gear icon. */
 private val SettingsGearIcon: ImageVector by lazy {
     val cx = 12f
@@ -518,19 +543,17 @@ data class MiniPlayerDisplayState(
 /**
  * Floating dock composed of:
  * 1. Dynamic Mini-Player capsule stacked above with guaranteed zero overlap.
- * 2. Real [GlasmioNavigationBar] (4 tabs supplied via [tabItems]) paired with a separate
- *    trailing Settings gear glass circle invoking [onMenuClick] (or [GlassDockChromeBridge.onMenuClick]).
+ * 2. Real [GlasmioNavigationBar] (4 tabs, defaulting to Home/Songs/Playlists/Favorites) paired
+ *    with a separate trailing Settings gear glass circle invoking [onMenuClick] (or
+ *    [GlassDockChromeBridge.onMenuClick]).
  *
  * [GlasmioNavigationBar] uses its default `io.github.neoruaa.glasmio.ui.LocalGlassBackdrop.current`;
  * [compactProgress] is wired directly through as a `State<Float>` (falling back to [compactState]
  * or [DockScrollBridge.activeState]).
- *
- * Note: Because `SfSymbol` factory/constants are not part of the attached signature, callers pass
- * the 4 [GlasmioTabItem] instances explicitly via [tabItems].
  */
 @Composable
 fun FloatingGlassDock(
-    tabItems: List<GlasmioTabItem<GlassTab>>,
+    tabItems: List<GlasmioTabItem<GlassTab>> = DEFAULT_DOCK_TAB_ITEMS,
     selectedTab: GlassTab,
     onTabSelected: (GlassTab) -> Unit,
     showTabLabels: Boolean,
