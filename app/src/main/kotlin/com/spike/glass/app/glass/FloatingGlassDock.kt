@@ -513,10 +513,10 @@ private val SettingsGearIcon: ImageVector by lazy {
             strokeLineJoin = StrokeJoin.Round,
         ) {
             moveTo(cx, cy - rHole)
-            cubicTo(cx + k, cy - rHole, cx + rHole, cy - k, cx + rHole, cy)
-            cubicTo(cx + rHole, cy + k, cx + k, cy + rHole, cx, cy + rHole)
-            cubicTo(cx - k, cy + rHole, cx - rHole, cy + k, cx - rHole, cy)
-            cubicTo(cx - rHole, cy - k, cx - k, cy - rHole, cx, cy - rHole)
+            curveTo(cx + k, cy - rHole, cx + rHole, cy - k, cx + rHole, cy)
+            curveTo(cx + rHole, cy + k, cx + k, cy + rHole, cx, cy + rHole)
+            curveTo(cx - k, cy + rHole, cx - rHole, cy + k, cx - rHole, cy)
+            curveTo(cx - rHole, cy - k, cx - k, cy - rHole, cx, cy - rHole)
             close()
         }
     }.build()
