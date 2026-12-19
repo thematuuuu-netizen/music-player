@@ -1,8 +1,8 @@
 package com.spike.glass.app.glass
 
-import android.graphics.RenderEffect as AndroidRenderEffect
-import android.graphics.Shader
-import androidx.compose.animation.core.CubicBezierEasing
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Typeface as AndroidTypeface
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -10,11 +10,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,23 +68,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -93,25 +95,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
-import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.ui.LocalAppFontFamily
-import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.GlassTab
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.glass.render.Backdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 object GlassDockChromeBridge {
     var onMenuClick: (() -> Unit)? by mutableStateOf(null)
@@ -132,6 +132,7 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
         private set
 
     internal var compactAnimation: State<Float> = mutableFloatStateOf(if (initialCompact) 1f else 0f)
+    /** Unclamped so GlasmioNavigationBar retains spring overshoot for material geometry. */
     val compactProgress: State<Float> = object : State<Float> {
         override val value: Float get() = compactAnimation.value
     }
@@ -328,9 +329,10 @@ fun rememberDockScrollCompactState(
             previousActive = isActive
         }
     }
+    // Match Glasmio's native 0.8 damping / 0.3 s response compact spring.
     state.compactAnimation = animateFloatAsState(
         targetValue = if (state.compactTarget) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(MORPH_DURATION_MS, easing = EaseOutCubic),
+        animationSpec = if (reduceMotion) snap() else NAV_COMPACT_SPRING,
         label = "DockCompactProgress",
     )
     return state
@@ -357,6 +359,17 @@ data class MiniPlayerDisplayState(
     val hasLoadedTrack: Boolean get() = song != null
 }
 
+/**
+ * Native Glasmio SF-style symbols for the non-tab dock controls.
+ * Verify the 4 default enum names match your installed `io.github.neoruaa.glasmio.icons.GlasmioSymbol`.
+ */
+data class DockSymbols(
+    val settings: GlasmioSymbol = GlasmioSymbol.GEARSHAPE,
+    val play: GlasmioSymbol = GlasmioSymbol.PLAY_FILL,
+    val pause: GlasmioSymbol = GlasmioSymbol.PAUSE_FILL,
+    val next: GlasmioSymbol = GlasmioSymbol.FORWARD_END_FILL,
+)
+
 private const val OUTER_HORIZONTAL_INSET_DP = 16f
 private const val LIST_CLEARANCE_PADDING_DP = 16f
 
@@ -368,12 +381,14 @@ private const val EXPANDED_MINI_HEIGHT_DP = 56f
 private const val MINIMIZED_HEIGHT_DP = 48f
 private const val NARROW_SCREEN_WIDTH_DP = 340f
 
-private const val MORPH_DURATION_MS = 280
-private const val FADE_DURATION_MS = 180
 private const val HALO_CYCLE_DURATION_MS = 6500
 
-private val EaseOutCubic = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
-private val EaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+// Glasmio native compact spring: dampingRatio = 0.8, response = 0.3s -> k = (2*pi / 0.3)^2 ~= 438.65f
+private val NAV_COMPACT_SPRING = spring<Float>(
+    dampingRatio = 0.8f,
+    stiffness = 438.65f,
+    visibilityThreshold = 0.001f,
+)
 
 private val VISIBLE_DOCK_TABS: List<GlassTab> = listOf(
     GlassTab.HOME,
@@ -409,344 +424,118 @@ private fun buildDockTabItems(): List<GlasmioTabItem<GlassTab>> = VISIBLE_DOCK_T
     }
 }
 
-private data class DockPalette(
-    val glassTop: Color,
-    val glassMid: Color,
-    val glassBottom: Color,
-    val miniGlassTop: Color,
-    val miniGlassMid: Color,
-    val miniGlassBottom: Color,
-    val glassInnerGlow: Color,
-    val glassInnerDepth: Color,
-    val causticPrimary: Color,
-    val causticSecondary: Color,
-    val specularBandTop: Color,
-    val rimTopLeft: Color,
-    val rimMid: Color,
-    val rimBottom: Color,
-    val rimOuterHairline: Color,
-    val iridescentStart: Color,
-    val iridescentMid: Color,
-    val iridescentEnd: Color,
-    val barShadowAmbient: Color,
-    val barShadowSpot: Color,
-    val miniShadowAmbient: Color,
-    val miniShadowSpot: Color,
-    val haloColors: List<Color>,
-    val accent: Color,
+/**
+ * Foreground-only tokens for non-glass dock chrome (text, progress arc, art placeholder,
+ * optional music-reactive outer halo). All glass faces, rims, refraction and shadows come
+ * exclusively from Glasmio native `GlassSurface` / `GlasmioNavigationBar`.
+ * Icon ink uses `strictIconInk(isDark)` from `LiquidumGlassButton.kt`.
+ */
+private data class DockForegroundPalette(
+    val iconInk: Color,
     val titleInk: Color,
     val artistInk: Color,
+    val accent: Color,
     val progressTrack: Color,
     val artPlaceholder: Color,
+    val artShadowAmbient: Color,
+    val artShadowSpot: Color,
+    val haloColors: List<Color>,
 )
 
-private fun dockPalette(isDark: Boolean, reduceTransparency: Boolean): DockPalette = if (isDark) {
-    DockPalette(
-        glassTop = if (reduceTransparency) Color(0xF02A303E) else Color(0x52FFFFFF),
-        glassMid = if (reduceTransparency) Color(0xF21B202C) else Color(0x62151B28),
-        glassBottom = if (reduceTransparency) Color(0xF6131722) else Color(0x880C1018),
-        miniGlassTop = if (reduceTransparency) Color(0xF02F3646) else Color(0x5CFFFFFF),
-        miniGlassMid = if (reduceTransparency) Color(0xF21E2432) else Color(0x6C181F2E),
-        miniGlassBottom = if (reduceTransparency) Color(0xF6151926) else Color(0x900E131D),
-        glassInnerGlow = Color(0x2EFFFFFF),
-        glassInnerDepth = Color(0x3D000000),
-        causticPrimary = Color(0x2856A8FF),
-        causticSecondary = Color(0x229B72FF),
-        specularBandTop = Color(0x3DFFFFFF),
-        rimTopLeft = Color(0xB8FFFFFF),
-        rimMid = Color(0x42A8CCFF),
-        rimBottom = Color(0x6482B2FF),
-        rimOuterHairline = Color(0x42FFFFFF),
-        iridescentStart = Color(0x334EA3FF),
-        iridescentMid = Color(0x269D6BFF),
-        iridescentEnd = Color(0x2BFF70B8),
-        barShadowAmbient = Color(0x6B000000),
-        barShadowSpot = Color(0x58000000),
-        miniShadowAmbient = Color(0x5C000000),
-        miniShadowSpot = Color(0x48000000),
-        haloColors = listOf(
-            Color(0xFF3A9CFF),
-            Color(0xFF00E5FF),
-            Color(0xFFA56EFF),
-            Color(0xFFFF5EA8),
-            Color(0xFF3A9CFF),
-        ),
-        accent = Color(0xFF4BA3FF),
-        titleInk = Color(0xFFF6F8FF),
-        artistInk = Color(0xBDDDE3F0),
-        progressTrack = Color(0x3DFFFFFF),
-        artPlaceholder = Color(0xFF2B3242),
-    )
-} else {
-    DockPalette(
-        glassTop = if (reduceTransparency) Color(0xF5FFFFFF) else Color(0xC2FFFFFF),
-        glassMid = if (reduceTransparency) Color(0xF2EEF3FA) else Color(0x70E7F0FD),
-        glassBottom = if (reduceTransparency) Color(0xF5E3EBF6) else Color(0x94D6E4F8),
-        miniGlassTop = if (reduceTransparency) Color(0xF7FFFFFF) else Color(0xCCFFFFFF),
-        miniGlassMid = if (reduceTransparency) Color(0xF4EFF4FC) else Color(0x7AEAF2FF),
-        miniGlassBottom = if (reduceTransparency) Color(0xF7E6EEF9) else Color(0x9CD9E6FA),
-        glassInnerGlow = Color(0x66FFFFFF),
-        glassInnerDepth = Color(0x1C22406E),
-        causticPrimary = Color(0x3063B3FF),
-        causticSecondary = Color(0x24A88BFF),
-        specularBandTop = Color(0x78FFFFFF),
-        rimTopLeft = Color(0xFCFFFFFF),
-        rimMid = Color(0x94E6F2FF),
-        rimBottom = Color(0xBDC0D8F7),
-        rimOuterHairline = Color(0x301A2B4C),
-        iridescentStart = Color(0x2B5CB0FF),
-        iridescentMid = Color(0x1CAE84FF),
-        iridescentEnd = Color(0x26FF8AC4),
-        barShadowAmbient = Color(0x261B2B45),
-        barShadowSpot = Color(0x1F0D1B33),
-        miniShadowAmbient = Color(0x221B2B45),
-        miniShadowSpot = Color(0x1A0D1B33),
-        haloColors = listOf(
-            Color(0xFF2B84FF),
-            Color(0xFF00CCF5),
-            Color(0xFF9361FF),
-            Color(0xFFFF59A4),
-            Color(0xFF2B84FF),
-        ),
-        accent = Color(0xFF007AFF),
-        titleInk = Color(0xFF10131A),
-        artistInk = Color(0xBC2E3442),
-        progressTrack = Color(0x29000000),
-        artPlaceholder = Color(0xFFD9E2EF),
-    )
-}
-
-private val SettingsGearIcon: ImageVector by lazy {
-    val cx = 12f
-    val cy = 12f
-    val teeth = 8
-    val sector = (2.0 * PI / teeth)
-    val rInner = 6.95f
-    val rOuter = 9.45f
-    val rHole = 3.15f
-    val k = rHole * 0.55228475f
-
-    ImageVector.Builder(
-        name = "SettingsGear",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.85f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            for (i in 0 until teeth) {
-                val a0 = i * sector - PI / 2.0
-                val aRiseBase = a0 - sector * 0.27
-                val aRiseTip = a0 - sector * 0.145
-                val aFallTip = a0 + sector * 0.145
-                val aFallBase = a0 + sector * 0.27
-
-                val x1 = (cx + cos(aRiseBase) * rInner).toFloat()
-                val y1 = (cy + sin(aRiseBase) * rInner).toFloat()
-                val x2 = (cx + cos(aRiseTip) * rOuter).toFloat()
-                val y2 = (cy + sin(aRiseTip) * rOuter).toFloat()
-                val x3 = (cx + cos(aFallTip) * rOuter).toFloat()
-                val y3 = (cy + sin(aFallTip) * rOuter).toFloat()
-                val x4 = (cx + cos(aFallBase) * rInner).toFloat()
-                val y4 = (cy + sin(aFallBase) * rInner).toFloat()
-
-                if (i == 0) moveTo(x1, y1) else lineTo(x1, y1)
-                lineTo(x2, y2)
-                lineTo(x3, y3)
-                lineTo(x4, y4)
-            }
-            close()
-        }
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.85f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(cx, cy - rHole)
-            curveTo(cx + k, cy - rHole, cx + rHole, cy - k, cx + rHole, cy)
-            curveTo(cx + rHole, cy + k, cx + k, cy + rHole, cx, cy + rHole)
-            curveTo(cx - k, cy + rHole, cx - rHole, cy + k, cx - rHole, cy)
-            curveTo(cx - rHole, cy - k, cx - k, cy - rHole, cx, cy - rHole)
-            close()
-        }
-    }.build()
+private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
+    val iconInk = strictIconInk(isDark)
+    return if (isDark) {
+        DockForegroundPalette(
+            iconInk = iconInk,
+            titleInk = iconInk,
+            artistInk = Color(0xBDDDE3F0),
+            accent = Color(0xFF4BA3FF),
+            progressTrack = Color(0x3DFFFFFF),
+            artPlaceholder = Color(0xFF2B3242),
+            artShadowAmbient = Color(0x5C000000),
+            artShadowSpot = Color(0x48000000),
+            haloColors = listOf(
+                Color(0xFF3A9CFF),
+                Color(0xFF00E5FF),
+                Color(0xFFA56EFF),
+                Color(0xFFFF5EA8),
+                Color(0xFF3A9CFF),
+            ),
+        )
+    } else {
+        DockForegroundPalette(
+            iconInk = iconInk,
+            titleInk = iconInk,
+            artistInk = Color(0xBC2E3442),
+            accent = Color(0xFF007AFF),
+            progressTrack = Color(0x29000000),
+            artPlaceholder = Color(0xFFD9E2EF),
+            artShadowAmbient = Color(0x221B2B45),
+            artShadowSpot = Color(0x1A0D1B33),
+            haloColors = listOf(
+                Color(0xFF2B84FF),
+                Color(0xFF00CCF5),
+                Color(0xFF9361FF),
+                Color(0xFFFF59A4),
+                Color(0xFF2B84FF),
+            ),
+        )
+    }
 }
 
 private fun lerpF(start: Float, stop: Float, t: Float): Float = start + (stop - start) * t
 
-private fun Modifier.blurLayer(radiusDp: Dp): Modifier = this.graphicsLayer {
-    val rPx = radiusDp.toPx().coerceAtLeast(0.5f)
-    renderEffect = AndroidRenderEffect
-        .createBlurEffect(rPx, rPx, Shader.TileMode.DECAL)
-        .asComposeRenderEffect()
-}
-
-private fun DrawScope.drawLiquidGlassCapsule(
-    topColor: Color,
-    midColor: Color,
-    bottomColor: Color,
-    palette: DockPalette,
-    radiusPx: Float,
-    isDark: Boolean,
-) {
-    val w = size.width
-    val h = size.height
-    if (w <= 2f || h <= 2f) return
-    val corner = CornerRadius(radiusPx, radiusPx)
-
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            0f to topColor,
-            0.46f to midColor,
-            1f to bottomColor,
-            startY = 0f,
-            endY = h,
-        ),
-        topLeft = Offset.Zero,
-        size = size,
-        cornerRadius = corner,
-    )
-
-    drawRoundRect(
-        brush = Brush.linearGradient(
-            0f to palette.iridescentStart,
-            0.5f to palette.iridescentMid,
-            1f to palette.iridescentEnd,
-            start = Offset.Zero,
-            end = Offset(w, h),
-        ),
-        topLeft = Offset.Zero,
-        size = size,
-        cornerRadius = corner,
-    )
-
-    drawRoundRect(
-        brush = Brush.radialGradient(
-            colors = listOf(palette.glassInnerGlow, Color.Transparent),
-            center = Offset(w * 0.22f, h * 0.08f),
-            radius = max(w * 0.55f, h * 1.15f),
-        ),
-        topLeft = Offset.Zero,
-        size = size,
-        cornerRadius = corner,
-    )
-    drawRoundRect(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                palette.causticPrimary.copy(alpha = if (isDark) 0.16f else 0.14f),
-                Color.Transparent,
-            ),
-            center = Offset(w * 0.84f, h * 0.94f),
-            radius = max(w * 0.48f, h * 1.05f),
-        ),
-        topLeft = Offset.Zero,
-        size = size,
-        cornerRadius = corner,
-    )
-
-    clipRect(left = 0f, top = 0f, right = w, bottom = h * 0.50f) {
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                0f to palette.specularBandTop,
-                0.65f to palette.specularBandTop.copy(alpha = palette.specularBandTop.alpha * 0.22f),
-                1f to Color.Transparent,
-                startY = 0f,
-                endY = h * 0.50f,
-            ),
-            topLeft = Offset.Zero,
-            size = size,
-            cornerRadius = corner,
-        )
-    }
-
-    val depthPx = 2.2.dp.toPx()
-    val depthInset = depthPx * 0.5f
-    drawRoundRect(
-        color = palette.glassInnerDepth,
-        topLeft = Offset(depthInset, depthInset),
-        size = Size((w - depthPx).coerceAtLeast(0f), (h - depthPx).coerceAtLeast(0f)),
-        cornerRadius = CornerRadius((radiusPx - depthInset).coerceAtLeast(0f)),
-        style = Stroke(width = depthPx),
-    )
-
-    val rimPx = 1.25.dp.toPx()
-    val rimInset = rimPx * 0.5f
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            0f to palette.rimTopLeft,
-            0.48f to palette.rimMid,
-            1f to palette.rimBottom,
-            startY = 0f,
-            endY = h,
-        ),
-        topLeft = Offset(rimInset, rimInset),
-        size = Size((w - rimPx).coerceAtLeast(0f), (h - rimPx).coerceAtLeast(0f)),
-        cornerRadius = CornerRadius((radiusPx - rimInset).coerceAtLeast(0f)),
-        style = Stroke(width = rimPx),
-    )
-
-    val hairlinePx = 0.65.dp.toPx()
-    val hairlineInset = hairlinePx * 0.5f
-    drawRoundRect(
-        color = palette.rimOuterHairline,
-        topLeft = Offset(hairlineInset, hairlineInset),
-        size = Size((w - hairlinePx).coerceAtLeast(0f), (h - hairlinePx).coerceAtLeast(0f)),
-        cornerRadius = CornerRadius((radiusPx - hairlineInset).coerceAtLeast(0f)),
-        style = Stroke(width = hairlinePx),
-    )
-}
-
+/**
+ * Renders a native `GlasmioSymbol` glyph directly from `LocalGlasmioSymbolTypeface.current`
+ * with the exact `'ss16' 1` feature setting and font-metric optical centering used by
+ * `GlasmioNavigationBar`.
+ */
 @Composable
-private fun GlassCausticBackdrop(
-    palette: DockPalette,
-    phase: Float,
+private fun GlasmioNativeSymbol(
+    symbol: GlasmioSymbol,
+    size: Dp,
+    tint: Color,
     modifier: Modifier = Modifier,
+    weight: FontWeight = FontWeight.Medium,
 ) {
-    Canvas(modifier = modifier.blurLayer(radiusDp = 16.dp)) {
-        val w = size.width
-        val h = size.height
-        if (w <= 2f || h <= 2f) return@Canvas
-        val rad = phase * (2.0 * PI).toFloat()
-        val c1 = Offset(
-            x = w * (0.28f + 0.14f * cos(rad)),
-            y = h * (0.45f + 0.20f * sin(rad)),
-        )
-        val c2 = Offset(
-            x = w * (0.74f - 0.14f * cos(rad)),
-            y = h * (0.55f - 0.18f * sin(rad)),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(palette.causticPrimary, Color.Transparent),
-                center = c1,
-                radius = max(w * 0.34f, h * 0.9f),
-            ),
-            center = c1,
-            radius = max(w * 0.34f, h * 0.9f),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(palette.causticSecondary, Color.Transparent),
-                center = c2,
-                radius = max(w * 0.32f, h * 0.85f),
-            ),
-            center = c2,
-            radius = max(w * 0.32f, h * 0.85f),
-        )
+    val symbolTypeface = LocalGlasmioSymbolTypeface.current
+    val density = LocalDensity.current
+    val glyph = remember(symbol) { String(Character.toChars(symbol.codePoint)) }
+    val resolvedTypeface = remember(symbolTypeface, weight) {
+        symbolTypeface?.let { AndroidTypeface.create(it, weight.weight, false) }
+            ?: AndroidTypeface.create(AndroidTypeface.DEFAULT, weight.weight, false)
+    }
+    val textSizePx = with(density) { size.toPx() }
+    val paint = remember(resolvedTypeface) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            typeface = resolvedTypeface
+            textAlign = AndroidPaint.Align.CENTER
+            fontFeatureSettings = "'ss16' 1"
+        }
+    }
+    Canvas(modifier = modifier.size(size)) {
+        paint.textSize = textSizePx
+        paint.color = tint.toArgb()
+        val fm = paint.fontMetrics
+        val baselineY = (this.size.height - (fm.ascent + fm.descent)) * 0.5f
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawText(
+                glyph,
+                this.size.width * 0.5f,
+                baselineY,
+                paint,
+            )
+        }
     }
 }
 
+/**
+ * Music-reactive outer halo drawn strictly underneath the mini-player's native `GlassSurface`.
+ * Never paints over or alters the Glasmio glass refraction plane.
+ */
 @Composable
 private fun MiniPlayerHaloLayer(
-    palette: DockPalette,
+    palette: DockForegroundPalette,
     isPlaying: Boolean,
     isDark: Boolean,
     phase: Float,
@@ -757,18 +546,13 @@ private fun MiniPlayerHaloLayer(
     val safeBrightness = brightness.coerceIn(0.35f, 2.0f)
     val safeBass = bassLift.coerceIn(0f, 1f)
     val baseAlpha = if (isPlaying) {
-        (if (isDark) 0.56f else 0.44f) * (safeBrightness / 1.3f).coerceIn(0.45f, 1.35f)
+        (if (isDark) 0.42f else 0.30f) * (safeBrightness / 1.3f).coerceIn(0.45f, 1.35f)
     } else {
-        if (isDark) 0.24f else 0.18f
+        if (isDark) 0.16f else 0.12f
     }
+    val spreadDp = 4.dp + (safeBass * 3f).dp
 
-    val spreadDp = 5.dp + (safeBass * 3.5f).dp
-
-    Canvas(
-        modifier = modifier.blurLayer(
-            radiusDp = if (isPlaying) 14.dp + (safeBass * 4f).dp else 10.dp,
-        ),
-    ) {
+    Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 4f || h <= 4f) return@Canvas
@@ -780,7 +564,7 @@ private fun MiniPlayerHaloLayer(
         val start = Offset(cx + cos(rad) * rx, cy + sin(rad) * ry)
         val end = Offset(cx - cos(rad) * rx, cy - sin(rad) * ry)
         val haloBrush = Brush.linearGradient(
-            colors = palette.haloColors.map { it.copy(alpha = baseAlpha.coerceIn(0f, 0.92f)) },
+            colors = palette.haloColors.map { it.copy(alpha = baseAlpha.coerceIn(0f, 0.85f)) },
             start = start,
             end = end,
         )
@@ -789,17 +573,17 @@ private fun MiniPlayerHaloLayer(
 
         drawRoundRect(
             brush = haloBrush,
-            topLeft = Offset(-spreadPx * 0.35f, -spreadPx * 0.3f),
-            size = Size(w + spreadPx * 0.7f, h + spreadPx * 0.6f),
+            topLeft = Offset(-spreadPx * 0.45f, -spreadPx * 0.35f),
+            size = Size(w + spreadPx * 0.9f, h + spreadPx * 0.7f),
             cornerRadius = CornerRadius(cornerRadius, cornerRadius),
             style = Stroke(width = spreadPx * 1.15f),
         )
         drawRoundRect(
             brush = haloBrush,
-            topLeft = Offset(-spreadPx * 0.6f, -spreadPx * 0.45f),
-            size = Size(w + spreadPx * 1.2f, h + spreadPx * 0.9f),
-            cornerRadius = CornerRadius(cornerRadius + spreadPx * 0.25f),
-            alpha = 0.42f,
+            topLeft = Offset(-spreadPx * 0.8f, -spreadPx * 0.6f),
+            size = Size(w + spreadPx * 1.6f, h + spreadPx * 1.2f),
+            cornerRadius = CornerRadius(cornerRadius + spreadPx * 0.35f),
+            alpha = 0.28f,
         )
     }
 }
@@ -818,24 +602,26 @@ fun FloatingGlassDock(
     modifier: Modifier = Modifier,
     backdrop: Backdrop = LocalGlassBackdrop.current,
     tabItems: List<GlasmioTabItem<GlassTab>> = remember { buildDockTabItems() },
+    symbols: DockSymbols = remember { DockSymbols() },
     onMenuClick: (() -> Unit)? = null,
+    onExpandOverride: (() -> Unit)? = null,
     compactState: DockScrollCompactState? = null,
     compactProgress: Float? = null,
     compactProgressState: State<Float>? = null,
+    scrollHintProgress: State<Float>? = null,
 ) {
     val themeEnv = LocalGlassThemeEnv.current
+    val materialContext = rememberGlassMaterialContext()
     val appFont = LocalAppFontFamily.current
     val density = LocalDensity.current
+    val pxPerDp = density.density
+    val pressScope = rememberCoroutineScope()
 
-    val fallbackAppearance = remember { GlassAppearance(initialDark = false) }
-    val isDark = themeEnv?.appearanceSnapshot?.isDark ?: fallbackAppearance.snapshot().isDark
+    val isDark = themeEnv?.appearanceSnapshot?.isDark ?: materialContext.isDark
     val reduceMotion = themeEnv?.reduceMotion ?: false
-    val reduceTransparency = themeEnv?.reduceTransparency ?: false
+    val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
-    val palette = remember(isDark, reduceTransparency) { dockPalette(isDark, reduceTransparency) }
-    val activeTabItem = remember(tabItems, selectedTab) {
-        tabItems.firstOrNull { it.key == selectedTab } ?: tabItems.first()
-    }
+    val palette = remember(isDark) { dockForegroundPalette(isDark) }
 
     val navBarStyle = glasmioNavigationBarStyle()
     val bottomSafeInsets = WindowInsets.navigationBars.union(
@@ -857,34 +643,39 @@ fun FloatingGlassDock(
         activeCompactState?.onTabSwitched()
     }
 
-    val animatedMorphState = animateFloatAsState(
-        targetValue = if (activeCompactState?.compactTarget == true) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(MORPH_DURATION_MS, easing = EaseOutCubic),
-        label = "UnifiedDockMorph",
-    )
-    val animatedFade by animateFloatAsState(
-        targetValue = if (activeCompactState?.compactTarget == true) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(FADE_DURATION_MS, easing = EaseOut),
-        label = "UnifiedDockFade",
-    )
-
-    val providedCompactState = compactProgress?.let { rememberUpdatedState(it.coerceIn(0f, 1f)) }
+    // Preserve spring overshoot for GlasmioNavigationBar's native material geometry.
+    val providedCompactState = compactProgress?.let { rememberUpdatedState(it) }
     val resolvedCompactState: State<Float> =
-        compactProgressState ?: providedCompactState ?: activeCompactState?.compactProgress ?: animatedMorphState
+        compactProgressState ?: providedCompactState ?: activeCompactState?.compactProgress
+            ?: remember { mutableFloatStateOf(0f) }
     val zeroCompactState = remember { mutableFloatStateOf(0f) }
+    val zeroHintState = remember { mutableFloatStateOf(0f) }
 
     val barCompactState: State<Float> = if (hasActiveTrack) resolvedCompactState else zeroCompactState
+    val resolvedScrollHint: State<Float> =
+        scrollHintProgress ?: activeCompactState?.scrollHintProgress ?: zeroHintState
 
-    val morphProgress = resolvedCompactState.value.coerceIn(0f, 1f)
-    val fadeProgress = when {
-        compactProgressState != null -> compactProgressState.value.coerceIn(0f, 1f)
-        compactProgress != null -> compactProgress.coerceIn(0f, 1f)
-        else -> animatedFade
-    }
+    // Local linear clamping only for sibling layout interpolation.
+    val morphProgress = barCompactState.value.coerceIn(0f, 1f)
 
     val expandAction: () -> Unit = {
-        activeCompactState?.expand()
+        onExpandOverride?.invoke() ?: activeCompactState?.expand()
     }
+    val currentSettingsCallback by rememberUpdatedState<() -> Unit> {
+        (onMenuClick ?: GlassDockChromeBridge.onMenuClick)?.invoke()
+    }
+    val currentOpenNowPlaying by rememberUpdatedState(onOpenNowPlaying)
+
+    // Interactive press-light renderers from LiquidumGlassButton.kt (draw nothing at rest).
+    val gearHaloRenderer = remember { CapsulePressHaloRenderer() }
+    val gearLightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    var gearLightPos by remember { mutableStateOf(Offset.Zero) }
+    var gearLightDrag by remember { mutableFloatStateOf(0f) }
+
+    val miniHaloRenderer = remember { CapsulePressHaloRenderer() }
+    val miniLightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    var miniLightPos by remember { mutableStateOf(Offset.Zero) }
+    var miniLightDrag by remember { mutableFloatStateOf(0f) }
 
     val ambientPhase = if (miniPlayer.isPlaying && !reduceMotion) {
         val transition = rememberInfiniteTransition(label = "DockHaloTransition")
@@ -911,21 +702,16 @@ fun FloatingGlassDock(
         onBottomInsetDpChanged(dockHeightDp + bottomSafeInsetDp + LIST_CLEARANCE_PADDING_DP)
     }
 
-    val settingsCallback: () -> Unit = {
-        (onMenuClick ?: GlassDockChromeBridge.onMenuClick)?.invoke()
-    }
-
     val shrinkP = (morphProgress / 0.45f).coerceIn(0f, 1f)
     val dropP = ((morphProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
 
+    // Doc contract: outer margins OUTSIDE glasmioNavigationScrollHint, bottom inset AFTER it.
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(
-                start = OUTER_HORIZONTAL_INSET_DP.dp,
-                end = OUTER_HORIZONTAL_INSET_DP.dp,
-                bottom = bottomSafeInsetDp.dp,
-            ),
+            .padding(horizontal = OUTER_HORIZONTAL_INSET_DP.dp)
+            .glasmioNavigationScrollHint(resolvedScrollHint)
+            .padding(bottom = bottomSafeInsetDp.dp),
     ) {
         val totalWidthDp = maxWidth.value
         val screenWidthDp = totalWidthDp + OUTER_HORIZONTAL_INSET_DP * 2f
@@ -964,7 +750,7 @@ fun FloatingGlassDock(
             dropP,
         )
 
-        val artistAlpha = (1f - fadeProgress * 1.45f).coerceIn(0f, 1f)
+        val artistAlpha = (1f - morphProgress * 1.45f).coerceIn(0f, 1f)
         val showNextButton = !isNarrowScreen || morphProgress < 0.5f
 
         Box(
@@ -972,11 +758,15 @@ fun FloatingGlassDock(
                 .fillMaxWidth()
                 .height(containerHeightDp.dp),
         ) {
+            // Native Glasmio tab bar (selection lens + material + symbols all owned by Glasmio).
+            // compactItem = null preserves the real selected tab state through compact/expand transitions.
             GlasmioNavigationBar(
                 items = tabItems,
                 selectedKey = selectedTab,
                 onSelected = onTabSelected,
-                onReselect = { expandAction() },
+                onReselect = {
+                    if (barCompactState.value > 0.01f) expandAction()
+                },
                 onExpand = expandAction,
                 compactProgress = barCompactState,
                 compactSize = compactSizeDp,
@@ -984,86 +774,119 @@ fun FloatingGlassDock(
                     .align(Alignment.BottomStart)
                     .width(expandedBarWidthDp.dp),
                 backdrop = backdrop,
-                compactItem = activeTabItem,
+                compactItem = null,
                 style = navBarStyle,
                 equalHorizontalTabs = navBarStyle == GlasmioNavigationBarStyle.Horizontal,
             )
 
-            val gearShape = CircleShape
-            Box(
-                contentAlignment = Alignment.Center,
+            // Native Glasmio glass Settings button + press-light shader + GlasmioSymbol icon.
+            val gearScale = 1f + 0.04f * gearLightProgress.value
+            GlassSurface(
+                material = NavigationGlassMaterial.RegularSmall,
+                shape = CircleShape,
+                backdrop = backdrop,
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            x = (gearLeftDp * density.density).roundToInt(),
-                            y = (gearTopDp * density.density).roundToInt(),
+                            x = (gearLeftDp * pxPerDp).roundToInt(),
+                            y = (gearTopDp * pxPerDp).roundToInt(),
                         )
                     }
                     .size(gearSizeDp.dp)
-                    .shadow(
-                        elevation = 16.dp,
-                        shape = gearShape,
-                        clip = false,
-                        ambientColor = palette.barShadowAmbient,
-                        spotColor = palette.barShadowSpot,
-                    )
-                    .clip(gearShape)
+                    .graphicsLayer {
+                        scaleX = if (reduceMotion) 1f else gearScale
+                        scaleY = if (reduceMotion) 1f else gearScale
+                    }
                     .semantics {
                         role = Role.Button
                         contentDescription = "Settings"
+                        onClick(label = "Settings") {
+                            currentSettingsCallback()
+                            true
+                        }
                     }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = settingsCallback,
-                    ),
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
+                            gearLightPos = downPos
+                            gearLightDrag = 0f
+                            pressScope.launch {
+                                if (currentReduceMotion) gearLightProgress.snapTo(1f)
+                                else gearLightProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                            }
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) {
+                                    pressScope.launch {
+                                        if (currentReduceMotion) gearLightProgress.snapTo(0f)
+                                        else gearLightProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                        if (gearLightProgress.value <= 0.001f) gearLightDrag = 0f
+                                    }
+                                    val hit = change != null &&
+                                        change.position.x in -12f..(size.width + 12f) &&
+                                        change.position.y in -12f..(size.height + 12f)
+                                    if (hit && change.changedToUp()) {
+                                        currentSettingsCallback()
+                                    }
+                                    break
+                                } else {
+                                    gearLightPos = change.position
+                                    val drag = change.position - downPos
+                                    gearLightDrag = hypot(drag.x, drag.y)
+                                }
+                            }
+                        }
+                    },
             ) {
-                if (!reduceTransparency) {
-                    GlassCausticBackdrop(
-                        palette = palette,
-                        phase = effectiveHaloPhase,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            drawLiquidGlassCapsule(
-                                topColor = palette.glassTop,
-                                midColor = palette.glassMid,
-                                bottomColor = palette.glassBottom,
-                                palette = palette,
-                                radiusPx = size.minDimension * 0.5f,
-                                isDark = isDark,
-                            )
+                            val p = gearLightProgress.value.coerceIn(0f, 1f)
+                            if (p > 0.001f) {
+                                gearHaloRenderer.draw(
+                                    scope = this,
+                                    cornerRadiusPx = size.minDimension * 0.5f,
+                                    position = gearLightPos,
+                                    dragDistancePx = gearLightDrag,
+                                    isDark = isDark,
+                                    progress = p,
+                                    haloOnly = false,
+                                    densityPx = pxPerDp,
+                                )
+                            }
                         },
-                )
-
-                Image(
-                    imageVector = SettingsGearIcon,
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(palette.titleInk),
-                    modifier = Modifier.size(lerpF(22f, 20f, morphProgress).dp),
-                )
+                ) {
+                    GlasmioNativeSymbol(
+                        symbol = symbols.settings,
+                        size = lerpF(21f, 19f, morphProgress).dp,
+                        tint = palette.iconInk,
+                        weight = FontWeight.Medium,
+                    )
+                }
             }
 
+            // Native Glasmio glass Mini-Player capsule + press-light halo + GlasmioSymbol icons.
             val activeSong = miniPlayer.song
             if (hasActiveTrack && activeSong != null) {
-                val miniShape = RoundedCornerShape((miniHeightDp * 0.5f).dp)
+                val miniCornerDp = (miniHeightDp * 0.5f).dp
+                val miniShape = RoundedCornerShape(miniCornerDp)
                 val coverSizeDp = lerpF(40f, 32f, morphProgress)
                 val coverRadiusDp = lerpF(8f, 6f, morphProgress)
                 val titleSizeSp = lerpF(14f, 13f, morphProgress)
                 val playHitDp = lerpF(40f, 36f, morphProgress)
-                val playIconDp = lerpF(20f, 18f, morphProgress)
+                val playIconDp = lerpF(19f, 17f, morphProgress)
                 val nextHitDp = lerpF(40f, 36f, morphProgress)
-                val nextIconDp = lerpF(18f, 16f, morphProgress)
+                val nextIconDp = lerpF(17f, 15f, morphProgress)
                 val coverBitmap = CoverLoader.rememberCoverBitmap(miniPlayer.coverSource, 128)
                 val titleText = miniPlayer.resolvedTitle.ifBlank { activeSong.title }
                 val artistText = miniPlayer.resolvedArtist.ifBlank { activeSong.artist }
                 val miniStartPadDp = 8f
                 val miniEndPadDp = lerpF(8f, 6f, morphProgress)
+                val miniScale = 1f + 0.018f * miniLightProgress.value
 
                 MiniPlayerHaloLayer(
                     palette = palette,
@@ -1075,65 +898,85 @@ fun FloatingGlassDock(
                     modifier = Modifier
                         .offset {
                             IntOffset(
-                                x = (miniLeftDp * density.density).roundToInt(),
-                                y = (miniTopDp * density.density).roundToInt(),
+                                x = (miniLeftDp * pxPerDp).roundToInt(),
+                                y = (miniTopDp * pxPerDp).roundToInt(),
                             )
                         }
                         .width(miniWidthDp.dp)
                         .height(miniHeightDp.dp),
                 )
 
-                Box(
+                GlassSurface(
+                    material = NavigationGlassMaterial.RegularSmall,
+                    shape = miniShape,
+                    backdrop = backdrop,
                     modifier = Modifier
                         .offset {
                             IntOffset(
-                                x = (miniLeftDp * density.density).roundToInt(),
-                                y = (miniTopDp * density.density).roundToInt(),
+                                x = (miniLeftDp * pxPerDp).roundToInt(),
+                                y = (miniTopDp * pxPerDp).roundToInt(),
                             )
                         }
                         .width(miniWidthDp.dp)
                         .height(miniHeightDp.dp)
-                        .shadow(
-                            elevation = 14.dp,
-                            shape = miniShape,
-                            clip = false,
-                            ambientColor = palette.miniShadowAmbient,
-                            spotColor = palette.miniShadowSpot,
-                        )
-                        .clip(miniShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenNowPlaying,
-                        ),
+                        .graphicsLayer {
+                            scaleX = if (reduceMotion) 1f else miniScale
+                            scaleY = if (reduceMotion) 1f else miniScale
+                        }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val downPos = down.position
+                                miniLightPos = downPos
+                                miniLightDrag = 0f
+                                pressScope.launch {
+                                    if (currentReduceMotion) miniLightProgress.snapTo(1f)
+                                    else miniLightProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                }
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        pressScope.launch {
+                                            if (currentReduceMotion) miniLightProgress.snapTo(0f)
+                                            else miniLightProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                            if (miniLightProgress.value <= 0.001f) miniLightDrag = 0f
+                                        }
+                                        val hit = change != null &&
+                                            change.position.x in -12f..(size.width + 12f) &&
+                                            change.position.y in -12f..(size.height + 12f)
+                                        if (hit && !change.isConsumed && change.changedToUp()) {
+                                            currentOpenNowPlaying()
+                                        }
+                                        break
+                                    } else {
+                                        miniLightPos = change.position
+                                        val drag = change.position - downPos
+                                        miniLightDrag = hypot(drag.x, drag.y)
+                                    }
+                                }
+                            }
+                        },
                 ) {
-                    if (!reduceTransparency) {
-                        GlassCausticBackdrop(
-                            palette = palette,
-                            phase = effectiveHaloPhase,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawBehind {
-                                drawLiquidGlassCapsule(
-                                    topColor = palette.miniGlassTop,
-                                    midColor = palette.miniGlassMid,
-                                    bottomColor = palette.miniGlassBottom,
-                                    palette = palette,
-                                    radiusPx = size.height * 0.5f,
-                                    isDark = isDark,
-                                )
-                            },
-                    )
-
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxSize()
+                            .drawBehind {
+                                val p = miniLightProgress.value.coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    miniHaloRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.height * 0.5f,
+                                        position = miniLightPos,
+                                        dragDistancePx = miniLightDrag,
+                                        isDark = isDark,
+                                        progress = p,
+                                        haloOnly = true,
+                                        densityPx = pxPerDp,
+                                    )
+                                }
+                            }
                             .padding(start = miniStartPadDp.dp, end = miniEndPadDp.dp),
                     ) {
                         Box(
@@ -1143,8 +986,8 @@ fun FloatingGlassDock(
                                     elevation = 4.dp,
                                     shape = RoundedCornerShape(coverRadiusDp.dp),
                                     clip = false,
-                                    ambientColor = palette.miniShadowAmbient,
-                                    spotColor = palette.miniShadowSpot,
+                                    ambientColor = palette.artShadowAmbient,
+                                    spotColor = palette.artShadowSpot,
                                 )
                                 .clip(RoundedCornerShape(coverRadiusDp.dp))
                                 .background(palette.artPlaceholder),
@@ -1227,11 +1070,11 @@ fun FloatingGlassDock(
                                     )
                                 }
                             }
-                            Image(
-                                imageVector = if (miniPlayer.isPlaying) AppIcons.Pause else AppIcons.Play,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(palette.titleInk),
-                                modifier = Modifier.size(playIconDp.dp),
+                            GlasmioNativeSymbol(
+                                symbol = if (miniPlayer.isPlaying) symbols.pause else symbols.play,
+                                size = playIconDp.dp,
+                                tint = palette.iconInk,
+                                weight = FontWeight.SemiBold,
                             )
                         }
 
@@ -1251,11 +1094,11 @@ fun FloatingGlassDock(
                                         onClick = onNextTrack,
                                     ),
                             ) {
-                                Image(
-                                    imageVector = AppIcons.Next,
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(palette.titleInk),
-                                    modifier = Modifier.size(nextIconDp.dp),
+                                GlasmioNativeSymbol(
+                                    symbol = symbols.next,
+                                    size = nextIconDp.dp,
+                                    tint = palette.iconInk,
+                                    weight = FontWeight.Medium,
                                 )
                             }
                         }
