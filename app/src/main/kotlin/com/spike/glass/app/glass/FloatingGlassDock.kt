@@ -1212,7 +1212,7 @@ private fun Qwea0TabBarCapsule(
                 }
 
                 val tabCount = items.size.coerceAtLeast(1)
-                val padPx = TAB_BAR_INNER_PAD_DP * density.density
+                val padPx = TAB_BAR_INNER_PAD_DP * density
                 val innerW = (barWidthPx - padPx * 2f).coerceAtLeast(1f)
                 val slotW = innerW / tabCount.toFloat()
                 val pillH = (barHeightPx - padPx * 2f).coerceAtLeast(24f)
@@ -1665,8 +1665,8 @@ fun FloatingGlassDock(
                                     if (tapUp && (dragged || hitBar)) {
                                         currentOnTabSelected(itemsNow[targetSlot].key)
                                         if (currentReduceMotion) {
-                                            selectionPosAnim.snapTo(targetSlot.toFloat())
-                                            lensLiftAnim.snapTo(0f)
+                                            pressScope.launch { selectionPosAnim.snapTo(targetSlot.toFloat()) }
+                                            pressScope.launch { lensLiftAnim.snapTo(0f) }
                                         } else {
                                             pressScope.launch {
                                                 selectionPosAnim.animateTo(targetSlot.toFloat(), NAV_COMPACT_SPRING)
@@ -1684,8 +1684,8 @@ fun FloatingGlassDock(
                                             .indexOfFirst { it.key == selectedTab }
                                             .coerceAtLeast(0)
                                         if (currentReduceMotion) {
-                                            selectionPosAnim.snapTo(revertIdx.toFloat())
-                                            lensLiftAnim.snapTo(0f)
+                                            pressScope.launch { selectionPosAnim.snapTo(revertIdx.toFloat()) }
+                                            pressScope.launch { lensLiftAnim.snapTo(0f) }
                                         } else {
                                             pressScope.launch {
                                                 selectionPosAnim.animateTo(revertIdx.toFloat(), NAV_COMPACT_SPRING)
