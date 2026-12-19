@@ -2619,6 +2619,7 @@ fun ChangeCoverSheet(
         }
     }
 
+}
 
 @Composable
 fun AddToPlaylistModal(
