@@ -1,8 +1,18 @@
 package com.spike.glass.app.glass
 
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.Shader
+import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -51,11 +61,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -125,10 +137,10 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
 
     private var enabled = true
     private var viewportProvider: () -> DockViewportMetrics? = { null }
-    private var minimizeDeltaPx = 36f
-    private var expandDeltaPx = 28f
-    private var minMinimizeOffsetPx = 48f
-    private var expandTopOffsetPx = 16f
+    private var minimizeDeltaPx = 24f
+    private var expandDeltaPx = 18f
+    private var minMinimizeOffsetPx = 24f
+    private var expandTopOffsetPx = 12f
 
     private var downAccumPx = 0f
     private var upAccumPx = 0f
@@ -145,13 +157,14 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
             if (dy == 0f) return Offset.Zero
             val vp = viewportProvider()
             val distance = vp?.distanceToStartPx ?: Float.POSITIVE_INFINITY
-            processVerticalDelta(deltaY = dy, distanceFromStartPx = distance)
+            val atStart = vp?.atStart ?: false
+            processVerticalDelta(deltaY = dy, distanceFromStartPx = distance, atStart = atStart)
             return Offset.Zero
         }
 
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
             val vp = viewportProvider()
-            if (compactTarget && vp != null && vp.distanceToStartPx.isFinite() && vp.distanceToStartPx <= expandTopOffsetPx) {
+            if (compactTarget && vp != null && (vp.atStart || (vp.distanceToStartPx.isFinite() && vp.distanceToStartPx <= expandTopOffsetPx))) {
                 trySetCompact(false)
             }
             return Velocity.Zero
@@ -177,8 +190,9 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
     fun onTabSwitched() {
         downAccumPx = 0f
         upAccumPx = 0f
-        val distance = viewportProvider()?.distanceToStartPx ?: Float.POSITIVE_INFINITY
-        if (compactTarget && distance.isFinite() && distance <= expandTopOffsetPx) {
+        val vp = viewportProvider()
+        val distance = vp?.distanceToStartPx ?: Float.POSITIVE_INFINITY
+        if (compactTarget && ((vp?.atStart == true) || (distance.isFinite() && distance <= expandTopOffsetPx))) {
             compactTarget = false
             lastFlipNanos = System.nanoTime()
         }
@@ -187,7 +201,7 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
     fun onDirectScroll(deltaY: Float, atStart: Boolean = false) {
         if (!enabled || deltaY == 0f) return
         val distance = if (atStart) 0f else Float.POSITIVE_INFINITY
-        processVerticalDelta(deltaY = deltaY, distanceFromStartPx = distance)
+        processVerticalDelta(deltaY = deltaY, distanceFromStartPx = distance, atStart = atStart)
     }
 
     internal fun bind(
@@ -216,8 +230,12 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
         upAccumPx = 0f
     }
 
-    private fun processVerticalDelta(deltaY: Float, distanceFromStartPx: Float) {
-        val nearTop = distanceFromStartPx.isFinite() && distanceFromStartPx <= expandTopOffsetPx
+    private fun processVerticalDelta(
+        deltaY: Float,
+        distanceFromStartPx: Float,
+        atStart: Boolean,
+    ) {
+        val nearTop = atStart && distanceFromStartPx.isFinite() && distanceFromStartPx <= expandTopOffsetPx
         if (nearTop && compactTarget) {
             trySetCompact(false)
             return
@@ -225,7 +243,7 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
         if (deltaY > 0f) {
             upAccumPx = 0f
             downAccumPx += deltaY
-            val pastMinOffset = !distanceFromStartPx.isFinite() || distanceFromStartPx > minMinimizeOffsetPx
+            val pastMinOffset = !atStart || !distanceFromStartPx.isFinite() || distanceFromStartPx > minMinimizeOffsetPx
             if (!compactTarget && pastMinOffset && downAccumPx >= minimizeDeltaPx) {
                 trySetCompact(true)
             }
@@ -255,11 +273,11 @@ class DockScrollCompactState internal constructor(initialCompact: Boolean) {
     }
 
     companion object {
-        private const val MINIMIZE_DELTA_DP = 36f
-        private const val MINIMIZE_MIN_OFFSET_DP = 48f
-        private const val EXPAND_DELTA_DP = 28f
-        private const val EXPAND_TOP_OFFSET_DP = 16f
-        private const val COOLDOWN_NANOS = 180_000_000L
+        private const val MINIMIZE_DELTA_DP = 24f
+        private const val MINIMIZE_MIN_OFFSET_DP = 24f
+        private const val EXPAND_DELTA_DP = 18f
+        private const val EXPAND_TOP_OFFSET_DP = 12f
+        private const val COOLDOWN_NANOS = 120_000_000L
 
         val Saver: Saver<DockScrollCompactState, Boolean> = Saver(
             save = { it.compactTarget },
@@ -290,9 +308,13 @@ fun rememberDockScrollCompactState(
         }
     }
     LaunchedEffect(state, viewportProvider, enabled) {
-        snapshotFlow { viewportProvider() }.collectLatest { viewport ->
-            state.updateEnabled(enabled && viewport != null)
-            state.resetAccumulators()
+        var previousActive: Boolean? = null
+        snapshotFlow { enabled && (viewportProvider() != null) }.collectLatest { isActive ->
+            state.updateEnabled(isActive)
+            if (previousActive == true && !isActive) {
+                state.resetAccumulators()
+            }
+            previousActive = isActive
         }
     }
     state.compactAnimation = animateFloatAsState(
@@ -341,9 +363,9 @@ private const val MINIMIZED_HEIGHT_DP = 48f
 private const val MINIMIZED_ACTIVE_PILL_WIDTH_DP = 52f
 private const val NARROW_SCREEN_WIDTH_DP = 340f
 
-private const val MORPH_DURATION_MS = 260
+private const val MORPH_DURATION_MS = 280
 private const val FADE_DURATION_MS = 180
-private const val INDICATOR_DURATION_MS = 220
+private const val HALO_CYCLE_DURATION_MS = 6500
 
 private val EaseOutCubic = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
 private val EaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
@@ -356,14 +378,35 @@ private val VISIBLE_DOCK_TABS: List<GlassTab> = listOf(
 )
 
 private data class DockPalette(
-    val barFill: Color,
-    val barBorder: Color,
-    val barTopHighlight: Color?,
-    val barShadow: Color,
-    val miniFill: Color,
-    val miniBorder: Color,
-    val miniShadow: Color,
-    val indicatorFill: Color,
+    val glassTop: Color,
+    val glassMid: Color,
+    val glassBottom: Color,
+    val miniGlassTop: Color,
+    val miniGlassMid: Color,
+    val miniGlassBottom: Color,
+    val glassInnerGlow: Color,
+    val glassInnerDepth: Color,
+    val causticPrimary: Color,
+    val causticSecondary: Color,
+    val specularBandTop: Color,
+    val rimTopLeft: Color,
+    val rimMid: Color,
+    val rimBottom: Color,
+    val rimOuterHairline: Color,
+    val iridescentStart: Color,
+    val iridescentMid: Color,
+    val iridescentEnd: Color,
+    val barShadowAmbient: Color,
+    val barShadowSpot: Color,
+    val miniShadowAmbient: Color,
+    val miniShadowSpot: Color,
+    val indicatorTop: Color,
+    val indicatorMid: Color,
+    val indicatorBottom: Color,
+    val indicatorRim: Color,
+    val indicatorEdge: Color,
+    val indicatorGlow: Color,
+    val haloColors: List<Color>,
     val accent: Color,
     val unselectedInk: Color,
     val titleInk: Color,
@@ -374,37 +417,91 @@ private data class DockPalette(
 
 private fun dockPalette(isDark: Boolean, reduceTransparency: Boolean): DockPalette = if (isDark) {
     DockPalette(
-        barFill = if (reduceTransparency) Color(0xFA1C1C1E) else Color(0xEB1C1C1E),
-        barBorder = if (reduceTransparency) Color(0x3DFFFFFF) else Color(0x24FFFFFF),
-        barTopHighlight = null,
-        barShadow = Color(0x52000000),
-        miniFill = if (reduceTransparency) Color(0xFA242426) else Color(0xF0242426),
-        miniBorder = if (reduceTransparency) Color(0x3DFFFFFF) else Color(0x1FFFFFFF),
-        miniShadow = Color(0x47000000),
-        indicatorFill = Color(0x29FFFFFF),
-        accent = Color(0xFF0A84FF),
-        unselectedInk = Color(0xA6EBEBF5),
-        titleInk = Color(0xFFF5F5F7),
-        artistInk = Color(0xA6EBEBF5),
-        progressTrack = Color(0x33FFFFFF),
-        artPlaceholder = Color(0xFF3A3A3C),
+        glassTop = if (reduceTransparency) Color(0xF02A303E) else Color(0x52FFFFFF),
+        glassMid = if (reduceTransparency) Color(0xF21B202C) else Color(0x62151B28),
+        glassBottom = if (reduceTransparency) Color(0xF6131722) else Color(0x880C1018),
+        miniGlassTop = if (reduceTransparency) Color(0xF02F3646) else Color(0x5CFFFFFF),
+        miniGlassMid = if (reduceTransparency) Color(0xF21E2432) else Color(0x6C181F2E),
+        miniGlassBottom = if (reduceTransparency) Color(0xF6151926) else Color(0x900E131D),
+        glassInnerGlow = Color(0x2EFFFFFF),
+        glassInnerDepth = Color(0x3D000000),
+        causticPrimary = Color(0x2856A8FF),
+        causticSecondary = Color(0x229B72FF),
+        specularBandTop = Color(0x3DFFFFFF),
+        rimTopLeft = Color(0xB8FFFFFF),
+        rimMid = Color(0x42A8CCFF),
+        rimBottom = Color(0x6482B2FF),
+        rimOuterHairline = Color(0x42FFFFFF),
+        iridescentStart = Color(0x334EA3FF),
+        iridescentMid = Color(0x269D6BFF),
+        iridescentEnd = Color(0x2BFF70B8),
+        barShadowAmbient = Color(0x6B000000),
+        barShadowSpot = Color(0x58000000),
+        miniShadowAmbient = Color(0x5C000000),
+        miniShadowSpot = Color(0x48000000),
+        indicatorTop = Color(0x5AFFFFFF),
+        indicatorMid = Color(0x424CA3FF),
+        indicatorBottom = Color(0x302868D8),
+        indicatorRim = Color(0xB3FFFFFF),
+        indicatorEdge = Color(0x544DA3FF),
+        indicatorGlow = Color(0x520A84FF),
+        haloColors = listOf(
+            Color(0xFF3A9CFF),
+            Color(0xFF00E5FF),
+            Color(0xFFA56EFF),
+            Color(0xFFFF5EA8),
+            Color(0xFF3A9CFF),
+        ),
+        accent = Color(0xFF4BA3FF),
+        unselectedInk = Color(0xCBEBEBF5),
+        titleInk = Color(0xFFF6F8FF),
+        artistInk = Color(0xBDDDE3F0),
+        progressTrack = Color(0x3DFFFFFF),
+        artPlaceholder = Color(0xFF2B3242),
     )
 } else {
     DockPalette(
-        barFill = if (reduceTransparency) Color(0xFAF5F5F7) else Color(0xEBF5F5F7),
-        barBorder = if (reduceTransparency) Color(0x2E000000) else Color(0x1A000000),
-        barTopHighlight = Color(0xB3FFFFFF),
-        barShadow = Color(0x1A000000),
-        miniFill = if (reduceTransparency) Color(0xFAF7F7F9) else Color(0xF0F7F7F9),
-        miniBorder = if (reduceTransparency) Color(0x2E000000) else Color(0x14000000),
-        miniShadow = Color(0x14000000),
-        indicatorFill = Color(0x24007AFF),
+        glassTop = if (reduceTransparency) Color(0xF5FFFFFF) else Color(0xC2FFFFFF),
+        glassMid = if (reduceTransparency) Color(0xF2EEF3FA) else Color(0x70E7F0FD),
+        glassBottom = if (reduceTransparency) Color(0xF5E3EBF6) else Color(0x94D6E4F8),
+        miniGlassTop = if (reduceTransparency) Color(0xF7FFFFFF) else Color(0xCCFFFFFF),
+        miniGlassMid = if (reduceTransparency) Color(0xF4EFF4FC) else Color(0x7AEAF2FF),
+        miniGlassBottom = if (reduceTransparency) Color(0xF7E6EEF9) else Color(0x9CD9E6FA),
+        glassInnerGlow = Color(0x66FFFFFF),
+        glassInnerDepth = Color(0x1C22406E),
+        causticPrimary = Color(0x3063B3FF),
+        causticSecondary = Color(0x24A88BFF),
+        specularBandTop = Color(0x78FFFFFF),
+        rimTopLeft = Color(0xFCFFFFFF),
+        rimMid = Color(0x94E6F2FF),
+        rimBottom = Color(0xBDC0D8F7),
+        rimOuterHairline = Color(0x301A2B4C),
+        iridescentStart = Color(0x2B5CB0FF),
+        iridescentMid = Color(0x1CAE84FF),
+        iridescentEnd = Color(0x26FF8AC4),
+        barShadowAmbient = Color(0x261B2B45),
+        barShadowSpot = Color(0x1F0D1B33),
+        miniShadowAmbient = Color(0x221B2B45),
+        miniShadowSpot = Color(0x1A0D1B33),
+        indicatorTop = Color(0xE8FFFFFF),
+        indicatorMid = Color(0x8AC9E4FF),
+        indicatorBottom = Color(0xA89ECBFF),
+        indicatorRim = Color(0xF5FFFFFF),
+        indicatorEdge = Color(0x3B007AFF),
+        indicatorGlow = Color(0x3D007AFF),
+        haloColors = listOf(
+            Color(0xFF2B84FF),
+            Color(0xFF00CCF5),
+            Color(0xFF9361FF),
+            Color(0xFFFF59A4),
+            Color(0xFF2B84FF),
+        ),
         accent = Color(0xFF007AFF),
-        unselectedInk = Color(0xA63C3C43),
-        titleInk = Color(0xFF1C1C1E),
-        artistInk = Color(0xA63C3C43),
-        progressTrack = Color(0x1F000000),
-        artPlaceholder = Color(0xFFE5E5EA),
+        unselectedInk = Color(0xC2282C36),
+        titleInk = Color(0xFF10131A),
+        artistInk = Color(0xBC2E3442),
+        progressTrack = Color(0x29000000),
+        artPlaceholder = Color(0xFFD9E2EF),
     )
 }
 
@@ -492,46 +589,356 @@ private val SettingsGearIcon: ImageVector by lazy {
 
 private fun lerpF(start: Float, stop: Float, t: Float): Float = start + (stop - start) * t
 
-private fun DrawScope.drawPaintedGlassPill(
-    fill: Color,
-    outerBorder: Color,
-    topHighlight: Color?,
+private fun Modifier.optionalBlurLayer(radiusDp: Dp): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        this.graphicsLayer {
+            val rPx = (radiusDp.toPx()).coerceAtLeast(0.5f)
+            renderEffect = AndroidRenderEffect
+                .createBlurEffect(rPx, rPx, Shader.TileMode.DECAL)
+                .asComposeRenderEffect()
+        }
+    } else {
+        this
+    }
+
+private fun DrawScope.drawLiquidGlassCapsule(
+    topColor: Color,
+    midColor: Color,
+    bottomColor: Color,
+    palette: DockPalette,
     radiusPx: Float,
+    isDark: Boolean,
 ) {
+    val w = size.width
+    val h = size.height
+    if (w <= 2f || h <= 2f) return
     val corner = CornerRadius(radiusPx, radiusPx)
+
+    // 1. Multi-stop translucent liquid glass body.
     drawRoundRect(
-        color = fill,
+        brush = Brush.verticalGradient(
+            0f to topColor,
+            0.46f to midColor,
+            1f to bottomColor,
+            startY = 0f,
+            endY = h,
+        ),
         topLeft = Offset.Zero,
         size = size,
         cornerRadius = corner,
     )
-    if (topHighlight != null && size.width > 4f && size.height > 4f) {
-        val highlightPx = 0.5.dp.toPx()
-        val inset = highlightPx * 0.5f
-        clipRect(
-            left = 0f,
-            top = 0f,
-            right = size.width,
-            bottom = minOf(size.height * 0.45f, radiusPx),
-        ) {
+
+    // 2. Iridescent prismatic rim wash across the glass curve.
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            0f to palette.iridescentStart,
+            0.5f to palette.iridescentMid,
+            1f to palette.iridescentEnd,
+            start = Offset.Zero,
+            end = Offset(w, h),
+        ),
+        topLeft = Offset.Zero,
+        size = size,
+        cornerRadius = corner,
+    )
+
+    // 3. Soft radial lens caustics (top-left crown + bottom-right bounce).
+    drawRoundRect(
+        brush = Brush.radialGradient(
+            colors = listOf(palette.glassInnerGlow, Color.Transparent),
+            center = Offset(w * 0.22f, h * 0.08f),
+            radius = max(w * 0.55f, h * 1.15f),
+        ),
+        topLeft = Offset.Zero,
+        size = size,
+        cornerRadius = corner,
+    )
+    drawRoundRect(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                palette.causticPrimary.copy(alpha = if (isDark) 0.16f else 0.14f),
+                Color.Transparent,
+            ),
+            center = Offset(w * 0.84f, h * 0.94f),
+            radius = max(w * 0.48f, h * 1.05f),
+        ),
+        topLeft = Offset.Zero,
+        size = size,
+        cornerRadius = corner,
+    )
+
+    // 4. Curved upper glossy specular meniscus sheen.
+    clipRect(left = 0f, top = 0f, right = w, bottom = h * 0.50f) {
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                0f to palette.specularBandTop,
+                0.65f to palette.specularBandTop.copy(alpha = palette.specularBandTop.alpha * 0.22f),
+                1f to Color.Transparent,
+                startY = 0f,
+                endY = h * 0.50f,
+            ),
+            topLeft = Offset.Zero,
+            size = size,
+            cornerRadius = corner,
+        )
+    }
+
+    // 5. Concave inner-edge meniscus thickness stroke (3D rounded pill depth).
+    val depthPx = 2.2.dp.toPx()
+    val depthInset = depthPx * 0.5f
+    drawRoundRect(
+        color = palette.glassInnerDepth,
+        topLeft = Offset(depthInset, depthInset),
+        size = Size((w - depthPx).coerceAtLeast(0f), (h - depthPx).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius((radiusPx - depthInset).coerceAtLeast(0f)),
+        style = Stroke(width = depthPx),
+    )
+
+    // 6. Specular rim highlight (bright crown -> airy side -> refracted bounce bottom).
+    val rimPx = 1.25.dp.toPx()
+    val rimInset = rimPx * 0.5f
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            0f to palette.rimTopLeft,
+            0.48f to palette.rimMid,
+            1f to palette.rimBottom,
+            startY = 0f,
+            endY = h,
+        ),
+        topLeft = Offset(rimInset, rimInset),
+        size = Size((w - rimPx).coerceAtLeast(0f), (h - rimPx).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius((radiusPx - rimInset).coerceAtLeast(0f)),
+        style = Stroke(width = rimPx),
+    )
+
+    // 7. Crisp outer hairline definition border so glass reads clearly on white surfaces.
+    val hairlinePx = 0.65.dp.toPx()
+    val hairlineInset = hairlinePx * 0.5f
+    drawRoundRect(
+        color = palette.rimOuterHairline,
+        topLeft = Offset(hairlineInset, hairlineInset),
+        size = Size((w - hairlinePx).coerceAtLeast(0f), (h - hairlinePx).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius((radiusPx - hairlineInset).coerceAtLeast(0f)),
+        style = Stroke(width = hairlinePx),
+    )
+}
+
+@Composable
+private fun GlassCausticBackdrop(
+    palette: DockPalette,
+    phase: Float,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(
+        modifier = modifier.optionalBlurLayer(radiusDp = 16.dp),
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 2f || h <= 2f) return@Canvas
+        val rad = phase * (2.0 * PI).toFloat()
+        val c1 = Offset(
+            x = w * (0.28f + 0.14f * cos(rad)),
+            y = h * (0.45f + 0.20f * sin(rad)),
+        )
+        val c2 = Offset(
+            x = w * (0.74f - 0.14f * cos(rad)),
+            y = h * (0.55f - 0.18f * sin(rad)),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(palette.causticPrimary, Color.Transparent),
+                center = c1,
+                radius = max(w * 0.34f, h * 0.9f),
+            ),
+            center = c1,
+            radius = max(w * 0.34f, h * 0.9f),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(palette.causticSecondary, Color.Transparent),
+                center = c2,
+                radius = max(w * 0.32f, h * 0.85f),
+            ),
+            center = c2,
+            radius = max(w * 0.32f, h * 0.85f),
+        )
+    }
+}
+
+@Composable
+private fun MiniPlayerHaloLayer(
+    palette: DockPalette,
+    isPlaying: Boolean,
+    isDark: Boolean,
+    phase: Float,
+    brightness: Float,
+    bassLift: Float,
+    modifier: Modifier = Modifier,
+) {
+    val safeBrightness = brightness.coerceIn(0.35f, 2.0f)
+    val safeBass = bassLift.coerceIn(0f, 1f)
+    val baseAlpha = if (isPlaying) {
+        (if (isDark) 0.56f else 0.44f) * (safeBrightness / 1.3f).coerceIn(0.45f, 1.35f)
+    } else {
+        if (isDark) 0.24f else 0.18f
+    }
+
+    val spreadDp = 5.dp + (safeBass * 3.5f).dp
+    val hasHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    Canvas(
+        modifier = modifier
+            .optionalBlurLayer(radiusDp = if (isPlaying) 14.dp + (safeBass * 4f).dp else 10.dp),
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 4f || h <= 4f) return@Canvas
+        val rad = phase * (2.0 * PI).toFloat()
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val rx = w * 0.55f
+        val ry = h * 0.9f
+        val start = Offset(cx + cos(rad) * rx, cy + sin(rad) * ry)
+        val end = Offset(cx - cos(rad) * rx, cy - sin(rad) * ry)
+        val haloBrush = Brush.linearGradient(
+            colors = palette.haloColors.map { it.copy(alpha = baseAlpha.coerceIn(0f, 0.92f)) },
+            start = start,
+            end = end,
+        )
+        val spreadPx = spreadDp.toPx()
+        val cornerRadius = (h * 0.5f) + spreadPx * 0.4f
+
+        if (hasHardwareBlur) {
             drawRoundRect(
-                color = topHighlight,
-                topLeft = Offset(inset, inset),
-                size = Size((size.width - highlightPx).coerceAtLeast(0f), (size.height - highlightPx).coerceAtLeast(0f)),
-                cornerRadius = CornerRadius((radiusPx - inset).coerceAtLeast(0f)),
-                style = Stroke(width = highlightPx),
+                brush = haloBrush,
+                topLeft = Offset(-spreadPx * 0.35f, -spreadPx * 0.3f),
+                size = Size(w + spreadPx * 0.7f, h + spreadPx * 0.6f),
+                cornerRadius = CornerRadius(cornerRadius, cornerRadius),
+                style = Stroke(width = spreadPx * 1.15f),
             )
+            // Soft outer wash.
+            drawRoundRect(
+                brush = haloBrush,
+                topLeft = Offset(-spreadPx * 0.6f, -spreadPx * 0.45f),
+                size = Size(w + spreadPx * 1.2f, h + spreadPx * 0.9f),
+                cornerRadius = CornerRadius(cornerRadius + spreadPx * 0.25f),
+                alpha = 0.42f,
+            )
+        } else {
+            // Smooth layered multi-stroke bloom fallback for API < 31.
+            for (layer in 3 downTo 1) {
+                val factor = layer / 3f
+                val strokeWidth = spreadPx * (0.7f + layer * 0.95f)
+                val layerAlpha = (0.38f / layer) * (if (isPlaying) 1.15f else 0.75f)
+                val expand = strokeWidth * 0.38f
+                drawRoundRect(
+                    brush = haloBrush,
+                    topLeft = Offset(-expand, -expand * 0.8f),
+                    size = Size(w + expand * 2f, h + expand * 1.6f),
+                    cornerRadius = CornerRadius(h * 0.5f + expand * factor),
+                    style = Stroke(width = strokeWidth),
+                    alpha = layerAlpha.coerceIn(0f, 1f),
+                )
+            }
         }
     }
-    val borderPx = 1.dp.toPx()
-    val borderInset = borderPx * 0.5f
-    drawRoundRect(
-        color = outerBorder,
-        topLeft = Offset(borderInset, borderInset),
-        size = Size((size.width - borderPx).coerceAtLeast(0f), (size.height - borderPx).coerceAtLeast(0f)),
-        cornerRadius = CornerRadius((radiusPx - borderInset).coerceAtLeast(0f)),
-        style = Stroke(width = borderPx),
-    )
+}
+
+@Composable
+private fun SelectionFrostCapsule(
+    palette: DockPalette,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val hasHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    Box(modifier = modifier) {
+        // Soft frosted blur cushion beneath the raised glass tab lens.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 1.dp, vertical = 2.dp)
+                .optionalBlurLayer(radiusDp = 8.dp)
+                .drawBehind {
+                    val corner = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                    if (hasHardwareBlur) {
+                        drawRoundRect(
+                            color = palette.indicatorGlow,
+                            topLeft = Offset.Zero,
+                            size = size,
+                            cornerRadius = corner,
+                        )
+                    } else {
+                        for (i in 2 downTo 1) {
+                            val expand = (i * 2.5f).dp.toPx()
+                            drawRoundRect(
+                                color = palette.indicatorGlow.copy(alpha = palette.indicatorGlow.alpha / (i * 1.4f)),
+                                topLeft = Offset(-expand, -expand * 0.7f),
+                                size = Size(size.width + expand * 2f, size.height + expand * 1.4f),
+                                cornerRadius = CornerRadius(size.height * 0.5f + expand),
+                            )
+                        }
+                    }
+                },
+        )
+
+        // Crisp frosted glass selection lens.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 2f || h <= 2f) return@drawBehind
+                    val r = h * 0.5f
+                    val corner = CornerRadius(r, r)
+
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0f to palette.indicatorTop,
+                            0.5f to palette.indicatorMid,
+                            1f to palette.indicatorBottom,
+                            startY = 0f,
+                            endY = h,
+                        ),
+                        topLeft = Offset.Zero,
+                        size = size,
+                        cornerRadius = corner,
+                    )
+
+                    // Curved frost upper specular sheen.
+                    clipRect(left = 0f, top = 0f, right = w, bottom = h * 0.52f) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = if (isDark) 0.28f else 0.62f),
+                                1f to Color.Transparent,
+                                startY = 0f,
+                                endY = h * 0.52f,
+                            ),
+                            topLeft = Offset.Zero,
+                            size = size,
+                            cornerRadius = corner,
+                        )
+                    }
+
+                    // Specular lens rim.
+                    val strokePx = 1.dp.toPx()
+                    val inset = strokePx * 0.5f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0f to palette.indicatorRim,
+                            0.55f to palette.indicatorRim.copy(alpha = 0.28f),
+                            1f to palette.indicatorEdge,
+                            startY = 0f,
+                            endY = h,
+                        ),
+                        topLeft = Offset(inset, inset),
+                        size = Size((w - strokePx).coerceAtLeast(0f), (h - strokePx).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius((r - inset).coerceAtLeast(0f)),
+                        style = Stroke(width = strokePx),
+                    )
+                },
+        )
+    }
 }
 
 @Composable
@@ -548,6 +955,7 @@ fun FloatingGlassDock(
     modifier: Modifier = Modifier,
     onMenuClick: (() -> Unit)? = null,
     compactState: DockScrollCompactState? = null,
+    compactProgress: Float? = null,
 ) {
     val themeEnv = LocalGlassThemeEnv.current
     val appFont = LocalAppFontFamily.current
@@ -563,31 +971,58 @@ fun FloatingGlassDock(
     val painters = tabs.map { rememberVectorPainter(iconForTab(it)) }
 
     val activeCompactState = compactState ?: DockScrollBridge.activeState
-    val isMinimized = activeCompactState?.compactTarget == true
     val hasActiveTrack = miniPlayer.hasLoadedTrack && miniPlayer.song != null
 
     LaunchedEffect(selectedTab, activeCompactState) {
         activeCompactState?.onTabSwitched()
     }
 
-    val morphProgress by animateFloatAsState(
-        targetValue = if (isMinimized) 1f else 0f,
+    val animatedMorph by animateFloatAsState(
+        targetValue = if (activeCompactState?.compactTarget == true) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else tween(MORPH_DURATION_MS, easing = EaseOutCubic),
         label = "UnifiedDockMorph",
     )
-
-    val fadeProgress by animateFloatAsState(
-        targetValue = if (isMinimized) 1f else 0f,
+    val animatedFade by animateFloatAsState(
+        targetValue = if (activeCompactState?.compactTarget == true) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else tween(FADE_DURATION_MS, easing = EaseOut),
         label = "UnifiedDockFade",
     )
 
+    val morphProgress = compactProgress?.coerceIn(0f, 1f) ?: animatedMorph
+    val fadeProgress = compactProgress?.coerceIn(0f, 1f) ?: animatedFade
+    val isMinimized = morphProgress > 0.5f
+
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val indicatorIndex by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = if (reduceMotion) snap() else tween(INDICATOR_DURATION_MS, easing = EaseOutCubic),
+        animationSpec = if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessMediumLow,
+            )
+        },
         label = "UnifiedDockIndicator",
     )
+
+    // Smooth ambient drift for glass caustics and playing halo.
+    val ambientPhase = if (miniPlayer.isPlaying && !reduceMotion) {
+        val transition = rememberInfiniteTransition(label = "DockHaloTransition")
+        val drift by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = HALO_CYCLE_DURATION_MS, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "DockHaloPhase",
+        )
+        drift
+    } else {
+        0f
+    }
+    val effectiveHaloPhase = if (miniPlayer.haloPhase != 0f) miniPlayer.haloPhase else ambientPhase
 
     val navBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().value
     val bottomSafeInsetDp = max(navBottomDp, MIN_BOTTOM_SAFE_INSET_DP)
@@ -601,9 +1036,9 @@ fun FloatingGlassDock(
         (onMenuClick ?: GlassDockChromeBridge.onMenuClick)?.invoke()
     }
 
-    // Two-phase strictly non-overlapping interpolation driven by the single morphProgress controller:
-    // Phase 1 (0.00 -> 0.45): tab pill narrows to 52dp while mini capsule narrows & aligns inline above.
-    // Phase 2 (0.45 -> 1.00): mini capsule glides straight down into the open slot between pill & gear.
+    // Two-phase strictly non-overlapping interpolation driven by morphProgress:
+    // Phase 1 (0.00 -> 0.45): tab pill narrows to 52dp while mini capsule narrows inline above.
+    // Phase 2 (0.45 -> 1.00): mini capsule glides straight down into the slot between pill & gear.
     val shrinkP = (morphProgress / 0.45f).coerceIn(0f, 1f)
     val dropP = ((morphProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
 
@@ -630,7 +1065,12 @@ fun FloatingGlassDock(
         val barHeightDp = lerpF(EXPANDED_BAR_HEIGHT_DP, MINIMIZED_HEIGHT_DP, morphProgress)
         val gearSizeDp = lerpF(EXPANDED_GEAR_SIZE_DP, MINIMIZED_HEIGHT_DP, morphProgress)
         val expandedBarWidthDp = (totalWidthDp - EXPANDED_GEAR_SIZE_DP - EXPANDED_GAP_H_DP).coerceAtLeast(192f)
-        val barWidthDp = lerpF(expandedBarWidthDp, MINIMIZED_ACTIVE_PILL_WIDTH_DP, shrinkP)
+        val barWidthDp = if (hasActiveTrack) {
+            lerpF(expandedBarWidthDp, MINIMIZED_ACTIVE_PILL_WIDTH_DP, shrinkP)
+        } else {
+            // Without an active track keep the full tab bar nicely sized while compacting height.
+            (totalWidthDp - gearSizeDp - lerpF(EXPANDED_GAP_H_DP, MINIMIZED_GAP_H_DP, morphProgress)).coerceAtLeast(192f)
+        }
         val barTopDp = containerHeightDp - barHeightDp
 
         val gearLeftDp = totalWidthDp - gearSizeDp
@@ -644,8 +1084,8 @@ fun FloatingGlassDock(
         val miniHeightDp = lerpF(EXPANDED_MINI_HEIGHT_DP, MINIMIZED_HEIGHT_DP, morphProgress)
         val miniTopDp = lerpF(0f, containerHeightDp - miniHeightDp, dropP)
 
-        val expandedTabsAlpha = (1f - fadeProgress * 1.35f).coerceIn(0f, 1f)
-        val minimizedIconAlpha = ((fadeProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+        val expandedTabsAlpha = if (hasActiveTrack) (1f - fadeProgress * 1.35f).coerceIn(0f, 1f) else 1f
+        val minimizedIconAlpha = if (hasActiveTrack) ((fadeProgress - 0.35f) / 0.65f).coerceIn(0f, 1f) else 0f
         val artistAlpha = (1f - fadeProgress * 1.45f).coerceIn(0f, 1f)
         val showNextButton = !isNarrowScreen || morphProgress < 0.5f
 
@@ -654,7 +1094,7 @@ fun FloatingGlassDock(
                 .fillMaxWidth()
                 .height(containerHeightDp.dp),
         ) {
-            // 1. Mini Now Playing Capsule (owned by the same layout container as tabs & gear)
+            // 1. Mini Now Playing Liquid Glass Capsule + Chromatic Halo
             val activeSong = miniPlayer.song
             if (hasActiveTrack && activeSong != null) {
                 val miniShape = RoundedCornerShape((miniHeightDp * 0.5f).dp)
@@ -668,8 +1108,27 @@ fun FloatingGlassDock(
                 val coverBitmap = CoverLoader.rememberCoverBitmap(miniPlayer.coverSource, 128)
                 val titleText = miniPlayer.resolvedTitle.ifBlank { activeSong.title }
                 val artistText = miniPlayer.resolvedArtist.ifBlank { activeSong.artist }
-                val miniStartPadDp = lerpF(8f, 8f, morphProgress)
+                val miniStartPadDp = 8f
                 val miniEndPadDp = lerpF(8f, 6f, morphProgress)
+
+                // Soft chromatic halo blooming behind the mini player capsule.
+                MiniPlayerHaloLayer(
+                    palette = palette,
+                    isPlaying = miniPlayer.isPlaying,
+                    isDark = isDark,
+                    phase = effectiveHaloPhase,
+                    brightness = miniPlayer.haloBrightness,
+                    bassLift = miniPlayer.haloBassLift,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (miniLeftDp * density.density).roundToInt(),
+                                y = (miniTopDp * density.density).roundToInt(),
+                            )
+                        }
+                        .width(miniWidthDp.dp)
+                        .height(miniHeightDp.dp),
+                )
 
                 Box(
                     modifier = Modifier
@@ -682,27 +1141,45 @@ fun FloatingGlassDock(
                         .width(miniWidthDp.dp)
                         .height(miniHeightDp.dp)
                         .shadow(
-                            elevation = 10.dp,
+                            elevation = 14.dp,
                             shape = miniShape,
                             clip = false,
-                            ambientColor = palette.miniShadow,
-                            spotColor = palette.miniShadow,
+                            ambientColor = palette.miniShadowAmbient,
+                            spotColor = palette.miniShadowSpot,
                         )
                         .clip(miniShape)
-                        .drawBehind {
-                            drawPaintedGlassPill(
-                                fill = palette.miniFill,
-                                outerBorder = palette.miniBorder,
-                                topHighlight = palette.barTopHighlight,
-                                radiusPx = size.height * 0.5f,
-                            )
-                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onOpenNowPlaying,
                         ),
                 ) {
+                    // Blurred internal glass caustics behind sharp foreground content.
+                    if (!reduceTransparency) {
+                        GlassCausticBackdrop(
+                            palette = palette,
+                            phase = effectiveHaloPhase,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    // Multi-layer liquid glass body + specular rim + meniscus depth.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                drawLiquidGlassCapsule(
+                                    topColor = palette.miniGlassTop,
+                                    midColor = palette.miniGlassMid,
+                                    bottomColor = palette.miniGlassBottom,
+                                    palette = palette,
+                                    radiusPx = size.height * 0.5f,
+                                    isDark = isDark,
+                                )
+                            },
+                    )
+
+                    // Sharp foreground mini player controls & metadata.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -712,7 +1189,13 @@ fun FloatingGlassDock(
                         Box(
                             modifier = Modifier
                                 .size(coverSizeDp.dp)
-                                .graphicsLayer {}
+                                .shadow(
+                                    elevation = 4.dp,
+                                    shape = RoundedCornerShape(coverRadiusDp.dp),
+                                    clip = false,
+                                    ambientColor = palette.miniShadowAmbient,
+                                    spotColor = palette.miniShadowSpot,
+                                )
                                 .clip(RoundedCornerShape(coverRadiusDp.dp))
                                 .background(palette.artPlaceholder),
                         ) {
@@ -830,7 +1313,7 @@ fun FloatingGlassDock(
                 }
             }
 
-            // 2. Main Tab Pill (4 tabs expanded <-> 52x48dp active tab pill minimized)
+            // 2. Main Tab Liquid Glass Pill (4 tabs expanded <-> 52x48dp active tab pill minimized)
             val barShape = RoundedCornerShape((barHeightDp * 0.5f).dp)
             Box(
                 modifier = Modifier
@@ -843,24 +1326,39 @@ fun FloatingGlassDock(
                     .width(barWidthDp.dp)
                     .height(barHeightDp.dp)
                     .shadow(
-                        elevation = 12.dp,
+                        elevation = 16.dp,
                         shape = barShape,
                         clip = false,
-                        ambientColor = palette.barShadow,
-                        spotColor = palette.barShadow,
+                        ambientColor = palette.barShadowAmbient,
+                        spotColor = palette.barShadowSpot,
                     )
-                    .clip(barShape)
-                    .drawBehind {
-                        drawPaintedGlassPill(
-                            fill = palette.barFill,
-                            outerBorder = palette.barBorder,
-                            topHighlight = palette.barTopHighlight,
-                            radiusPx = size.height * 0.5f,
-                        )
-                    },
+                    .clip(barShape),
             ) {
+                if (!reduceTransparency) {
+                    GlassCausticBackdrop(
+                        palette = palette,
+                        phase = effectiveHaloPhase,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawLiquidGlassCapsule(
+                                topColor = palette.glassTop,
+                                midColor = palette.glassMid,
+                                bottomColor = palette.glassBottom,
+                                palette = palette,
+                                radiusPx = size.height * 0.5f,
+                                isDark = isDark,
+                            )
+                        },
+                )
+
                 if (expandedTabsAlpha > 0.01f) {
-                    val slotWidthDp = expandedBarWidthDp / tabs.size
+                    val slotWidthDp = (if (hasActiveTrack) expandedBarWidthDp else barWidthDp) / tabs.size
                     val insetPx = 4.dp.toPx(density.density)
                     val pillLeftDp = indicatorIndex * slotWidthDp
                     val indicatorHeightDp = (barHeightDp - 8f).coerceAtLeast(36f)
@@ -870,8 +1368,10 @@ fun FloatingGlassDock(
                             .fillMaxSize()
                             .graphicsLayer { alpha = expandedTabsAlpha },
                     ) {
-                        // Single painted selection indicator pill (no border, no shadow, no refraction).
-                        Box(
+                        // Frosted blurred selection glass lens capsule.
+                        SelectionFrostCapsule(
+                            palette = palette,
+                            isDark = isDark,
                             modifier = Modifier
                                 .offset {
                                     IntOffset(
@@ -880,9 +1380,7 @@ fun FloatingGlassDock(
                                     )
                                 }
                                 .width((slotWidthDp - 8f).coerceAtLeast(36f).dp)
-                                .height(indicatorHeightDp.dp)
-                                .clip(RoundedCornerShape((indicatorHeightDp * 0.5f).dp))
-                                .background(palette.indicatorFill),
+                                .height(indicatorHeightDp.dp),
                         )
 
                         Row(modifier = Modifier.fillMaxSize()) {
@@ -905,7 +1403,7 @@ fun FloatingGlassDock(
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
-                                            enabled = !isMinimized,
+                                            enabled = !isMinimized || !hasActiveTrack,
                                             onClick = { onTabSelected(tab) },
                                         ),
                                 ) {
@@ -915,7 +1413,7 @@ fun FloatingGlassDock(
                                         colorFilter = ColorFilter.tint(tint),
                                         modifier = Modifier.size(if (showTabLabels) 20.dp else 22.dp),
                                     )
-                                    if (showTabLabels) {
+                                    if (showTabLabels && barHeightDp >= 52f) {
                                         Spacer(modifier = Modifier.height(2.dp))
                                         BasicText(
                                             text = label,
@@ -962,7 +1460,7 @@ fun FloatingGlassDock(
                 }
             }
 
-            // 3. Detached Settings Gear Circle (60x60dp expanded <-> 48x48dp minimized)
+            // 3. Detached Settings Gear Liquid Glass Circle (60x60dp expanded <-> 48x48dp minimized)
             val gearShape = CircleShape
             Box(
                 contentAlignment = Alignment.Center,
@@ -975,21 +1473,13 @@ fun FloatingGlassDock(
                     }
                     .size(gearSizeDp.dp)
                     .shadow(
-                        elevation = 12.dp,
+                        elevation = 16.dp,
                         shape = gearShape,
                         clip = false,
-                        ambientColor = palette.barShadow,
-                        spotColor = palette.barShadow,
+                        ambientColor = palette.barShadowAmbient,
+                        spotColor = palette.barShadowSpot,
                     )
                     .clip(gearShape)
-                    .drawBehind {
-                        drawPaintedGlassPill(
-                            fill = palette.barFill,
-                            outerBorder = palette.barBorder,
-                            topHighlight = palette.barTopHighlight,
-                            radiusPx = size.minDimension * 0.5f,
-                        )
-                    }
                     .semantics {
                         role = Role.Button
                         contentDescription = "Settings"
@@ -1000,6 +1490,29 @@ fun FloatingGlassDock(
                         onClick = settingsCallback,
                     ),
             ) {
+                if (!reduceTransparency) {
+                    GlassCausticBackdrop(
+                        palette = palette,
+                        phase = effectiveHaloPhase,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawLiquidGlassCapsule(
+                                topColor = palette.glassTop,
+                                midColor = palette.glassMid,
+                                bottomColor = palette.glassBottom,
+                                palette = palette,
+                                radiusPx = size.minDimension * 0.5f,
+                                isDark = isDark,
+                            )
+                        },
+                )
+
                 Image(
                     imageVector = SettingsGearIcon,
                     contentDescription = null,
