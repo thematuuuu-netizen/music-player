@@ -152,13 +152,12 @@ enum class SettingsSectionTab(val label: String) {
 }
 
 /**
- * Shared window-space anchors so the persistent top-right Search & Menu buttons
- * hand off directly to the unified QWEA0 Liquid Merge surface in [SearchOverlayPanel]
- * and reverse cleanly back to their exact coordinates on dismiss.
+ * Shared window-space anchor so the persistent top-right Search button hands off directly
+ * to the unified QWEA0 Liquid Merge surface in [SearchOverlayPanel] (splitting into the
+ * search capsule + Done pill) and merges cleanly back to its exact coordinates on dismiss.
  */
 private object SearchMorphAnchor {
     var searchButtonWindowRect: Rect? by mutableStateOf(null)
-    var menuButtonWindowRect: Rect? by mutableStateOf(null)
     var morphActive: Boolean by mutableStateOf(false)
     var capsuleReady: Boolean by mutableStateOf(false)
 }
@@ -213,15 +212,16 @@ private fun applyUnifiedSearchGlass(
 }
 
 /**
- * Persistent top-right Search & Settings `CLEAR` glass buttons with Liquidum `_BarMotion`
+ * Persistent top-right Search `CLEAR` glass button with Liquidum `_BarMotion`
  * enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
+ * The top menu button has been removed; settings gear beside the tab bar remains.
  */
 @Composable
 fun TopRightPersistentChrome(
     visible: Boolean,
     reduceMotion: Boolean,
     onSearchClick: () -> Unit,
-    onMenuClick: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onMenuClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val backdrop = LocalGlassBackdrop.current
@@ -259,9 +259,6 @@ fun TopRightPersistentChrome(
         !reduceMotion &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-    val hideMenuForMerge = hideSearchForMerge &&
-        SearchMorphAnchor.menuButtonWindowRect != null
-
     if (!visible && (animAlpha <= 0.002f || hideSearchForMerge)) return
 
     Row(
@@ -294,31 +291,6 @@ fun TopRightPersistentChrome(
                 enabled = visible && !hideSearchForMerge,
                 onClick = onSearchClick,
                 pressLight = true,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .onGloballyPositioned { coords ->
-                    if (visible && animScale >= 0.99f && !hideMenuForMerge) {
-                        SearchMorphAnchor.menuButtonWindowRect = coords.boundsInWindow()
-                    }
-                }
-                .graphicsLayer {
-                    if (hideMenuForMerge) {
-                        alpha = 0f
-                    } else {
-                        scaleX = animScale
-                        scaleY = animScale
-                        alpha = animAlpha.coerceIn(0f, 1f)
-                    }
-                },
-        ) {
-            LiquidumGlassButton(
-                pressLight = true,
-                icon = AppIcons.Menu,
-                contentDescription = "Settings and navigation menu",
-                enabled = visible && !hideMenuForMerge,
-                onClick = onMenuClick,
             )
         }
     }
@@ -538,11 +510,6 @@ fun SearchOverlayPanel(
     } else {
         scrimAlpha
     }
-    val menuIconAlpha = if (useLiquidMerge) {
-        1f - morphSmoothstep(0.06f, 0.42f, tClamped)
-    } else {
-        0f
-    }
     val doneTextAlpha = if (useLiquidMerge) {
         morphSmoothstep(0.42f, 0.88f, tClamped)
     } else {
@@ -557,7 +524,6 @@ fun SearchOverlayPanel(
     val capWin = capsuleWindowRect
     val doneWin = doneWindowRect
     val searchBtnWin = SearchMorphAnchor.searchButtonWindowRect
-    val menuBtnWin = SearchMorphAnchor.menuButtonWindowRect
 
     val capLocal = capWin?.let {
         Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
@@ -568,16 +534,13 @@ fun SearchOverlayPanel(
     val searchBtnLocal = searchBtnWin?.let {
         Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
     }
-    val menuBtnLocal = menuBtnWin?.let {
-        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
-    }
 
     val hasSearchMorph = searchBtnLocal != null && capLocal != null
-    val hasMenuMorph = menuBtnLocal != null && doneLocal != null
+    val hasSplitMorph = searchBtnLocal != null && doneLocal != null
     val hasRestRects = capLocal != null && doneLocal != null
 
-    DisposableEffect(isMergeActive, hasSearchMorph, hasMenuMorph) {
-        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph && hasMenuMorph
+    DisposableEffect(isMergeActive, hasSearchMorph, hasSplitMorph) {
+        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph && hasSplitMorph
         onDispose {}
     }
 
@@ -845,7 +808,6 @@ fun SearchOverlayPanel(
             capLocal?.bottom ?: 0f,
             doneLocal?.bottom ?: 0f,
             searchBtnLocal?.bottom ?: 0f,
-            menuBtnLocal?.bottom ?: 0f,
             with(density) { (DesignTokens.MIN_TOUCH_TARGET_DP.dp + DesignTokens.SPACE_LG_DP.dp).toPx() },
         )
         val glassSurfaceHeightPx = (maxBottom + 48f * densityPx).coerceAtLeast(140f * densityPx)
@@ -887,7 +849,7 @@ fun SearchOverlayPanel(
                 }
                 view.alpha = glassAlpha
 
-                // Slight vertical plumpness mid-morph (Video 3 elastic liquid droplet feel)
+                // Slight vertical plumpness mid-morph (elastic liquid droplet feel)
                 val midPlumpPx = morphMidPulse * 1.6f * densityPx
 
                 // Primary shape: Search button circle -> Search capsule (+ live press swell/drift)
@@ -896,7 +858,7 @@ fun SearchOverlayPanel(
                         val b = searchBtnLocal!!
                         val c = capLocal!!
                         // Left edge reaches smoothly outward while right edge lingers briefly near
-                        // the Menu/Done body so both shapes form one molten body before separating.
+                        // the Done body so both shapes split from / merge into one molten circle.
                         val leftP = morphLerp(openProgress, morphSmoothstep(0f, 0.78f, tClamped), 0.38f)
                         val rightP = morphSmoothstep(0.14f, 0.90f, tClamped)
                         val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
@@ -939,10 +901,10 @@ fun SearchOverlayPanel(
                     }
                 }
 
-                // Secondary shape: Menu/Hamburger circle -> Done glass capsule (+ live press swell/drift)
+                // Secondary shape: splits from Search circle -> Done glass capsule (+ live press swell/drift)
                 when {
-                    useLiquidMerge && hasMenuMorph -> {
-                        val m = menuBtnLocal!!
+                    useLiquidMerge && hasSplitMorph -> {
+                        val m = searchBtnLocal!!
                         val d = doneLocal!!
                         val doneLeftP = morphSmoothstep(0.16f, 0.92f, tClamped)
                         val doneRightP = morphSmoothstep(0f, 0.85f, tClamped)
@@ -1232,7 +1194,7 @@ fun SearchOverlayPanel(
                 Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
 
                 // Done glass capsule button: immediate micro-interaction (press light, swell,
-                // stretch, drag); icon & label remain sharp always.
+                // stretch, drag); label remains sharp always.
                 val doneLightValue = doneLightProgress.value.coerceIn(0f, 1f)
 
                 Box(
@@ -1323,7 +1285,7 @@ fun SearchOverlayPanel(
                         modifier = Modifier
                             .matchParentSize()
                             .graphicsLayer {
-                                alpha = if (useLiquidMerge && hasMenuMorph) morphSmoothstep(0.18f, 0.72f, tClamped) else scrimAlpha
+                                alpha = if (useLiquidMerge && hasSplitMorph) morphSmoothstep(0.18f, 0.72f, tClamped) else scrimAlpha
                                 scaleX = doneSX
                                 scaleY = doneSY
                                 translationX = doneDriftXPx
@@ -1384,39 +1346,6 @@ fun SearchOverlayPanel(
                             }
                             .padding(horizontal = 18.dp),
                     ) {
-                        val menuGlideX = if (useLiquidMerge && hasMenuMorph) {
-                            val startCx = (menuBtnLocal!!.left + menuBtnLocal.right) / 2f
-                            val endCx = (doneLocal!!.left + doneLocal.right) / 2f
-                            (startCx - endCx) * (1f - openProgress)
-                        } else {
-                            0f
-                        }
-                        val menuGlideY = if (useLiquidMerge && hasMenuMorph) {
-                            val startCy = (menuBtnLocal!!.top + menuBtnLocal.bottom) / 2f
-                            val endCy = (doneLocal!!.top + doneLocal.bottom) / 2f
-                            (startCy - endCy) * (1f - openProgress)
-                        } else {
-                            0f
-                        }
-
-                        if (menuIconAlpha > 0.01f) {
-                            Image(
-                                imageVector = AppIcons.Menu,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(iconInk),
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer {
-                                        val s = 0.80f + 0.20f * menuIconAlpha
-                                        translationX = menuGlideX
-                                        translationY = menuGlideY
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = menuIconAlpha
-                                    },
-                            )
-                        }
-
                         if (doneTextAlpha > 0.01f) {
                             BasicText(
                                 text = "Done",
