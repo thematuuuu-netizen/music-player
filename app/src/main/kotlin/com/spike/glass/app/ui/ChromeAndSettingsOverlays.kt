@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -17,6 +18,8 @@ import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -53,26 +56,36 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -83,6 +96,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -99,14 +113,21 @@ import com.spike.glass.app.data.COVER_COUNT
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.glass.BatterySafeLiquidGlassView
+import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
+import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
+import com.spike.glass.app.glass.CapsulePressHaloRenderer
 import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LiquidumSwitch
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.Qwea0GlassConfigs
+import com.spike.glass.app.glass.SEARCH_PRESS_LIGHT_IN_SPRING
+import com.spike.glass.app.glass.SEARCH_PRESS_LIGHT_OUT_SPRING
+import com.spike.glass.app.glass.computeDissolveMetrics
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
+import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AccentPalette
@@ -120,8 +141,12 @@ import com.spike.glass.design.tokens.MotionStyleChoice
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 enum class SettingsSectionTab(val label: String) {
     ALL("All"),
@@ -244,7 +269,7 @@ fun TopRightPersistentChrome(
         Box(
             modifier = Modifier
                 .onGloballyPositioned { coords ->
-                    if (visible && animScale >= 0.999f && !hideSearchForMerge) {
+                    if (visible && animScale >= 0.99f && !hideSearchForMerge) {
                         SearchMorphAnchor.searchButtonWindowRect = coords.boundsInWindow()
                     }
                 }
@@ -269,7 +294,7 @@ fun TopRightPersistentChrome(
         Box(
             modifier = Modifier
                 .onGloballyPositioned { coords ->
-                    if (visible && animScale >= 0.999f && !hideMenuForMerge) {
+                    if (visible && animScale >= 0.99f && !hideMenuForMerge) {
                         SearchMorphAnchor.menuButtonWindowRect = coords.boundsInWindow()
                     }
                 }
@@ -327,13 +352,17 @@ fun SearchOverlayPanel(
     val font = LocalAppFontFamily.current
     val density = LocalDensity.current
     val densityPx = density.density
+    val interactionScope = rememberCoroutineScope()
+    val currentVisible by rememberUpdatedState(visible)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
     val openProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else if (visible) {
             spring(dampingRatio = 0.80f, stiffness = 400f)
         } else {
-            spring(dampingRatio = 0.96f, stiffness = 480f)
+            spring(dampingRatio = 0.94f, stiffness = 460f)
         },
         label = "searchOpen",
     )
@@ -345,6 +374,62 @@ fun SearchOverlayPanel(
 
     var unifiedGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     var quickSongsBackdropView by remember { mutableStateOf<FrameLayout?>(null) }
+
+    // Done button immediate micro-interaction state (button-level press light + swell/stretch/drag)
+    val donePressPhysics = remember { GlassPressPhysics(76.0, DesignTokens.MIN_TOUCH_TARGET_DP.toDouble()) }.apply {
+        this.reduceMotion = reduceMotion
+    }
+    var doneTickerRunning by remember { mutableStateOf(false) }
+    var doneAnimTick by remember { mutableIntStateOf(0) }
+    val doneLightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val doneLightRenderer = remember { CapsulePressHaloRenderer() }
+    var doneLightDownPos by remember { mutableStateOf(Offset.Zero) }
+    var doneLightPos by remember { mutableStateOf(Offset.Zero) }
+    var doneLightDragVec by remember { mutableStateOf(Offset.Zero) }
+    var doneLightDragDist by remember { mutableFloatStateOf(0f) }
+
+    // Search capsule halo/rim-only interaction state (observes without consuming field/clear taps)
+    val searchPressPhysics = remember { GlassPressPhysics(260.0, DesignTokens.MIN_TOUCH_TARGET_DP.toDouble()) }.apply {
+        this.reduceMotion = reduceMotion
+    }
+    var searchTickerRunning by remember { mutableStateOf(false) }
+    var searchAnimTick by remember { mutableIntStateOf(0) }
+    val searchHaloProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val searchHaloRenderer = remember { CapsulePressHaloRenderer() }
+    var searchLightDownPos by remember { mutableStateOf(Offset.Zero) }
+    var searchLightPos by remember { mutableStateOf(Offset.Zero) }
+    var searchLightDragVec by remember { mutableStateOf(Offset.Zero) }
+    var searchLightDragDist by remember { mutableFloatStateOf(0f) }
+
+    val anyPressTicker = doneTickerRunning || searchTickerRunning
+
+    LaunchedEffect(doneTickerRunning) {
+        if (!doneTickerRunning) return@LaunchedEffect
+        var lastNs = 0L
+        while (doneTickerRunning) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                lastNs = ns
+                val active = donePressPhysics.tick(dt)
+                doneAnimTick++
+                if (!active) doneTickerRunning = false
+            }
+        }
+    }
+
+    LaunchedEffect(searchTickerRunning) {
+        if (!searchTickerRunning) return@LaunchedEffect
+        var lastNs = 0L
+        while (searchTickerRunning) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                lastNs = ns
+                val active = searchPressPhysics.tick(dt)
+                searchAnimTick++
+                if (!active) searchTickerRunning = false
+            }
+        }
+    }
 
     DisposableEffect(isMergeActive) {
         SearchMorphAnchor.morphActive = isMergeActive
@@ -358,8 +443,8 @@ fun SearchOverlayPanel(
             }
         }
     }
-    DisposableEffect(backdrop, isTransitioning, isListScrolling) {
-        val endMotion = if (isTransitioning || isListScrolling) {
+    DisposableEffect(backdrop, isTransitioning, isListScrolling, anyPressTicker) {
+        val endMotion = if (isTransitioning || isListScrolling || anyPressTicker) {
             backdrop?.beginAnimationMotion()
         } else {
             null
@@ -416,32 +501,32 @@ fun SearchOverlayPanel(
         SongListOverScrollState(overscrollScope, densityPx)
     }
 
-    var morphOriginX by remember { mutableStateOf(0f) }
-    var morphOriginY by remember { mutableStateOf(0f) }
+    var morphOriginX by remember { mutableFloatStateOf(0f) }
+    var morphOriginY by remember { mutableFloatStateOf(0f) }
     var capsuleWindowRect by remember { mutableStateOf<Rect?>(null) }
     var doneWindowRect by remember { mutableStateOf<Rect?>(null) }
-    var headerHeightPx by remember { mutableStateOf(0) }
+    var headerHeightPx by remember { mutableIntStateOf(0) }
 
     val tClamped = openProgress.coerceIn(0f, 1f)
 
-    // Strict phase separation so Home and Quick Songs are NEVER semi-transparent over each other:
-    //   0.00..0.42: Home fades out behind opaque bg scrim while glass buttons merge into capsules.
-    //   0.42..0.88: Scrim is 100% opaque; Quick Songs rises/settles cleanly beneath the glass console.
+    // Strict non-overlapping phase separation so Home and Quick Songs NEVER ghost over each other:
+    //   0.00..0.38: Home fades out behind opaque bg scrim while glass stretches & bridges.
+    //   0.38..0.84: Scrim is 100% opaque; Quick Songs rises/settles cleanly beneath the glass console.
     //   Close (1->0) plays the exact reverse: Quick Songs retracts/hides before Home reveals.
     val scrimAlpha = if (reduceMotion) {
         if (visible) 1f else 0f
     } else {
-        morphSmoothstep(0f, 0.42f, tClamped)
+        morphSmoothstep(0f, 0.38f, tClamped)
     }
     val resultsAlpha = if (reduceMotion) {
         if (visible) 1f else 0f
     } else {
-        morphSmoothstep(0.42f, 0.88f, tClamped)
+        morphSmoothstep(0.38f, 0.84f, tClamped)
     }
     val resultsSettle = if (reduceMotion) {
         if (visible) 1f else 0f
     } else {
-        morphSmoothstep(0.38f, 1f, tClamped)
+        morphSmoothstep(0.32f, 1f, tClamped)
     }
 
     val capsuleTextAlpha = if (useLiquidMerge) {
@@ -450,14 +535,19 @@ fun SearchOverlayPanel(
         scrimAlpha
     }
     val menuIconAlpha = if (useLiquidMerge) {
-        1f - morphSmoothstep(0.04f, 0.36f, tClamped)
+        1f - morphSmoothstep(0.06f, 0.42f, tClamped)
     } else {
         0f
     }
     val doneTextAlpha = if (useLiquidMerge) {
-        morphSmoothstep(0.44f, 0.88f, tClamped)
+        morphSmoothstep(0.42f, 0.88f, tClamped)
     } else {
         scrimAlpha
+    }
+    val morphMidPulse = if (useLiquidMerge) {
+        sin(tClamped * PI.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
     }
 
     val capWin = capsuleWindowRect
@@ -482,8 +572,8 @@ fun SearchOverlayPanel(
     val hasMenuMorph = menuBtnLocal != null && doneLocal != null
     val hasRestRects = capLocal != null && doneLocal != null
 
-    DisposableEffect(isMergeActive, hasSearchMorph) {
-        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph
+    DisposableEffect(isMergeActive, hasSearchMorph, hasMenuMorph) {
+        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph && hasMenuMorph
         onDispose {}
     }
 
@@ -517,14 +607,30 @@ fun SearchOverlayPanel(
     val latestOnToggleFavorite by rememberUpdatedState(onToggleFavorite)
     val latestOnOpenSongMore by rememberUpdatedState(onOpenSongMore)
 
-    val useQuickSongsAsBackdrop = scrimAlpha >= 0.995f && quickSongsBackdropView != null
+    val useQuickSongsAsBackdrop = scrimAlpha >= 0.99f && quickSongsBackdropView != null
     val effectiveGlassBackdrop = if (useQuickSongsAsBackdrop) {
         quickSongsBackdropView
     } else {
         backdropSource ?: quickSongsBackdropView
     }
     val isForeground = backdrop?.isForeground ?: true
-    val isDynamicGlass = isMergeActive || isListScrolling || (backdrop?.isDynamicActive ?: false)
+    val isDynamicGlass = isMergeActive || isListScrolling || anyPressTicker || (backdrop?.isDynamicActive ?: false)
+
+    // Read animated press ticks so Layer 3 QWEA0 shapes update live on every press/drag frame
+    @Suppress("UNUSED_VARIABLE")
+    val doneTickRead = doneAnimTick
+    @Suppress("UNUSED_VARIABLE")
+    val searchTickRead = searchAnimTick
+
+    val doneSX = donePressPhysics.scaleX
+    val doneSY = donePressPhysics.scaleY
+    val doneDriftXPx = donePressPhysics.driftXDp * densityPx
+    val doneDriftYPx = donePressPhysics.driftYDp * densityPx
+
+    val capSX = 1f + (searchPressPhysics.scaleX - 1f) * 0.40f
+    val capSY = 1f + (searchPressPhysics.scaleY - 1f) * 0.65f
+    val capDriftXPx = searchPressPhysics.driftXDp * densityPx * 0.65f
+    val capDriftYPx = searchPressPhysics.driftYDp * densityPx * 0.70f
 
     Box(
         modifier = Modifier
@@ -549,7 +655,7 @@ fun SearchOverlayPanel(
 
         // Layer 2: full-screen live sibling backing (opaque bg + Quick Songs LazyColumn) that
         // scrolls directly underneath the floating glass console so QWEA0 refracts & blurs real
-        // song artwork and rows instead of a blank opaque header band.
+        // song artwork and rows with no separate white header sheet.
         AndroidView(
             factory = { ctx ->
                 FrameLayout(ctx).apply {
@@ -730,8 +836,8 @@ fun SearchOverlayPanel(
         )
 
         // Layer 3: ONE unified QWEA0 Liquid Merge glass surface owning BOTH shapes at all times
-        // (opening, at rest, and closing) so there is zero crossfade, zero rest/morph seam, and
-        // identical material on both the Search capsule and the Done button.
+        // (opening, at rest with live press deformation, and closing) so there is zero crossfade,
+        // zero rest/morph seam, and identical white frosted matte QWEA0 material on both shapes.
         val maxBottom = maxOf(
             capLocal?.bottom ?: 0f,
             doneLocal?.bottom ?: 0f,
@@ -739,7 +845,7 @@ fun SearchOverlayPanel(
             menuBtnLocal?.bottom ?: 0f,
             with(density) { (DesignTokens.MIN_TOUCH_TARGET_DP.dp + DesignTokens.SPACE_LG_DP.dp).toPx() },
         )
-        val glassSurfaceHeightPx = (maxBottom + 44f * densityPx).coerceAtLeast(136f * densityPx)
+        val glassSurfaceHeightPx = (maxBottom + 48f * densityPx).coerceAtLeast(140f * densityPx)
         val defaultShortSidePx = with(density) { DesignTokens.MIN_TOUCH_TARGET_DP.dp.toPx() }
         val glassShortSidePx = capLocal?.height?.takeIf { it > 1f } ?: defaultShortSidePx
 
@@ -775,17 +881,35 @@ fun SearchOverlayPanel(
                 val glassAlpha = if (useLiquidMerge && hasSearchMorph) 1f else scrimAlpha
                 view.alpha = glassAlpha
 
-                val p = if (useLiquidMerge && hasSearchMorph) openProgress else 1f
+                // Slight vertical plumpness mid-morph (Video 3 elastic liquid droplet feel)
+                val midPlumpPx = morphMidPulse * 1.6f * densityPx
 
-                // Primary shape: Search button circle -> Search capsule.
+                // Primary shape: Search button circle -> Search capsule (+ live press swell/drift)
                 when {
                     useLiquidMerge && hasSearchMorph -> {
                         val b = searchBtnLocal!!
                         val c = capLocal!!
-                        val rawLeft = morphLerp(b.left, c.left, p)
-                        val rawRight = morphLerp(b.right, c.right, p)
-                        val rawTop = morphLerp(b.top, c.top, p)
-                        val rawBottom = morphLerp(b.bottom, c.bottom, p)
+                        // Left edge reaches smoothly outward while right edge lingers briefly near
+                        // the Menu/Done body so both shapes form one molten body before separating.
+                        val leftP = morphLerp(openProgress, morphSmoothstep(0f, 0.78f, tClamped), 0.38f)
+                        val rightP = morphSmoothstep(0.14f, 0.90f, tClamped)
+                        val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
+
+                        var rawLeft = morphLerp(b.left, c.left, leftP)
+                        var rawRight = morphLerp(b.right, c.right, rightP)
+                        var rawTop = morphLerp(b.top, c.top, vertP) - midPlumpPx
+                        var rawBottom = morphLerp(b.bottom, c.bottom, vertP) + midPlumpPx
+
+                        // Apply Search capsule press/drag deformation smoothly around its center
+                        val cx = (rawLeft + rawRight) * 0.5f + capDriftXPx
+                        val cy = (rawTop + rawBottom) * 0.5f + capDriftYPx
+                        val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * capSX
+                        val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * capSY
+                        rawLeft = cx - hw
+                        rawRight = cx + hw
+                        rawTop = cy - hh
+                        rawBottom = cy + hh
+
                         val left = rawLeft.coerceAtMost(rawRight - 2f)
                         val right = rawRight.coerceAtLeast(left + 2f)
                         val top = rawTop.coerceAtMost(rawBottom - 2f)
@@ -794,9 +918,13 @@ fun SearchOverlayPanel(
                         view.setPrimaryShape(RectF(left, top, right, bottom), corner)
                     }
                     capLocal != null -> {
-                        val corner = minOf(capLocal.width, capLocal.height) / 2f
+                        val cx = (capLocal.left + capLocal.right) * 0.5f + capDriftXPx
+                        val cy = (capLocal.top + capLocal.bottom) * 0.5f + capDriftYPx
+                        val hw = (capLocal.width * 0.5f).coerceAtLeast(1f) * capSX
+                        val hh = (capLocal.height * 0.5f).coerceAtLeast(1f) * capSY
+                        val corner = minOf(hw, hh)
                         view.setPrimaryShape(
-                            RectF(capLocal.left, capLocal.top, capLocal.right, capLocal.bottom),
+                            RectF(cx - hw, cy - hh, cx + hw, cy + hh),
                             corner,
                         )
                     }
@@ -805,22 +933,40 @@ fun SearchOverlayPanel(
                     }
                 }
 
-                // Secondary shape: Menu/Hamburger circle -> Done glass capsule.
+                // Secondary shape: Menu/Hamburger circle -> Done glass capsule (+ live press swell/drift)
                 when {
                     useLiquidMerge && hasMenuMorph -> {
                         val m = menuBtnLocal!!
                         val d = doneLocal!!
-                        val rawLeft = morphLerp(m.left, d.left, p)
-                        val rawRight = morphLerp(m.right, d.right, p)
-                        val rawTop = morphLerp(m.top, d.top, p)
-                        val rawBottom = morphLerp(m.bottom, d.bottom, p)
+                        val doneLeftP = morphSmoothstep(0.16f, 0.92f, tClamped)
+                        val doneRightP = morphSmoothstep(0f, 0.85f, tClamped)
+                        val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
+
+                        var rawLeft = morphLerp(m.left, d.left, doneLeftP)
+                        var rawRight = morphLerp(m.right, d.right, doneRightP)
+                        var rawTop = morphLerp(m.top, d.top, vertP) - midPlumpPx * 0.8f
+                        var rawBottom = morphLerp(m.bottom, d.bottom, vertP) + midPlumpPx * 0.8f
+
+                        // Apply Done button immediate press/drag deformation around its center
+                        val cx = (rawLeft + rawRight) * 0.5f + doneDriftXPx
+                        val cy = (rawTop + rawBottom) * 0.5f + doneDriftYPx
+                        val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * doneSX
+                        val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * doneSY
+                        rawLeft = cx - hw
+                        rawRight = cx + hw
+                        rawTop = cy - hh
+                        rawBottom = cy + hh
+
                         val left = rawLeft.coerceAtMost(rawRight - 2f)
                         val right = rawRight.coerceAtLeast(left + 2f)
                         val top = rawTop.coerceAtMost(rawBottom - 2f)
                         val bottom = rawBottom.coerceAtLeast(top + 2f)
                         val corner = minOf(right - left, bottom - top) / 2f
-                        val smoothingPx = if (hasSearchMorph && tClamped > 0.004f && tClamped < 0.996f) {
-                            (sin(tClamped * PI.toFloat()) * 24f * densityPx).coerceIn(0f, 180f)
+
+                        // Strong viscous metaball bridge peaking mid-morph, zero at both rest ends
+                        val bridgePeak = sin((tClamped / 0.88f).coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f)
+                        val smoothingPx = if (hasSearchMorph && tClamped > 0.004f && tClamped < 0.90f) {
+                            (bridgePeak * (0.65f + 0.35f * bridgePeak) * 36f * densityPx).coerceIn(0f, 180f)
                         } else {
                             0f
                         }
@@ -831,9 +977,13 @@ fun SearchOverlayPanel(
                         )
                     }
                     doneLocal != null -> {
-                        val corner = minOf(doneLocal.width, doneLocal.height) / 2f
+                        val cx = (doneLocal.left + doneLocal.right) * 0.5f + doneDriftXPx
+                        val cy = (doneLocal.top + doneLocal.bottom) * 0.5f + doneDriftYPx
+                        val hw = (doneLocal.width * 0.5f).coerceAtLeast(1f) * doneSX
+                        val hh = (doneLocal.height * 0.5f).coerceAtLeast(1f) * doneSY
+                        val corner = minOf(hw, hh)
                         view.setSecondaryShape(
-                            rect = RectF(doneLocal.left, doneLocal.top, doneLocal.right, doneLocal.bottom),
+                            rect = RectF(cx - hw, cy - hh, cx + hw, cy + hh),
                             cornerRadiusPx = corner,
                             smoothing = 0f,
                         )
@@ -855,8 +1005,8 @@ fun SearchOverlayPanel(
                 .height(with(density) { glassSurfaceHeightPx.toDp() }),
         )
 
-        // Layer 4: interactive header row measured at exact resting bounds (unscaled so anchors
-        // match frame 0). All visible glass material comes exclusively from Layer 3 underneath.
+        // Layer 4: interactive header row measured at exact resting bounds (unscaled so morph
+        // anchors match frame 0). All visible frosted matte glass comes exclusively from Layer 3.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -870,20 +1020,132 @@ fun SearchOverlayPanel(
                     .fillMaxWidth()
                     .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
             ) {
-                // Search capsule hit area + gliding icon + input field
+                // Search capsule: halo/rim-only glow (less light than buttons) + icon dissolve on drag/morph
+                val searchHaloValue = searchHaloProgress.value.coerceIn(0f, 1f)
+                val searchDissolve = computeDissolveMetrics(
+                    dragVec = searchLightDragVec,
+                    dragDistancePx = searchLightDragDist,
+                    referenceRadiusPx = (capLocal?.height ?: defaultShortSidePx) * 0.5f,
+                    pressProgress = searchHaloValue,
+                    densityPx = densityPx,
+                    extraMorphDissolve = morphMidPulse * 0.65f,
+                )
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
                         .onGloballyPositioned { coords ->
                             capsuleWindowRect = coords.boundsInWindow()
+                            val d = density.density
+                            searchPressPhysics.setSize(
+                                (coords.size.width / d).toDouble(),
+                                (coords.size.height / d).toDouble(),
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            // Observe on Initial pass without consuming so BasicTextField focus & Clear button work unchanged
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial,
+                                )
+                                if (!currentVisible) return@awaitEachGesture
+                                val d = density.density
+                                searchPressPhysics.pointerDown(
+                                    down.position.x.toDouble() / d,
+                                    down.position.y.toDouble() / d,
+                                )
+                                searchTickerRunning = true
+                                searchLightDownPos = down.position
+                                searchLightPos = down.position
+                                searchLightDragVec = Offset.Zero
+                                searchLightDragDist = 0f
+                                interactionScope.launch {
+                                    if (currentReduceMotion) searchHaloProgress.snapTo(1f)
+                                    else searchHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                }
+                                while (true) {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        searchPressPhysics.pointerUp()
+                                        interactionScope.launch {
+                                            if (currentReduceMotion) searchHaloProgress.snapTo(0f)
+                                            else searchHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                        }
+                                        break
+                                    } else {
+                                        searchPressPhysics.pointerMove(
+                                            change.position.x.toDouble() / d,
+                                            change.position.y.toDouble() / d,
+                                        )
+                                        searchLightPos = change.position
+                                        searchLightDragVec = change.position - searchLightDownPos
+                                        searchLightDragDist = hypot(searchLightDragVec.x, searchLightDragVec.y)
+                                    }
+                                }
+                            }
                         },
                 ) {
+                    // Subtle elevation shadow matching floating QWEA0 capsule (no white background fill)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                alpha = if (useLiquidMerge && hasSearchMorph) morphSmoothstep(0.18f, 0.72f, tClamped) else scrimAlpha
+                                scaleX = capSX
+                                scaleY = capSY
+                                translationX = capDriftXPx
+                                translationY = capDriftYPx
+                            }
+                            .shadow(
+                                elevation = (8f + 3f * searchHaloValue).dp,
+                                shape = CircleShape,
+                                clip = false,
+                                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.11f),
+                                spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.16f),
+                            ),
+                    )
+
+                    // Capsule halo/rim-only overlay (less light than buttons; NO body wash)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                scaleX = capSX
+                                scaleY = capSY
+                                translationX = capDriftXPx
+                                translationY = capDriftYPx
+                                shape = CircleShape
+                                clip = true
+                            }
+                            .drawBehind {
+                                val p = searchHaloProgress.value.coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    searchHaloRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.minDimension * 0.5f,
+                                        position = searchLightPos,
+                                        dragDistancePx = searchLightDragDist,
+                                        isDark = isDark,
+                                        progress = p,
+                                        haloOnly = true,
+                                        densityPx = densityPx,
+                                    )
+                                }
+                            },
+                    )
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                            .graphicsLayer {
+                                translationX = capDriftXPx
+                                translationY = capDriftYPx
+                            }
                             .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
                     ) {
                         val iconGlideX = if (useLiquidMerge && hasSearchMorph) {
@@ -900,18 +1162,61 @@ fun SearchOverlayPanel(
                         } else {
                             0f
                         }
-                        Image(
-                            imageVector = AppIcons.Search,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(iconInk),
+                        val baseSearchIconAlpha = if (useLiquidMerge && hasSearchMorph) 1f else scrimAlpha
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(18.dp)
                                 .graphicsLayer {
                                     translationX = iconGlideX
                                     translationY = iconGlideY
-                                    alpha = if (useLiquidMerge && hasSearchMorph) 1f else scrimAlpha
                                 },
-                        )
+                        ) {
+                            if (searchDissolve.echoAlpha > 0.01f && baseSearchIconAlpha > 0.01f) {
+                                Image(
+                                    imageVector = AppIcons.Search,
+                                    contentDescription = null,
+                                    colorFilter = ColorFilter.tint(iconInk),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer {
+                                            scaleX = searchDissolve.echoScaleX
+                                            scaleY = searchDissolve.echoScaleY
+                                            alpha = searchDissolve.echoAlpha * baseSearchIconAlpha
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                                (searchDissolve.blurXPx > 0.25f || searchDissolve.blurYPx > 0.25f)
+                                            ) {
+                                                renderEffect = BlurEffect(
+                                                    radiusX = searchDissolve.blurXPx.coerceAtLeast(0.25f) * 1.45f,
+                                                    radiusY = searchDissolve.blurYPx.coerceAtLeast(0.25f) * 1.45f,
+                                                    edgeTreatment = TileMode.Decal,
+                                                )
+                                            }
+                                        },
+                                )
+                            }
+                            Image(
+                                imageVector = AppIcons.Search,
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(iconInk),
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer {
+                                        scaleX = searchDissolve.primaryScaleX
+                                        scaleY = searchDissolve.primaryScaleY
+                                        alpha = searchDissolve.primaryAlpha * baseSearchIconAlpha
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                            (searchDissolve.blurXPx > 0.25f || searchDissolve.blurYPx > 0.25f)
+                                        ) {
+                                            renderEffect = BlurEffect(
+                                                radiusX = searchDissolve.blurXPx.coerceAtLeast(0.25f),
+                                                radiusY = searchDissolve.blurYPx.coerceAtLeast(0.25f),
+                                                edgeTreatment = TileMode.Decal,
+                                            )
+                                        }
+                                    },
+                            )
+                        }
                         Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
                         BasicTextField(
                             state = queryState,
@@ -961,8 +1266,35 @@ fun SearchOverlayPanel(
 
                 Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
 
-                // Done glass button (no separate opaque pill — its glass background is the
-                // secondary shape of the unified QWEA0 surface in Layer 3).
+                // Done glass capsule button: immediate micro-interaction (press light, swell,
+                // stretch, drag, label dissolve & spread) identical to other glass buttons.
+                val doneLightValue = doneLightProgress.value.coerceIn(0f, 1f)
+                val doneRefRadiusPx = (doneLocal?.height ?: defaultShortSidePx) * 0.5f
+                val doneLabelDissolve = computeDissolveMetrics(
+                    dragVec = doneLightDragVec,
+                    dragDistancePx = doneLightDragDist,
+                    referenceRadiusPx = doneRefRadiusPx,
+                    pressProgress = doneLightValue,
+                    densityPx = densityPx,
+                    extraMorphDissolve = if (useLiquidMerge) {
+                        (1f - morphSmoothstep(0.42f, 0.92f, tClamped)) * 0.95f
+                    } else {
+                        0f
+                    },
+                )
+                val menuMorphDissolve = computeDissolveMetrics(
+                    dragVec = Offset(1f, 0f),
+                    dragDistancePx = 0f,
+                    referenceRadiusPx = doneRefRadiusPx,
+                    pressProgress = 0f,
+                    densityPx = densityPx,
+                    extraMorphDissolve = if (useLiquidMerge) {
+                        morphSmoothstep(0.04f, 0.42f, tClamped) * 0.95f
+                    } else {
+                        0f
+                    },
+                )
+
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -972,64 +1304,264 @@ fun SearchOverlayPanel(
                         )
                         .onGloballyPositioned { coords ->
                             doneWindowRect = coords.boundsInWindow()
+                            val d = density.density
+                            donePressPhysics.setSize(
+                                (coords.size.width / d).toDouble(),
+                                (coords.size.height / d).toDouble(),
+                            )
                         }
-                        .clip(CircleShape)
                         .semantics {
                             role = Role.Button
                             contentDescription = "Done"
+                            if (currentVisible) {
+                                onClick(label = "Done") {
+                                    currentOnDismiss()
+                                    true
+                                }
+                            }
                         }
-                        .clickable(enabled = visible, onClick = onDismiss)
-                        .padding(horizontal = 18.dp),
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (!currentVisible) return@awaitEachGesture
+                                val d = density.density
+                                donePressPhysics.pointerDown(
+                                    down.position.x.toDouble() / d,
+                                    down.position.y.toDouble() / d,
+                                )
+                                doneTickerRunning = true
+                                doneLightDownPos = down.position
+                                doneLightPos = down.position
+                                doneLightDragVec = Offset.Zero
+                                doneLightDragDist = 0f
+                                interactionScope.launch {
+                                    if (currentReduceMotion) doneLightProgress.snapTo(1f)
+                                    else doneLightProgress.animateTo(1f, SEARCH_PRESS_LIGHT_IN_SPRING)
+                                }
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        donePressPhysics.pointerUp()
+                                        interactionScope.launch {
+                                            if (currentReduceMotion) doneLightProgress.snapTo(0f)
+                                            else doneLightProgress.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
+                                        }
+                                        val hit = change != null &&
+                                            change.position.x in -16f..(size.width + 16f) &&
+                                            change.position.y in -16f..(size.height + 16f)
+                                        if (hit && change.changedToUp() && currentVisible) {
+                                            currentOnDismiss()
+                                        }
+                                        break
+                                    } else {
+                                        donePressPhysics.pointerMove(
+                                            change.position.x.toDouble() / d,
+                                            change.position.y.toDouble() / d,
+                                        )
+                                        doneLightPos = change.position
+                                        doneLightDragVec = change.position - doneLightDownPos
+                                        doneLightDragDist = hypot(doneLightDragVec.x, doneLightDragVec.y)
+                                    }
+                                }
+                            }
+                        },
                 ) {
-                    val menuGlideX = if (useLiquidMerge && hasMenuMorph) {
-                        val startCx = (menuBtnLocal!!.left + menuBtnLocal.right) / 2f
-                        val endCx = (doneLocal!!.left + doneLocal.right) / 2f
-                        (startCx - endCx) * (1f - openProgress)
-                    } else {
-                        0f
-                    }
-                    val menuGlideY = if (useLiquidMerge && hasMenuMorph) {
-                        val startCy = (menuBtnLocal!!.top + menuBtnLocal.bottom) / 2f
-                        val endCy = (doneLocal!!.top + doneLocal.bottom) / 2f
-                        (startCy - endCy) * (1f - openProgress)
-                    } else {
-                        0f
-                    }
+                    // Elevation shadow matching LiquidumGlassButton (lifts immediately on press)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                alpha = if (useLiquidMerge && hasMenuMorph) morphSmoothstep(0.18f, 0.72f, tClamped) else scrimAlpha
+                                scaleX = doneSX
+                                scaleY = doneSY
+                                translationX = doneDriftXPx
+                                translationY = doneDriftYPx
+                            }
+                            .shadow(
+                                elevation = (10f + 4.5f * doneLightValue).dp,
+                                shape = CircleShape,
+                                clip = false,
+                                ambientColor = Color.Black.copy(
+                                    alpha = if (isDark) 0.28f + 0.10f * doneLightValue else 0.14f + 0.06f * doneLightValue,
+                                ),
+                                spotColor = Color.Black.copy(
+                                    alpha = if (isDark) 0.36f + 0.12f * doneLightValue else 0.20f + 0.08f * doneLightValue,
+                                ),
+                            ),
+                    )
 
-                    if (menuIconAlpha > 0.01f) {
-                        Image(
-                            imageVector = AppIcons.Menu,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(iconInk),
-                            modifier = Modifier
-                                .size(22.dp)
-                                .graphicsLayer {
-                                    val s = 0.72f + 0.28f * menuIconAlpha
+                    // Button-level press light (inset 3px rim highlight + inset 6px glow + soft sheen, NO white dot)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                scaleX = doneSX
+                                scaleY = doneSY
+                                translationX = doneDriftXPx
+                                translationY = doneDriftYPx
+                                shape = CircleShape
+                                clip = true
+                            }
+                            .drawBehind {
+                                val p = doneLightProgress.value.coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    doneLightRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.minDimension * 0.5f,
+                                        position = doneLightPos,
+                                        dragDistancePx = doneLightDragDist,
+                                        isDark = isDark,
+                                        progress = p,
+                                        haloOnly = false,
+                                        densityPx = densityPx,
+                                    )
+                                }
+                            },
+                    )
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val labelSwellX = (1f + 0.14f * (doneSX - 1f)).coerceIn(0.95f, 1.18f)
+                                val labelSwellY = (1f + 0.14f * (doneSY - 1f)).coerceIn(0.95f, 1.18f)
+                                scaleX = labelSwellX
+                                scaleY = labelSwellY
+                                translationX = doneDriftXPx
+                                translationY = doneDriftYPx
+                            }
+                            .padding(horizontal = 18.dp),
+                    ) {
+                        val menuGlideX = if (useLiquidMerge && hasMenuMorph) {
+                            val startCx = (menuBtnLocal!!.left + menuBtnLocal.right) / 2f
+                            val endCx = (doneLocal!!.left + doneLocal.right) / 2f
+                            (startCx - endCx) * (1f - openProgress)
+                        } else {
+                            0f
+                        }
+                        val menuGlideY = if (useLiquidMerge && hasMenuMorph) {
+                            val startCy = (menuBtnLocal!!.top + menuBtnLocal.bottom) / 2f
+                            val endCy = (doneLocal!!.top + doneLocal.bottom) / 2f
+                            (startCy - endCy) * (1f - openProgress)
+                        } else {
+                            0f
+                        }
+
+                        if (menuIconAlpha > 0.01f) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.graphicsLayer {
+                                    val s = 0.80f + 0.20f * menuIconAlpha
                                     translationX = menuGlideX
                                     translationY = menuGlideY
                                     scaleX = s
                                     scaleY = s
-                                    alpha = menuIconAlpha
                                 },
-                        )
-                    }
+                            ) {
+                                if (menuMorphDissolve.echoAlpha > 0.01f) {
+                                    Image(
+                                        imageVector = AppIcons.Menu,
+                                        contentDescription = null,
+                                        colorFilter = ColorFilter.tint(iconInk),
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .graphicsLayer {
+                                                scaleX = menuMorphDissolve.echoScaleX
+                                                scaleY = menuMorphDissolve.echoScaleY
+                                                alpha = menuMorphDissolve.echoAlpha * menuIconAlpha
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                                    (menuMorphDissolve.blurXPx > 0.25f || menuMorphDissolve.blurYPx > 0.25f)
+                                                ) {
+                                                    renderEffect = BlurEffect(
+                                                        radiusX = menuMorphDissolve.blurXPx.coerceAtLeast(0.25f) * 1.4f,
+                                                        radiusY = menuMorphDissolve.blurYPx.coerceAtLeast(0.25f) * 1.4f,
+                                                        edgeTreatment = TileMode.Decal,
+                                                    )
+                                                }
+                                            },
+                                    )
+                                }
+                                Image(
+                                    imageVector = AppIcons.Menu,
+                                    contentDescription = null,
+                                    colorFilter = ColorFilter.tint(iconInk),
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .graphicsLayer {
+                                            scaleX = menuMorphDissolve.primaryScaleX
+                                            scaleY = menuMorphDissolve.primaryScaleY
+                                            alpha = menuMorphDissolve.primaryAlpha * menuIconAlpha
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                                (menuMorphDissolve.blurXPx > 0.25f || menuMorphDissolve.blurYPx > 0.25f)
+                                            ) {
+                                                renderEffect = BlurEffect(
+                                                    radiusX = menuMorphDissolve.blurXPx.coerceAtLeast(0.25f),
+                                                    radiusY = menuMorphDissolve.blurYPx.coerceAtLeast(0.25f),
+                                                    edgeTreatment = TileMode.Decal,
+                                                )
+                                            }
+                                        },
+                                )
+                            }
+                        }
 
-                    BasicText(
-                        text = "Done",
-                        maxLines = 1,
-                        style = TextStyle(
-                            fontFamily = font,
-                            color = accent,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        modifier = Modifier.graphicsLayer {
-                            val s = 0.84f + 0.16f * doneTextAlpha
-                            scaleX = s
-                            scaleY = s
-                            alpha = doneTextAlpha
-                        },
-                    )
+                        if (doneTextAlpha > 0.01f) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (doneLabelDissolve.echoAlpha > 0.01f) {
+                                    BasicText(
+                                        text = "Done",
+                                        maxLines = 1,
+                                        style = TextStyle(
+                                            fontFamily = font,
+                                            color = accent,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = doneLabelDissolve.echoScaleX
+                                            scaleY = doneLabelDissolve.echoScaleY
+                                            alpha = doneLabelDissolve.echoAlpha * doneTextAlpha
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                                (doneLabelDissolve.blurXPx > 0.25f || doneLabelDissolve.blurYPx > 0.25f)
+                                            ) {
+                                                renderEffect = BlurEffect(
+                                                    radiusX = doneLabelDissolve.blurXPx.coerceAtLeast(0.25f) * 1.4f,
+                                                    radiusY = doneLabelDissolve.blurYPx.coerceAtLeast(0.25f) * 1.4f,
+                                                    edgeTreatment = TileMode.Decal,
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                                BasicText(
+                                    text = "Done",
+                                    maxLines = 1,
+                                    style = TextStyle(
+                                        fontFamily = font,
+                                        color = accent,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    modifier = Modifier.graphicsLayer {
+                                        val s = 0.88f + 0.12f * doneTextAlpha
+                                        scaleX = s * doneLabelDissolve.primaryScaleX
+                                        scaleY = s * doneLabelDissolve.primaryScaleY
+                                        alpha = doneLabelDissolve.primaryAlpha * doneTextAlpha
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                            (doneLabelDissolve.blurXPx > 0.25f || doneLabelDissolve.blurYPx > 0.25f)
+                                        ) {
+                                            renderEffect = BlurEffect(
+                                                radiusX = doneLabelDissolve.blurXPx.coerceAtLeast(0.25f),
+                                                radiusY = doneLabelDissolve.blurYPx.coerceAtLeast(0.25f),
+                                                edgeTreatment = TileMode.Decal,
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
