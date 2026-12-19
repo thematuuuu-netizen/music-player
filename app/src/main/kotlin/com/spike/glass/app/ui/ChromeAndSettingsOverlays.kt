@@ -74,12 +74,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -106,6 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import com.spike.glass.app.data.Album
 import com.spike.glass.app.data.AppSettingsState
 import com.spike.glass.app.data.Artist
@@ -124,7 +123,6 @@ import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.SEARCH_PRESS_LIGHT_IN_SPRING
 import com.spike.glass.app.glass.SEARCH_PRESS_LIGHT_OUT_SPRING
-import com.spike.glass.app.glass.computeDissolveMetrics
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.design.physics.GlassPressPhysics
@@ -142,8 +140,6 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.launch
@@ -173,6 +169,14 @@ private fun morphSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
     val span = (edge1 - edge0).coerceAtLeast(0.0001f)
     val t = ((x - edge0) / span).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
+}
+
+private fun markGlassViewPassThrough(view: BatterySafeLiquidGlassView) {
+    view.isClickable = false
+    view.isFocusable = false
+    view.isFocusableInTouchMode = false
+    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    view.setOnTouchListener { _, _ -> false }
 }
 
 private fun applyUnifiedSearchGlass(
@@ -205,6 +209,7 @@ private fun applyUnifiedSearchGlass(
         view.appliedConfigKey = key
         view.invalidate()
     }
+    markGlassViewPassThrough(view)
 }
 
 /**
@@ -257,7 +262,7 @@ fun TopRightPersistentChrome(
     val hideMenuForMerge = hideSearchForMerge &&
         SearchMorphAnchor.menuButtonWindowRect != null
 
-    if (!visible && animAlpha <= 0.002f && !hideSearchForMerge) return
+    if (!visible && (animAlpha <= 0.002f || hideSearchForMerge)) return
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.MIN_TOUCH_SPACING_DP.dp),
@@ -385,7 +390,6 @@ fun SearchOverlayPanel(
     val doneLightRenderer = remember { CapsulePressHaloRenderer() }
     var doneLightDownPos by remember { mutableStateOf(Offset.Zero) }
     var doneLightPos by remember { mutableStateOf(Offset.Zero) }
-    var doneLightDragVec by remember { mutableStateOf(Offset.Zero) }
     var doneLightDragDist by remember { mutableFloatStateOf(0f) }
 
     // Search capsule halo/rim-only interaction state (observes without consuming field/clear taps)
@@ -398,7 +402,6 @@ fun SearchOverlayPanel(
     val searchHaloRenderer = remember { CapsulePressHaloRenderer() }
     var searchLightDownPos by remember { mutableStateOf(Offset.Zero) }
     var searchLightPos by remember { mutableStateOf(Offset.Zero) }
-    var searchLightDragVec by remember { mutableStateOf(Offset.Zero) }
     var searchLightDragDist by remember { mutableFloatStateOf(0f) }
 
     val anyPressTicker = doneTickerRunning || searchTickerRunning
@@ -643,6 +646,7 @@ fun SearchOverlayPanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .zIndex(0f)
                 .clickable(
                     interactionSource = searchInteractionSource,
                     indication = null,
@@ -828,6 +832,7 @@ fun SearchOverlayPanel(
             },
             modifier = Modifier
                 .fillMaxSize()
+                .zIndex(1f)
                 .graphicsLayer {
                     alpha = scrimAlpha
                 },
@@ -850,8 +855,7 @@ fun SearchOverlayPanel(
         AndroidView(
             factory = { ctx ->
                 BatterySafeLiquidGlassView(ctx).also { view ->
-                    view.isClickable = false
-                    view.isFocusable = false
+                    markGlassViewPassThrough(view)
                     applyUnifiedSearchGlass(
                         view = view,
                         shortSidePx = glassShortSidePx,
@@ -1004,7 +1008,8 @@ fun SearchOverlayPanel(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(with(density) { glassSurfaceHeightPx.toDp() }),
+                .height(with(density) { glassSurfaceHeightPx.toDp() })
+                .zIndex(2f),
         )
 
         // Layer 4: interactive header row measured at exact resting bounds (unscaled so morph
@@ -1012,6 +1017,7 @@ fun SearchOverlayPanel(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .zIndex(3f)
                 .onSizeChanged { headerHeightPx = it.height }
                 .statusBarsPadding()
                 .padding(top = DesignTokens.SPACE_SM_DP.dp),
@@ -1022,16 +1028,8 @@ fun SearchOverlayPanel(
                     .fillMaxWidth()
                     .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
             ) {
-                // Search capsule: halo/rim-only glow (less light than buttons) + icon dissolve on drag/morph
+                // Search capsule: halo/rim-only glow (less light than buttons); icon stays sharp always
                 val searchHaloValue = searchHaloProgress.value.coerceIn(0f, 1f)
-                val searchDissolve = computeDissolveMetrics(
-                    dragVec = searchLightDragVec,
-                    dragDistancePx = searchLightDragDist,
-                    referenceRadiusPx = (capLocal?.height ?: defaultShortSidePx) * 0.5f,
-                    pressProgress = searchHaloValue,
-                    densityPx = densityPx,
-                    extraMorphDissolve = morphMidPulse * 0.65f,
-                )
 
                 Box(
                     modifier = Modifier
@@ -1061,7 +1059,6 @@ fun SearchOverlayPanel(
                                 searchTickerRunning = true
                                 searchLightDownPos = down.position
                                 searchLightPos = down.position
-                                searchLightDragVec = Offset.Zero
                                 searchLightDragDist = 0f
                                 interactionScope.launch {
                                     if (currentReduceMotion) searchHaloProgress.snapTo(1f)
@@ -1078,7 +1075,6 @@ fun SearchOverlayPanel(
                                                 else searchHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
                                             } finally {
                                                 if (searchHaloProgress.value <= 0.002f) {
-                                                    searchLightDragVec = Offset.Zero
                                                     searchLightDragDist = 0f
                                                 }
                                             }
@@ -1090,8 +1086,10 @@ fun SearchOverlayPanel(
                                             change.position.y.toDouble() / d,
                                         )
                                         searchLightPos = change.position
-                                        searchLightDragVec = change.position - searchLightDownPos
-                                        searchLightDragDist = hypot(searchLightDragVec.x, searchLightDragVec.y)
+                                        searchLightDragDist = hypot(
+                                            change.position.x - searchLightDownPos.x,
+                                            change.position.y - searchLightDownPos.y,
+                                        )
                                     }
                                 }
                             }
@@ -1172,64 +1170,18 @@ fun SearchOverlayPanel(
                             0f
                         }
                         val baseSearchIconAlpha = if (useLiquidMerge && hasSearchMorph) 1f else scrimAlpha
-                        Box(
-                            contentAlignment = Alignment.Center,
+                        Image(
+                            imageVector = AppIcons.Search,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(iconInk),
                             modifier = Modifier
                                 .size(18.dp)
                                 .graphicsLayer {
                                     translationX = iconGlideX
                                     translationY = iconGlideY
+                                    alpha = baseSearchIconAlpha
                                 },
-                        ) {
-                            if (searchDissolve.echoAlpha > 0.01f && baseSearchIconAlpha > 0.01f) {
-                                Image(
-                                    imageVector = AppIcons.Search,
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(iconInk),
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .graphicsLayer {
-                                            scaleX = searchDissolve.echoScaleX
-                                            scaleY = searchDissolve.echoScaleY
-                                            alpha = searchDissolve.echoAlpha * baseSearchIconAlpha
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                renderEffect = if (searchDissolve.blurXPx > 0.25f || searchDissolve.blurYPx > 0.25f) {
-                                                    BlurEffect(
-                                                        radiusX = searchDissolve.blurXPx.coerceAtLeast(0.25f) * 1.45f,
-                                                        radiusY = searchDissolve.blurYPx.coerceAtLeast(0.25f) * 1.45f,
-                                                        edgeTreatment = TileMode.Decal,
-                                                    )
-                                                } else {
-                                                    null
-                                                }
-                                            }
-                                        },
-                                )
-                            }
-                            Image(
-                                imageVector = AppIcons.Search,
-                                contentDescription = null,
-                                colorFilter = ColorFilter.tint(iconInk),
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .graphicsLayer {
-                                        scaleX = searchDissolve.primaryScaleX
-                                        scaleY = searchDissolve.primaryScaleY
-                                        alpha = searchDissolve.primaryAlpha * baseSearchIconAlpha
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            renderEffect = if (searchDissolve.blurXPx > 0.25f || searchDissolve.blurYPx > 0.25f) {
-                                                BlurEffect(
-                                                    radiusX = searchDissolve.blurXPx.coerceAtLeast(0.25f),
-                                                    radiusY = searchDissolve.blurYPx.coerceAtLeast(0.25f),
-                                                    edgeTreatment = TileMode.Decal,
-                                                )
-                                            } else {
-                                                null
-                                            }
-                                        }
-                                    },
-                            )
-                        }
+                        )
                         Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
                         BasicTextField(
                             state = queryState,
@@ -1280,33 +1232,8 @@ fun SearchOverlayPanel(
                 Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
 
                 // Done glass capsule button: immediate micro-interaction (press light, swell,
-                // stretch, drag, label dissolve & spread) identical to other glass buttons.
+                // stretch, drag); icon & label remain sharp always.
                 val doneLightValue = doneLightProgress.value.coerceIn(0f, 1f)
-                val doneRefRadiusPx = (doneLocal?.height ?: defaultShortSidePx) * 0.5f
-                val doneLabelDissolve = computeDissolveMetrics(
-                    dragVec = doneLightDragVec,
-                    dragDistancePx = doneLightDragDist,
-                    referenceRadiusPx = doneRefRadiusPx,
-                    pressProgress = doneLightValue,
-                    densityPx = densityPx,
-                    extraMorphDissolve = if (useLiquidMerge) {
-                        (1f - morphSmoothstep(0.42f, 0.92f, tClamped)) * 0.95f
-                    } else {
-                        0f
-                    },
-                )
-                val menuMorphDissolve = computeDissolveMetrics(
-                    dragVec = Offset(1f, 0f),
-                    dragDistancePx = 0f,
-                    referenceRadiusPx = doneRefRadiusPx,
-                    pressProgress = 0f,
-                    densityPx = densityPx,
-                    extraMorphDissolve = if (useLiquidMerge) {
-                        morphSmoothstep(0.04f, 0.42f, tClamped) * 0.95f
-                    } else {
-                        0f
-                    },
-                )
 
                 Box(
                     contentAlignment = Alignment.Center,
@@ -1347,7 +1274,6 @@ fun SearchOverlayPanel(
                                 doneTickerRunning = true
                                 doneLightDownPos = down.position
                                 doneLightPos = down.position
-                                doneLightDragVec = Offset.Zero
                                 doneLightDragDist = 0f
                                 interactionScope.launch {
                                     if (currentReduceMotion) doneLightProgress.snapTo(1f)
@@ -1365,7 +1291,6 @@ fun SearchOverlayPanel(
                                                 else doneLightProgress.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
                                             } finally {
                                                 if (doneLightProgress.value <= 0.002f) {
-                                                    doneLightDragVec = Offset.Zero
                                                     doneLightDragDist = 0f
                                                 }
                                             }
@@ -1384,8 +1309,10 @@ fun SearchOverlayPanel(
                                             change.position.y.toDouble() / d,
                                         )
                                         doneLightPos = change.position
-                                        doneLightDragVec = change.position - doneLightDownPos
-                                        doneLightDragDist = hypot(doneLightDragVec.x, doneLightDragVec.y)
+                                        doneLightDragDist = hypot(
+                                            change.position.x - doneLightDownPos.x,
+                                            change.position.y - doneLightDownPos.y,
+                                        )
                                     }
                                 }
                             }
@@ -1473,125 +1400,40 @@ fun SearchOverlayPanel(
                         }
 
                         if (menuIconAlpha > 0.01f) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.graphicsLayer {
-                                    val s = 0.80f + 0.20f * menuIconAlpha
-                                    translationX = menuGlideX
-                                    translationY = menuGlideY
-                                    scaleX = s
-                                    scaleY = s
-                                },
-                            ) {
-                                if (menuMorphDissolve.echoAlpha > 0.01f) {
-                                    Image(
-                                        imageVector = AppIcons.Menu,
-                                        contentDescription = null,
-                                        colorFilter = ColorFilter.tint(iconInk),
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .graphicsLayer {
-                                                scaleX = menuMorphDissolve.echoScaleX
-                                                scaleY = menuMorphDissolve.echoScaleY
-                                                alpha = menuMorphDissolve.echoAlpha * menuIconAlpha
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                    renderEffect = if (menuMorphDissolve.blurXPx > 0.25f || menuMorphDissolve.blurYPx > 0.25f) {
-                                                        BlurEffect(
-                                                            radiusX = menuMorphDissolve.blurXPx.coerceAtLeast(0.25f) * 1.4f,
-                                                            radiusY = menuMorphDissolve.blurYPx.coerceAtLeast(0.25f) * 1.4f,
-                                                            edgeTreatment = TileMode.Decal,
-                                                        )
-                                                    } else {
-                                                        null
-                                                    }
-                                                }
-                                            },
-                                    )
-                                }
-                                Image(
-                                    imageVector = AppIcons.Menu,
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(iconInk),
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .graphicsLayer {
-                                            scaleX = menuMorphDissolve.primaryScaleX
-                                            scaleY = menuMorphDissolve.primaryScaleY
-                                            alpha = menuMorphDissolve.primaryAlpha * menuIconAlpha
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                renderEffect = if (menuMorphDissolve.blurXPx > 0.25f || menuMorphDissolve.blurYPx > 0.25f) {
-                                                    BlurEffect(
-                                                        radiusX = menuMorphDissolve.blurXPx.coerceAtLeast(0.25f),
-                                                        radiusY = menuMorphDissolve.blurYPx.coerceAtLeast(0.25f),
-                                                        edgeTreatment = TileMode.Decal,
-                                                    )
-                                                } else {
-                                                    null
-                                                }
-                                            }
-                                        },
-                                )
-                            }
+                            Image(
+                                imageVector = AppIcons.Menu,
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(iconInk),
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        val s = 0.80f + 0.20f * menuIconAlpha
+                                        translationX = menuGlideX
+                                        translationY = menuGlideY
+                                        scaleX = s
+                                        scaleY = s
+                                        alpha = menuIconAlpha
+                                    },
+                            )
                         }
 
                         if (doneTextAlpha > 0.01f) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (doneLabelDissolve.echoAlpha > 0.01f) {
-                                    BasicText(
-                                        text = "Done",
-                                        maxLines = 1,
-                                        style = TextStyle(
-                                            fontFamily = font,
-                                            color = accent,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        modifier = Modifier.graphicsLayer {
-                                            scaleX = doneLabelDissolve.echoScaleX
-                                            scaleY = doneLabelDissolve.echoScaleY
-                                            alpha = doneLabelDissolve.echoAlpha * doneTextAlpha
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                renderEffect = if (doneLabelDissolve.blurXPx > 0.25f || doneLabelDissolve.blurYPx > 0.25f) {
-                                                    BlurEffect(
-                                                        radiusX = doneLabelDissolve.blurXPx.coerceAtLeast(0.25f) * 1.4f,
-                                                        radiusY = doneLabelDissolve.blurYPx.coerceAtLeast(0.25f) * 1.4f,
-                                                        edgeTreatment = TileMode.Decal,
-                                                    )
-                                                } else {
-                                                    null
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                                BasicText(
-                                    text = "Done",
-                                    maxLines = 1,
-                                    style = TextStyle(
-                                        fontFamily = font,
-                                        color = accent,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    modifier = Modifier.graphicsLayer {
-                                        val s = 0.88f + 0.12f * doneTextAlpha
-                                        scaleX = s * doneLabelDissolve.primaryScaleX
-                                        scaleY = s * doneLabelDissolve.primaryScaleY
-                                        alpha = doneLabelDissolve.primaryAlpha * doneTextAlpha
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            renderEffect = if (doneLabelDissolve.blurXPx > 0.25f || doneLabelDissolve.blurYPx > 0.25f) {
-                                                BlurEffect(
-                                                    radiusX = doneLabelDissolve.blurXPx.coerceAtLeast(0.25f),
-                                                    radiusY = doneLabelDissolve.blurYPx.coerceAtLeast(0.25f),
-                                                    edgeTreatment = TileMode.Decal,
-                                                )
-                                            } else {
-                                                null
-                                            }
-                                        }
-                                    },
-                                )
-                            }
+                            BasicText(
+                                text = "Done",
+                                maxLines = 1,
+                                style = TextStyle(
+                                    fontFamily = font,
+                                    color = accent,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                modifier = Modifier.graphicsLayer {
+                                    val s = 0.88f + 0.12f * doneTextAlpha
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = doneTextAlpha
+                                },
+                            )
                         }
                     }
                 }
@@ -2094,12 +1936,14 @@ fun PlaybackSpeedRulerCard(
     onValueChange: (Float) -> Unit,
     onReset: () -> Unit,
 ) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
+    val density = LocalDensity.current
     val currentValue = rememberUpdatedState(value)
     val currentOnValueChange = rememberUpdatedState(onValueChange)
     val display = String.format(Locale.ROOT, "%.2fx", value)
     val primary = Color(tokens.textPrimaryArgb)
     val secondary = Color(tokens.textSecondaryArgb)
+    val majorTickColor = remember(secondary) { secondary.copy(alpha = 0.72f) }
+    val minorTickColor = remember(secondary) { secondary.copy(alpha = 0.42f) }
     val accent = Color(tokens.accentArgb)
     val backdrop = LocalGlassBackdrop.current
     val bubbleSurfaceColor = Color(tokens.surfaceArgb)
@@ -2253,36 +2097,45 @@ fun PlaybackSpeedRulerCard(
                     .fillMaxWidth()
                     .height(64.dp),
             ) {
-                val tickSpacing = with(density) { 10.dp.toPx() }
+                val tickSpacing = 10.dp.toPx()
+                val majorMaxHeight = 24.dp.toPx()
+                val minorMaxHeight = 14.dp.toPx()
+                val minTickHeight = 5.dp.toPx()
+                val bottomInset = 5.dp.toPx()
+                val tickStrokeWidth = 1.5.dp.toPx()
+                val centerStrokeWidth = 2.dp.toPx()
+                val centerTopY = 2.dp.toPx()
+
                 val valuePerTick = SPEED_RULER_VALUE_PER_TICK
                 val tickCount = ((PlaybackRateMath.MAX_SPEED_RATIO - PlaybackRateMath.MIN_SPEED_RATIO) / valuePerTick)
                     .roundToInt()
                 val centerValueIndex = (value - PlaybackRateMath.MIN_SPEED_RATIO) / valuePerTick
                 val centerX = size.width / 2f
                 val halfSpan = size.width / 2f
+                val safeHalfSpan = halfSpan.coerceAtLeast(1f)
                 val first = ((centerValueIndex - halfSpan / tickSpacing).toInt() - 1).coerceAtLeast(0)
                 val last = ((centerValueIndex + halfSpan / tickSpacing).toInt() + 1).coerceAtMost(tickCount)
+                val y = size.height - bottomInset
                 for (index in first..last) {
                     val x = centerX + (index - centerValueIndex) * tickSpacing
                     if (x < 0f || x > size.width) continue
                     val major = index % SPEED_RULER_MAJOR_EVERY == 0
-                    val maxHeight = with(density) { (if (major) 24.dp else 14.dp).toPx() }
-                    val distance = (abs(x - centerX) / halfSpan.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val height = with(density) { 5.dp.toPx() } + (maxHeight - with(density) { 5.dp.toPx() }) * (1f - distance)
-                    val y = size.height - with(density) { 5.dp.toPx() }
+                    val maxHeight = if (major) majorMaxHeight else minorMaxHeight
+                    val distance = (abs(x - centerX) / safeHalfSpan).coerceIn(0f, 1f)
+                    val height = minTickHeight + (maxHeight - minTickHeight) * (1f - distance)
                     drawLine(
-                        color = secondary.copy(alpha = if (major) 0.72f else 0.42f),
+                        color = if (major) majorTickColor else minorTickColor,
                         start = Offset(x, y - height),
                         end = Offset(x, y),
-                        strokeWidth = with(density) { 1.5.dp.toPx() },
+                        strokeWidth = tickStrokeWidth,
                         cap = StrokeCap.Round,
                     )
                 }
                 drawLine(
                     color = accent,
-                    start = Offset(centerX, with(density) { 2.dp.toPx() }),
+                    start = Offset(centerX, centerTopY),
                     end = Offset(centerX, size.height),
-                    strokeWidth = with(density) { 2.dp.toPx() },
+                    strokeWidth = centerStrokeWidth,
                     cap = StrokeCap.Round,
                 )
             }

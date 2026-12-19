@@ -33,12 +33,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,86 +55,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.tokens.DesignTokens
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.launch
-
-/**
- * Computed directional stretch/blur/dissolve parameters matching Video 2 (icon stretches,
- * blurs, dissolves and spreads outward the more you drag) and Video 3 (mid-morph icon dissolve).
- */
-internal data class DissolveMetrics(
-    val amount: Float,
-    val primaryScaleX: Float,
-    val primaryScaleY: Float,
-    val primaryAlpha: Float,
-    val echoScaleX: Float,
-    val echoScaleY: Float,
-    val echoAlpha: Float,
-    val blurXPx: Float,
-    val blurYPx: Float,
-)
-
-internal fun computeDissolveMetrics(
-    dragVec: Offset,
-    dragDistancePx: Float,
-    referenceRadiusPx: Float,
-    pressProgress: Float,
-    densityPx: Float,
-    extraMorphDissolve: Float = 0f,
-): DissolveMetrics {
-    val safeRadius = referenceRadiusPx.coerceAtLeast(1f)
-    val dragRatio = (dragDistancePx / (safeRadius * 1.45f)).coerceIn(0f, 1f)
-    val dragT = ((dragRatio - 0.04f) / 0.96f).coerceIn(0f, 1f)
-    val dragSmooth = dragT * dragT * (3f - 2f * dragT)
-    val dragBoost = dragSmooth * 0.60f + dragT * 0.40f
-
-    val pressP = pressProgress.coerceIn(0f, 1f)
-    val amount = (dragBoost * pressP + extraMorphDissolve).coerceIn(0f, 1f)
-    if (amount <= 0.002f) {
-        return DissolveMetrics(
-            amount = 0f,
-            primaryScaleX = 1f,
-            primaryScaleY = 1f,
-            primaryAlpha = 1f,
-            echoScaleX = 1f,
-            echoScaleY = 1f,
-            echoAlpha = 0f,
-            blurXPx = 0f,
-            blurYPx = 0f,
-        )
-    }
-
-    val vecLen = hypot(dragVec.x, dragVec.y)
-    val ux = if (vecLen > 0.5f) abs(dragVec.x / vecLen) else 0.707f
-    val uy = if (vecLen > 0.5f) abs(dragVec.y / vecLen) else 0.707f
-
-    val baseBlurPx = (0.30f * pressP + 6.2f * amount) * densityPx.coerceAtLeast(1f)
-    val blurXPx = baseBlurPx * (1f + 0.65f * ux * amount)
-    val blurYPx = baseBlurPx * (1f + 0.65f * uy * amount)
-
-    val primaryScaleX = 1f + (0.06f + 0.14f * ux) * amount
-    val primaryScaleY = 1f + (0.06f + 0.14f * uy) * amount
-    val primaryAlpha = (1f - 0.36f * amount).coerceIn(0f, 1f)
-
-    val echoScaleX = 1f + (0.18f + 0.26f * ux) * amount
-    val echoScaleY = 1f + (0.18f + 0.26f * uy) * amount
-    val echoAlpha = (0.42f * amount).coerceIn(0f, 0.55f)
-
-    return DissolveMetrics(
-        amount = amount,
-        primaryScaleX = primaryScaleX,
-        primaryScaleY = primaryScaleY,
-        primaryAlpha = primaryAlpha,
-        echoScaleX = echoScaleX,
-        echoScaleY = echoScaleY,
-        echoAlpha = echoAlpha,
-        blurXPx = blurXPx,
-        blurYPx = blurYPx,
-    )
-}
 
 /**
  * Real QWEA0 `CLEAR` (low-blur) glass circular/capsule action button with Liquidum
@@ -180,7 +102,6 @@ fun LiquidumGlassButton(
     }
     var lightDownPosition by remember(pressLight) { mutableStateOf(Offset.Zero) }
     var lightPosition by remember(pressLight) { mutableStateOf(Offset.Zero) }
-    var lightDragVec by remember(pressLight) { mutableStateOf(Offset.Zero) }
     var lightDragDistance by remember(pressLight) { mutableFloatStateOf(0f) }
 
     val pressPhysics = remember { GlassPressPhysics(widthDp, heightDp) }.apply {
@@ -261,7 +182,6 @@ fun LiquidumGlassButton(
                     if (activeLight != null) {
                         lightDownPosition = down.position
                         lightPosition = down.position
-                        lightDragVec = Offset.Zero
                         lightDragDistance = 0f
                         lightScope.launch {
                             if (currentReduceMotion) activeLight.snapTo(1f)
@@ -278,7 +198,6 @@ fun LiquidumGlassButton(
                                     if (currentReduceMotion) activeLight.snapTo(0f)
                                     else activeLight.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
                                     if (activeLight.value <= 0.001f) {
-                                        lightDragVec = Offset.Zero
                                         lightDragDistance = 0f
                                     }
                                 }
@@ -294,8 +213,8 @@ fun LiquidumGlassButton(
                             pressPhysics.pointerMove(change.position.x.toDouble() / d, change.position.y.toDouble() / d)
                             if (activeLight != null) {
                                 lightPosition = change.position
-                                lightDragVec = change.position - lightDownPosition
-                                lightDragDistance = hypot(lightDragVec.x, lightDragVec.y)
+                                val dragVec = change.position - lightDownPosition
+                                lightDragDistance = hypot(dragVec.x, dragVec.y)
                             }
                         }
                     }
@@ -407,17 +326,6 @@ fun LiquidumGlassButton(
 
         val iconColor = (tintOverride ?: strictIconInk(isDark))
             .copy(alpha = viewAlpha)
-        val iconDissolve = if (pressLight && !reduceMotion) {
-            computeDissolveMetrics(
-                dragVec = lightDragVec,
-                dragDistancePx = lightDragDistance,
-                referenceRadiusPx = shortSidePx * 0.5f,
-                pressProgress = shadowLift,
-                densityPx = pxPerDp,
-            )
-        } else {
-            null
-        }
         val baseIconScaleX = (1f + 0.08f * (sX - 1f)).coerceIn(0.95f, 1.18f)
         val baseIconScaleY = (1f + 0.08f * (sY - 1f)).coerceIn(0.95f, 1.18f)
 
@@ -430,31 +338,6 @@ fun LiquidumGlassButton(
                     translationY = driftYPx
                 },
         ) {
-            if (iconDissolve != null && iconDissolve.echoAlpha > 0.01f) {
-                Image(
-                    imageVector = icon,
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(iconColor),
-                    modifier = Modifier
-                        .size(iconSize)
-                        .graphicsLayer {
-                            scaleX = baseIconScaleX * iconDissolve.echoScaleX
-                            scaleY = baseIconScaleY * iconDissolve.echoScaleY
-                            alpha = iconDissolve.echoAlpha
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                (iconDissolve.blurXPx > 0.25f || iconDissolve.blurYPx > 0.25f)
-                            ) {
-                                renderEffect = BlurEffect(
-                                    radiusX = iconDissolve.blurXPx.coerceAtLeast(0.25f) * 1.45f,
-                                    radiusY = iconDissolve.blurYPx.coerceAtLeast(0.25f) * 1.45f,
-                                    edgeTreatment = TileMode.Decal,
-                                )
-                            } else {
-                                renderEffect = null
-                            }
-                        },
-                )
-            }
             Image(
                 imageVector = icon,
                 contentDescription = null,
@@ -462,23 +345,8 @@ fun LiquidumGlassButton(
                 modifier = Modifier
                     .size(iconSize)
                     .graphicsLayer {
-                        val dx = iconDissolve?.primaryScaleX ?: 1f
-                        val dy = iconDissolve?.primaryScaleY ?: 1f
-                        scaleX = baseIconScaleX * dx
-                        scaleY = baseIconScaleY * dy
-                        alpha = iconDissolve?.primaryAlpha ?: 1f
-                        if (iconDissolve != null &&
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                            (iconDissolve.blurXPx > 0.25f || iconDissolve.blurYPx > 0.25f)
-                        ) {
-                            renderEffect = BlurEffect(
-                                radiusX = iconDissolve.blurXPx.coerceAtLeast(0.25f),
-                                radiusY = iconDissolve.blurYPx.coerceAtLeast(0.25f),
-                                edgeTreatment = TileMode.Decal,
-                            )
-                        } else {
-                            renderEffect = null
-                        }
+                        scaleX = baseIconScaleX
+                        scaleY = baseIconScaleY
                     },
             )
         }
@@ -512,7 +380,7 @@ internal val CAPSULE_HALO_OUT_SPRING = spring<Float>(
 /**
  * Circular glass button press illumination inspired by 21st.dev liquid-glass-button inset values
  * (~3px opposing specular rim highlights + ~6px inner edge glow) with NO bright center dot under
- * the icon — icon dissolve/spread is handled directly on the icon layer (Video 2).
+ * the icon.
  */
 private const val SEARCH_PRESS_LIGHT_AGSL = """
 uniform float2 center;
@@ -1084,3 +952,4 @@ fun LiquidumPressIconButton(
         )
     }
 }
+
