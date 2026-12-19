@@ -1,7 +1,5 @@
 package com.spike.glass.app.glass
 
-import android.graphics.Paint as AndroidPaint
-import android.graphics.Typeface as AndroidTypeface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -68,12 +66,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.changedToUp
@@ -361,13 +358,13 @@ data class MiniPlayerDisplayState(
 
 /**
  * Native Glasmio SF-style symbols for the non-tab dock controls.
- * Verify the 4 default enum names match your installed `io.github.neoruaa.glasmio.icons.GlasmioSymbol`.
+ * Verify the 4 default enum names match your installed `io.github.neoruaa.glasmio.icons.SfSymbol`.
  */
 data class DockSymbols(
-    val settings: GlasmioSymbol = GlasmioSymbol.GEARSHAPE,
-    val play: GlasmioSymbol = GlasmioSymbol.PLAY_FILL,
-    val pause: GlasmioSymbol = GlasmioSymbol.PAUSE_FILL,
-    val next: GlasmioSymbol = GlasmioSymbol.FORWARD_END_FILL,
+    val settings: SfSymbol = SfSymbol.Gearshape,
+    val play: SfSymbol = SfSymbol.PlayFill,
+    val pause: SfSymbol = SfSymbol.PauseFill,
+    val next: SfSymbol = SfSymbol.ForwardEndFill,
 )
 
 private const val OUTER_HORIZONTAL_INSET_DP = 16f
@@ -402,22 +399,22 @@ private fun buildDockTabItems(): List<GlasmioTabItem<GlassTab>> = VISIBLE_DOCK_T
         GlassTab.HOME -> GlasmioTabItem(
             key = GlassTab.HOME,
             label = "Home",
-            symbol = GlasmioSymbol.HOUSE,
+            symbol = SfSymbol.House,
         )
         GlassTab.SONGS -> GlasmioTabItem(
             key = GlassTab.SONGS,
             label = "Songs",
-            symbol = GlasmioSymbol.MUSIC_NOTE,
+            symbol = SfSymbol.MusicNote,
         )
         GlassTab.PLAYLISTS -> GlasmioTabItem(
             key = GlassTab.PLAYLISTS,
             label = "Playlists",
-            symbol = GlasmioSymbol.MUSIC_NOTE_LIST,
+            symbol = SfSymbol.MusicNoteList,
         )
         GlassTab.FAVORITES -> GlasmioTabItem(
             key = GlassTab.FAVORITES,
             label = "Favorites",
-            symbol = GlasmioSymbol.HEART,
+            symbol = SfSymbol.Heart,
         )
         GlassTab.ARTISTS -> error("Hidden tab: $tab")
         GlassTab.ALBUMS -> error("Hidden tab: $tab")
@@ -486,45 +483,144 @@ private fun dockForegroundPalette(isDark: Boolean): DockForegroundPalette {
 private fun lerpF(start: Float, stop: Float, t: Float): Float = start + (stop - start) * t
 
 /**
- * Renders a native `GlasmioSymbol` glyph directly from `LocalGlasmioSymbolTypeface.current`
- * with the exact `'ss16' 1` feature setting and font-metric optical centering used by
- * `GlasmioNavigationBar`.
+ * Renders crisp SF-proportioned dock control glyphs for `SfSymbol` without relying on
+ * an internal font codepoint property.
  */
 @Composable
 private fun GlasmioNativeSymbol(
-    symbol: GlasmioSymbol,
+    symbol: SfSymbol,
     size: Dp,
     tint: Color,
     modifier: Modifier = Modifier,
     weight: FontWeight = FontWeight.Medium,
 ) {
-    val symbolTypeface = LocalGlasmioSymbolTypeface.current
-    val density = LocalDensity.current
-    val glyph = remember(symbol) { String(Character.toChars(symbol.codePoint)) }
-    val resolvedTypeface = remember(symbolTypeface, weight) {
-        symbolTypeface?.let { AndroidTypeface.create(it, weight.weight, false) }
-            ?: AndroidTypeface.create(AndroidTypeface.DEFAULT, weight.weight, false)
-    }
-    val textSizePx = with(density) { size.toPx() }
-    val paint = remember(resolvedTypeface) {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            typeface = resolvedTypeface
-            textAlign = AndroidPaint.Align.CENTER
-            fontFeatureSettings = "'ss16' 1"
-        }
-    }
     Canvas(modifier = modifier.size(size)) {
-        paint.textSize = textSizePx
-        paint.color = tint.toArgb()
-        val fm = paint.fontMetrics
-        val baselineY = (this.size.height - (fm.ascent + fm.descent)) * 0.5f
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawText(
-                glyph,
-                this.size.width * 0.5f,
-                baselineY,
-                paint,
-            )
+        val s = this.size.minDimension
+        val cx = this.size.width * 0.5f
+        val cy = this.size.height * 0.5f
+        val strokeScale = if (weight >= FontWeight.SemiBold) 0.105f else 0.085f
+
+        when (symbol) {
+            SfSymbol.PlayFill -> {
+                val strokeW = s * 0.16f
+                val path = Path().apply {
+                    moveTo(cx - s * 0.20f, cy - s * 0.30f)
+                    lineTo(cx + s * 0.31f, cy)
+                    lineTo(cx - s * 0.20f, cy + s * 0.30f)
+                    close()
+                }
+                drawPath(path = path, color = tint)
+                drawPath(
+                    path = path,
+                    color = tint,
+                    style = Stroke(
+                        width = strokeW,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+            }
+
+            SfSymbol.PauseFill -> {
+                val barW = s * 0.21f
+                val barH = s * 0.72f
+                val gap = s * 0.17f
+                val corner = CornerRadius(barW * 0.36f, barW * 0.36f)
+                val top = cy - barH * 0.5f
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(cx - gap * 0.5f - barW, top),
+                    size = Size(barW, barH),
+                    cornerRadius = corner,
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(cx + gap * 0.5f, top),
+                    size = Size(barW, barH),
+                    cornerRadius = corner,
+                )
+            }
+
+            SfSymbol.ForwardEndFill -> {
+                val strokeW = s * 0.11f
+                val path = Path().apply {
+                    moveTo(cx - s * 0.31f, cy - s * 0.25f)
+                    lineTo(cx + s * 0.10f, cy)
+                    lineTo(cx - s * 0.31f, cy + s * 0.25f)
+                    close()
+                }
+                drawPath(path = path, color = tint)
+                drawPath(
+                    path = path,
+                    color = tint,
+                    style = Stroke(
+                        width = strokeW,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+                val barW = s * 0.125f
+                val barH = s * 0.58f
+                val corner = CornerRadius(barW * 0.45f, barW * 0.45f)
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(cx + s * 0.215f, cy - barH * 0.5f),
+                    size = Size(barW, barH),
+                    cornerRadius = corner,
+                )
+            }
+
+            SfSymbol.Gearshape -> {
+                val strokeW = s * strokeScale
+                val outerR = s * 0.42f
+                val innerR = s * 0.305f
+                val holeR = s * 0.145f
+                val teeth = 6
+                val tipHalf = 0.16
+                val baseHalf = 0.25
+                val path = Path().apply {
+                    for (i in 0 until teeth) {
+                        val a = i * (2.0 * PI / teeth) - PI * 0.5
+                        val x1 = cx + cos(a - baseHalf).toFloat() * innerR
+                        val y1 = cy + sin(a - baseHalf).toFloat() * innerR
+                        val x2 = cx + cos(a - tipHalf).toFloat() * outerR
+                        val y2 = cy + sin(a - tipHalf).toFloat() * outerR
+                        val x3 = cx + cos(a + tipHalf).toFloat() * outerR
+                        val y3 = cy + sin(a + tipHalf).toFloat() * outerR
+                        val x4 = cx + cos(a + baseHalf).toFloat() * innerR
+                        val y4 = cy + sin(a + baseHalf).toFloat() * innerR
+                        if (i == 0) moveTo(x1, y1) else lineTo(x1, y1)
+                        lineTo(x2, y2)
+                        lineTo(x3, y3)
+                        lineTo(x4, y4)
+                    }
+                    close()
+                }
+                drawPath(
+                    path = path,
+                    color = tint,
+                    style = Stroke(
+                        width = strokeW,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+                drawCircle(
+                    color = tint,
+                    radius = holeR,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = strokeW),
+                )
+            }
+
+            else -> {
+                drawCircle(
+                    color = tint,
+                    radius = s * 0.34f,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = s * strokeScale),
+                )
+            }
         }
     }
 }
@@ -779,7 +875,7 @@ fun FloatingGlassDock(
                 equalHorizontalTabs = navBarStyle == GlasmioNavigationBarStyle.Horizontal,
             )
 
-            // Native Glasmio glass Settings button + press-light shader + GlasmioSymbol icon.
+            // Native Glasmio glass Settings button + press-light shader + SfSymbol icon.
             val gearScale = 1f + 0.04f * gearLightProgress.value
             GlassSurface(
                 material = NavigationGlassMaterial.RegularSmall,
@@ -869,7 +965,7 @@ fun FloatingGlassDock(
                 }
             }
 
-            // Native Glasmio glass Mini-Player capsule + press-light halo + GlasmioSymbol icons.
+            // Native Glasmio glass Mini-Player capsule + press-light halo + SfSymbol icons.
             val activeSong = miniPlayer.song
             if (hasActiveTrack && activeSong != null) {
                 val miniCornerDp = (miniHeightDp * 0.5f).dp
