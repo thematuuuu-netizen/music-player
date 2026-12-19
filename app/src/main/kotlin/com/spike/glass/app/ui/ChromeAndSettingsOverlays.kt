@@ -1,16 +1,31 @@
 package com.spike.glass.app.ui
 
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.Build
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,46 +49,84 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import com.spike.glass.app.data.Album
 import com.spike.glass.app.data.AppSettingsState
 import com.spike.glass.app.data.Artist
 import com.spike.glass.app.data.COVER_COUNT
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
+import com.spike.glass.app.glass.BatterySafeLiquidGlassView
+import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
+import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
+import com.spike.glass.app.glass.CapsulePressHaloRenderer
 import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LiquidumSwitch
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
+import com.spike.glass.app.glass.Qwea0GlassConfigs
+import com.spike.glass.app.glass.SEARCH_PRESS_LIGHT_IN_SPRING
+import com.spike.glass.app.glass.SEARCH_PRESS_LIGHT_OUT_SPRING
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
+import com.spike.glass.design.physics.GlassPressPhysics
+import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AccentPalette
 import com.spike.glass.design.tokens.AppColorTokens
@@ -82,7 +136,13 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.EqPreset
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 enum class SettingsSectionTab(val label: String) {
     ALL("All"),
@@ -92,15 +152,76 @@ enum class SettingsSectionTab(val label: String) {
 }
 
 /**
- * Persistent top-right Search & Settings `CLEAR` glass buttons with Liquidum `_BarMotion`
+ * Shared window-space anchor so the persistent top-right Search button hands off directly
+ * to the unified QWEA0 Liquid Merge surface in [SearchOverlayPanel] (splitting into the
+ * search capsule + Done pill) and merges cleanly back to its exact coordinates on dismiss.
+ */
+private object SearchMorphAnchor {
+    var searchButtonWindowRect: Rect? by mutableStateOf(null)
+    var morphActive: Boolean by mutableStateOf(false)
+    var capsuleReady: Boolean by mutableStateOf(false)
+}
+
+private fun morphLerp(a: Float, b: Float, f: Float): Float = a + (b - a) * f
+
+private fun morphSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val span = (edge1 - edge0).coerceAtLeast(0.0001f)
+    val t = ((x - edge0) / span).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun markGlassViewPassThrough(view: BatterySafeLiquidGlassView) {
+    view.isClickable = false
+    view.isFocusable = false
+    view.isFocusableInTouchMode = false
+    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    view.setOnTouchListener { _, _ -> false }
+}
+
+private fun applyUnifiedSearchGlass(
+    view: BatterySafeLiquidGlassView,
+    shortSidePx: Float,
+    isDark: Boolean,
+    reduceTransparency: Boolean,
+    isForeground: Boolean,
+    isDynamic: Boolean,
+    backdropSource: View?,
+) {
+    val key = Qwea0GlassConfigs.configKey(
+        shortSidePx = shortSidePx,
+        isDark = isDark,
+        reduceTransparency = reduceTransparency,
+        isForeground = isForeground,
+        isDynamic = isDynamic,
+        backdropSource = backdropSource,
+    )
+    if (view.appliedConfigKey != key) {
+        Qwea0GlassConfigs.applyClearButton(
+            view = view,
+            shortSidePx = shortSidePx,
+            isDark = isDark,
+            reduceTransparency = reduceTransparency,
+            isForeground = isForeground,
+            isDynamic = isDynamic,
+            backdropSource = backdropSource,
+        )
+        view.appliedConfigKey = key
+        view.invalidate()
+    }
+    markGlassViewPassThrough(view)
+}
+
+/**
+ * Persistent top-right Search `CLEAR` glass button with Liquidum `_BarMotion`
  * enter/exit springs (`lib/src/bars/transition.dart`: emerge omega=20 zeta=0.7, fade omega=13.5).
+ * The top menu button has been removed; settings gear beside the tab bar remains.
  */
 @Composable
 fun TopRightPersistentChrome(
     visible: Boolean,
     reduceMotion: Boolean,
     onSearchClick: () -> Unit,
-    onMenuClick: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onMenuClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val backdrop = LocalGlassBackdrop.current
@@ -132,38 +253,54 @@ fun TopRightPersistentChrome(
         onDispose { endMotion?.invoke() }
     }
 
-    if (!visible && animAlpha <= 0.002f) return
+    val hideSearchForMerge = SearchMorphAnchor.morphActive &&
+        SearchMorphAnchor.searchButtonWindowRect != null &&
+        SearchMorphAnchor.capsuleReady &&
+        !reduceMotion &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    if (!visible && (animAlpha <= 0.002f || hideSearchForMerge)) return
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.MIN_TOUCH_SPACING_DP.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .statusBarsPadding()
-            .padding(top = DesignTokens.SPACE_SM_MD_DP.dp, end = DesignTokens.SPACE_MD_DP.dp)
-            .graphicsLayer {
-                scaleX = animScale
-                scaleY = animScale
-                alpha = animAlpha.coerceIn(0f, 1f)
-            },
+            .padding(top = DesignTokens.SPACE_SM_MD_DP.dp, end = DesignTokens.SPACE_MD_DP.dp),
     ) {
-        LiquidumGlassButton(
-            icon = AppIcons.Search,
-            contentDescription = "Search",
-            enabled = visible,
-            onClick = onSearchClick,
-        )
-        LiquidumGlassButton(
-            icon = AppIcons.Menu,
-            contentDescription = "Settings and navigation menu",
-            enabled = visible,
-            onClick = onMenuClick,
-        )
+        Box(
+            modifier = Modifier
+                .onGloballyPositioned { coords ->
+                    if (visible && animScale >= 0.99f && !hideSearchForMerge) {
+                        SearchMorphAnchor.searchButtonWindowRect = coords.boundsInWindow()
+                    }
+                }
+                .graphicsLayer {
+                    if (hideSearchForMerge) {
+                        alpha = 0f
+                    } else {
+                        scaleX = animScale
+                        scaleY = animScale
+                        alpha = animAlpha.coerceIn(0f, 1f)
+                    }
+                },
+        ) {
+            LiquidumGlassButton(
+                icon = AppIcons.Search,
+                contentDescription = "Search",
+                enabled = visible && !hideSearchForMerge,
+                onClick = onSearchClick,
+                pressLight = true,
+            )
+        }
     }
 }
 
 @Composable
 fun SearchOverlayPanel(
     visible: Boolean,
+    queryState: TextFieldState,
+    listState: LazyListState,
     reduceMotion: Boolean,
     songs: List<Song>,
     albums: List<Album>,
@@ -184,41 +321,128 @@ fun SearchOverlayPanel(
     onOpenPlaylist: (UserPlaylist) -> Unit,
     onToggleFavorite: (Int) -> Unit,
     onOpenSongMore: (Song) -> Unit,
+    backdropSource: View? = null,
+    reduceTransparency: Boolean = false,
 ) {
     val backdrop = LocalGlassBackdrop.current
+    val glassTheme = LocalGlassThemeEnv.current
+    val font = LocalAppFontFamily.current
+    val density = LocalDensity.current
+    val densityPx = density.density
+    val interactionScope = rememberCoroutineScope()
+    val currentVisible by rememberUpdatedState(visible)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentReduceMotion by rememberUpdatedState(reduceMotion)
+
     val openProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 438.6f),
+        animationSpec = if (reduceMotion) snap() else if (visible) {
+            spring(dampingRatio = 0.80f, stiffness = 400f)
+        } else {
+            spring(dampingRatio = 0.94f, stiffness = 460f)
+        },
         label = "searchOpen",
     )
-    val fadeProgress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 607.1f),
-        label = "searchFade",
-    )
-    val focusScale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.92f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.80f, stiffness = 438.6f),
-        label = "searchFocus",
-    )
 
-    val isTransitioning = (visible && fadeProgress < 0.999f) || (!visible && fadeProgress > 0.002f)
-    DisposableEffect(backdrop, isTransitioning) {
-        val endMotion = if (isTransitioning) backdrop?.beginAnimationMotion() else null
-        onDispose { endMotion?.invoke() }
+    val useLiquidMerge = !reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val isListScrolling = listState.isScrollInProgress
+    val isTransitioning = (visible && openProgress < 0.998f) || (!visible && openProgress > 0.002f)
+    val isMergeActive = useLiquidMerge && (visible || openProgress > 0.015f)
+
+    var unifiedGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+    var quickSongsBackdropView by remember { mutableStateOf<FrameLayout?>(null) }
+
+    // Done button immediate micro-interaction state (button-level press light + swell/stretch/drag)
+    val donePressPhysics = remember { GlassPressPhysics(76.0, DesignTokens.MIN_TOUCH_TARGET_DP.toDouble()) }.apply {
+        this.reduceMotion = reduceMotion
+    }
+    var doneTickerRunning by remember { mutableStateOf(false) }
+    var doneAnimTick by remember { mutableIntStateOf(0) }
+    val doneLightProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val doneLightRenderer = remember { CapsulePressHaloRenderer() }
+    var doneLightDownPos by remember { mutableStateOf(Offset.Zero) }
+    var doneLightPos by remember { mutableStateOf(Offset.Zero) }
+    var doneLightDragDist by remember { mutableFloatStateOf(0f) }
+
+    // Search capsule halo/rim-only interaction state (observes without consuming field/clear taps)
+    val searchPressPhysics = remember { GlassPressPhysics(260.0, DesignTokens.MIN_TOUCH_TARGET_DP.toDouble()) }.apply {
+        this.reduceMotion = reduceMotion
+    }
+    var searchTickerRunning by remember { mutableStateOf(false) }
+    var searchAnimTick by remember { mutableIntStateOf(0) }
+    val searchHaloProgress = remember { Animatable(0f, 0.001f).apply { updateBounds(0f, 1f) } }
+    val searchHaloRenderer = remember { CapsulePressHaloRenderer() }
+    var searchLightDownPos by remember { mutableStateOf(Offset.Zero) }
+    var searchLightPos by remember { mutableStateOf(Offset.Zero) }
+    var searchLightDragDist by remember { mutableFloatStateOf(0f) }
+
+    val anyPressTicker = doneTickerRunning || searchTickerRunning
+
+    LaunchedEffect(doneTickerRunning) {
+        if (!doneTickerRunning) return@LaunchedEffect
+        var lastNs = 0L
+        while (doneTickerRunning) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                lastNs = ns
+                val active = donePressPhysics.tick(dt)
+                doneAnimTick++
+                if (!active) doneTickerRunning = false
+            }
+        }
     }
 
-    if (!visible && fadeProgress <= 0.002f && openProgress <= 0.002f) return
+    LaunchedEffect(searchTickerRunning) {
+        if (!searchTickerRunning) return@LaunchedEffect
+        var lastNs = 0L
+        while (searchTickerRunning) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 1.0 / 60.0 else ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                lastNs = ns
+                val active = searchPressPhysics.tick(dt)
+                searchAnimTick++
+                if (!active) searchTickerRunning = false
+            }
+        }
+    }
 
-    val font = LocalAppFontFamily.current
+    DisposableEffect(isMergeActive) {
+        SearchMorphAnchor.morphActive = isMergeActive
+        if (!isMergeActive) {
+            SearchMorphAnchor.capsuleReady = false
+        }
+        onDispose {
+            if (isMergeActive) {
+                SearchMorphAnchor.morphActive = false
+                SearchMorphAnchor.capsuleReady = false
+            }
+        }
+    }
+    DisposableEffect(backdrop, isTransitioning, isListScrolling, anyPressTicker) {
+        val endMotion = if (isTransitioning || isListScrolling || anyPressTicker) {
+            backdrop?.beginAnimationMotion()
+        } else {
+            null
+        }
+        onDispose { endMotion?.invoke() }
+    }
+    DisposableEffect(backdrop, unifiedGlassView) {
+        val view = unifiedGlassView
+        if (backdrop != null && view != null) backdrop.registerGlassView(view)
+        onDispose { if (backdrop != null && view != null) backdrop.unregisterGlassView(view) }
+    }
+
+    val shouldKeepOverlay = visible || openProgress > 0.0005f || (useLiquidMerge && SearchMorphAnchor.morphActive)
+    if (!shouldKeepOverlay) return
+
     val bg = Color(tokens.backgroundArgb)
-    val surface = Color(tokens.surfaceArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
     val textSecondary = Color(tokens.textSecondaryArgb)
     val accent = Color(tokens.accentArgb)
-    val divider = Color(tokens.dividerArgb)
+    val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
+    val effectiveReduceTransparency = reduceTransparency || (glassTheme?.reduceTransparency ?: false)
+    val iconInk = strictIconInk(isDark)
 
-    val queryState = rememberTextFieldState()
     val query = queryState.text.toString().trim()
 
     val matchedSongs = remember(query, songs, titleOverrides, artistOverrides) {
@@ -248,211 +472,900 @@ fun SearchOverlayPanel(
     }
 
     val searchInteractionSource = remember { MutableInteractionSource() }
-    Column(
+    val overscrollScope = rememberCoroutineScope()
+    val overscroll = remember(densityPx) {
+        SongListOverScrollState(overscrollScope, densityPx)
+    }
+
+    var morphOriginX by remember { mutableFloatStateOf(0f) }
+    var morphOriginY by remember { mutableFloatStateOf(0f) }
+    var capsuleWindowRect by remember { mutableStateOf<Rect?>(null) }
+    var doneWindowRect by remember { mutableStateOf<Rect?>(null) }
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+
+    val tClamped = openProgress.coerceIn(0f, 1f)
+
+    // Strict non-overlapping phase separation so Home and Quick Songs NEVER ghost over each other:
+    //   0.00..0.38: Home fades out behind opaque bg scrim while glass stretches & bridges.
+    //   0.38..0.84: Scrim is 100% opaque; Quick Songs rises/settles cleanly beneath the glass console.
+    //   Close (1->0) plays the exact reverse: Quick Songs retracts/hides before Home reveals.
+    val scrimAlpha = if (reduceMotion) {
+        if (visible) 1f else 0f
+    } else {
+        morphSmoothstep(0f, 0.38f, tClamped)
+    }
+    val resultsAlpha = if (reduceMotion) {
+        if (visible) 1f else 0f
+    } else {
+        morphSmoothstep(0.38f, 0.84f, tClamped)
+    }
+    val resultsSettle = if (reduceMotion) {
+        if (visible) 1f else 0f
+    } else {
+        morphSmoothstep(0.32f, 1f, tClamped)
+    }
+
+    val capsuleTextAlpha = if (useLiquidMerge) {
+        morphSmoothstep(0.46f, 0.86f, tClamped)
+    } else {
+        scrimAlpha
+    }
+    val doneTextAlpha = if (useLiquidMerge) {
+        morphSmoothstep(0.42f, 0.88f, tClamped)
+    } else {
+        scrimAlpha
+    }
+    val morphMidPulse = if (useLiquidMerge) {
+        sin(tClamped * PI.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val capWin = capsuleWindowRect
+    val doneWin = doneWindowRect
+    val searchBtnWin = SearchMorphAnchor.searchButtonWindowRect
+
+    val capLocal = capWin?.let {
+        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+    }
+    val doneLocal = doneWin?.let {
+        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+    }
+    val searchBtnLocal = searchBtnWin?.let {
+        Rect(it.left - morphOriginX, it.top - morphOriginY, it.right - morphOriginX, it.bottom - morphOriginY)
+    }
+
+    val hasSearchMorph = searchBtnLocal != null && capLocal != null
+    val hasSplitMorph = searchBtnLocal != null && doneLocal != null
+    val hasRestRects = capLocal != null && doneLocal != null
+
+    DisposableEffect(isMergeActive, hasSearchMorph, hasSplitMorph) {
+        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph && hasSplitMorph
+        onDispose {}
+    }
+
+    // Updated State references for the live sibling ComposeView hosting Quick Songs + bg scrim.
+    val latestBg by rememberUpdatedState(bg)
+    val latestFont by rememberUpdatedState(font)
+    val latestTokens by rememberUpdatedState(tokens)
+    val latestQuery by rememberUpdatedState(query)
+    val latestSongs by rememberUpdatedState(songs)
+    val latestMatchedSongs by rememberUpdatedState(matchedSongs)
+    val latestMatchedAlbums by rememberUpdatedState(matchedAlbums)
+    val latestMatchedArtists by rememberUpdatedState(matchedArtists)
+    val latestMatchedPlaylists by rememberUpdatedState(matchedPlaylists)
+    val latestCoverOverrides by rememberUpdatedState(coverOverrides)
+    val latestTitleOverrides by rememberUpdatedState(titleOverrides)
+    val latestArtistOverrides by rememberUpdatedState(artistOverrides)
+    val latestFavoriteIds by rememberUpdatedState(favoriteSongIds)
+    val latestLoadedSongId by rememberUpdatedState(loadedSongId)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestIsDark by rememberUpdatedState(isDark)
+    val latestGlassTheme by rememberUpdatedState(glassTheme)
+    val latestHeaderHeightDp by rememberUpdatedState(with(density) { headerHeightPx.toDp() })
+    val latestBottomInsetDp by rememberUpdatedState(bottomInsetDp)
+    val latestResultsAlpha by rememberUpdatedState(resultsAlpha)
+    val latestResultsSettle by rememberUpdatedState(resultsSettle)
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val latestOnPlaySong by rememberUpdatedState(onPlaySong)
+    val latestOnOpenAlbum by rememberUpdatedState(onOpenAlbum)
+    val latestOnOpenArtist by rememberUpdatedState(onOpenArtist)
+    val latestOnOpenPlaylist by rememberUpdatedState(onOpenPlaylist)
+    val latestOnToggleFavorite by rememberUpdatedState(onToggleFavorite)
+    val latestOnOpenSongMore by rememberUpdatedState(onOpenSongMore)
+
+    // Keep one stable backdrop source throughout the overlay transition so QWEA0 never
+    // rebinds/flashes mid-morph when scrimAlpha crosses 0.99f.
+    val effectiveGlassBackdrop = quickSongsBackdropView ?: backdropSource
+    val isForeground = backdrop?.isForeground ?: true
+    val isDynamicGlass = isMergeActive || isListScrolling || anyPressTicker || (backdrop?.isDynamicActive ?: false)
+
+    // Read animated press ticks so Layer 3 QWEA0 shapes update live on every press/drag frame
+    @Suppress("UNUSED_VARIABLE")
+    val doneTickRead = doneAnimTick
+    @Suppress("UNUSED_VARIABLE")
+    val searchTickRead = searchAnimTick
+
+    val doneSX = donePressPhysics.scaleX
+    val doneSY = donePressPhysics.scaleY
+    val doneDriftXPx = donePressPhysics.driftXDp * densityPx
+    val doneDriftYPx = donePressPhysics.driftYDp * densityPx
+
+    val capSX = 1f + (searchPressPhysics.scaleX - 1f) * 0.40f
+    val capSY = 1f + (searchPressPhysics.scaleY - 1f) * 0.65f
+    val capDriftXPx = searchPressPhysics.driftXDp * densityPx * 0.65f
+    val capDriftYPx = searchPressPhysics.driftYDp * densityPx * 0.70f
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                transformOrigin = TransformOrigin(0.92f, 0.05f)
-                val s = 0.88f + 0.12f * openProgress
-                scaleX = s
-                scaleY = s
-                translationY = (1f - openProgress) * 14.dp.toPx()
-                alpha = fadeProgress.coerceIn(0f, 1f)
-            }
-            .background(bg)
-            .clickable(
-                interactionSource = searchInteractionSource,
-                indication = null,
-                enabled = visible,
-                onClick = {},
-            )
-            .statusBarsPadding()
-            .padding(top = DesignTokens.SPACE_SM_DP.dp),
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInWindow()
+                morphOriginX = pos.x
+                morphOriginY = pos.y
+            },
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        // Layer 1: tap blocker below Quick Songs so taps never leak to Home behind the overlay.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(0f)
+                .clickable(
+                    interactionSource = searchInteractionSource,
+                    indication = null,
+                    enabled = visible,
+                    onClick = {},
+                ),
+        )
+
+        // Layer 2: full-screen live sibling backing (opaque bg + Quick Songs LazyColumn) that
+        // scrolls directly underneath the floating glass console so QWEA0 refracts & blurs real
+        // song artwork and rows with no separate white header sheet.
+        AndroidView(
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    val compose = ComposeView(ctx).apply {
+                        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                        setContent {
+                            CompositionLocalProvider(
+                                LocalAppFontFamily provides latestFont,
+                                LocalOverscrollFactory provides null,
+                                LocalGlassThemeEnv provides latestGlassTheme,
+                            ) {
+                                val currentTokens = latestTokens
+                                val currentFont = latestFont
+                                val currentPrimary = Color(currentTokens.textPrimaryArgb)
+                                val chevronInk = strictIconInk(latestIsDark)
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(latestBg),
+                                ) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .onSizeChanged { overscroll.setViewport(it.width, it.height) }
+                                            .nestedScroll(overscroll)
+                                            .clipToBounds()
+                                            .graphicsLayer {
+                                                val risePx = (1f - latestResultsSettle) * 44.dp.toPx()
+                                                val scale = 0.965f + 0.035f * latestResultsSettle
+                                                transformOrigin = TransformOrigin(0.5f, 0.08f)
+                                                scaleX = scale
+                                                scaleY = scale
+                                                translationX = overscroll.displayOffsetPx.x
+                                                translationY = overscroll.displayOffsetPx.y + risePx
+                                                alpha = latestResultsAlpha
+                                            },
+                                        contentPadding = PaddingValues(
+                                            top = latestHeaderHeightDp,
+                                            bottom = (latestBottomInsetDp + DesignTokens.SPACE_MD_DP).dp,
+                                        ),
+                                    ) {
+                                        item(key = "sr_songs_lbl") {
+                                            val q = latestQuery
+                                            SearchGroupLabel(
+                                                if (q.isEmpty()) "Quick Songs" else "Songs (${latestMatchedSongs.size})",
+                                                currentTokens,
+                                            )
+                                        }
+                                        items(latestMatchedSongs, key = { "sr_s_${it.id}" }) { song ->
+                                            OpaqueSongRow(
+                                                song = song,
+                                                coverIndex = CoverLoader.resolvedCoverIndex(song, latestCoverOverrides),
+                                                coverSource = CoverLoader.resolvedCoverSource(song, latestCoverOverrides),
+                                                titleText = CoverLoader.resolvedTitle(song, latestTitleOverrides),
+                                                artistText = CoverLoader.resolvedArtist(song, latestArtistOverrides),
+                                                isCurrent = latestLoadedSongId == song.id,
+                                                isPlaying = latestIsPlaying && latestLoadedSongId == song.id,
+                                                isFavorite = song.id in latestFavoriteIds,
+                                                tokens = currentTokens,
+                                                onClick = { latestOnPlaySong(song, latestSongs) },
+                                                onToggleFavorite = { latestOnToggleFavorite(song.id) },
+                                                onMoreClick = { latestOnOpenSongMore(song) },
+                                            )
+                                        }
+                                        if (latestMatchedAlbums.isNotEmpty()) {
+                                            item(key = "sr_albums_lbl") {
+                                                SearchGroupLabel("Albums", currentTokens)
+                                            }
+                                            items(latestMatchedAlbums, key = { "sr_al_${it.id}" }) { album ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                                        .clickable {
+                                                            latestOnOpenAlbum(album)
+                                                            latestOnDismiss()
+                                                        }
+                                                        .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                                                ) {
+                                                    BasicText(
+                                                        text = "${album.title} — ${album.artist}",
+                                                        style = TextStyle(fontFamily = currentFont, color = currentPrimary, fontSize = 16.sp),
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Image(
+                                                        imageVector = AppIcons.ChevronRight,
+                                                        contentDescription = null,
+                                                        colorFilter = ColorFilter.tint(chevronInk),
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (latestMatchedArtists.isNotEmpty()) {
+                                            item(key = "sr_artists_lbl") {
+                                                SearchGroupLabel("Artists", currentTokens)
+                                            }
+                                            items(latestMatchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                                        .clickable {
+                                                            latestOnOpenArtist(artist)
+                                                            latestOnDismiss()
+                                                        }
+                                                        .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                                                ) {
+                                                    BasicText(
+                                                        text = artist.name,
+                                                        style = TextStyle(fontFamily = currentFont, color = currentPrimary, fontSize = 16.sp),
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Image(
+                                                        imageVector = AppIcons.ChevronRight,
+                                                        contentDescription = null,
+                                                        colorFilter = ColorFilter.tint(chevronInk),
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (latestMatchedPlaylists.isNotEmpty()) {
+                                            item(key = "sr_pl_lbl") {
+                                                SearchGroupLabel("Playlists", currentTokens)
+                                            }
+                                            items(latestMatchedPlaylists, key = { "sr_pl_${it.id}" }) { pl ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                                        .clickable {
+                                                            latestOnOpenPlaylist(pl)
+                                                            latestOnDismiss()
+                                                        }
+                                                        .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
+                                                ) {
+                                                    BasicText(
+                                                        text = "${pl.name} (${pl.songIds.size})",
+                                                        style = TextStyle(fontFamily = currentFont, color = currentPrimary, fontSize = 16.sp),
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    addView(
+                        compose,
+                        FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                    quickSongsBackdropView = this
+                }
+            },
+            update = { host ->
+                quickSongsBackdropView = host
+            },
+            onRelease = { host ->
+                host.removeAllViews()
+                if (quickSongsBackdropView === host) quickSongsBackdropView = null
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1f)
+                .graphicsLayer {
+                    alpha = scrimAlpha
+                },
+        )
+
+        // Layer 3: ONE unified QWEA0 Liquid Merge glass surface owning BOTH shapes at all times
+        // (opening, at rest with live press deformation, and closing) so there is zero crossfade,
+        // zero rest/morph seam, and identical white frosted matte QWEA0 material on both shapes.
+        val maxBottom = maxOf(
+            capLocal?.bottom ?: 0f,
+            doneLocal?.bottom ?: 0f,
+            searchBtnLocal?.bottom ?: 0f,
+            with(density) { (DesignTokens.MIN_TOUCH_TARGET_DP.dp + DesignTokens.SPACE_LG_DP.dp).toPx() },
+        )
+        val glassSurfaceHeightPx = (maxBottom + 48f * densityPx).coerceAtLeast(140f * densityPx)
+        val defaultShortSidePx = with(density) { DesignTokens.MIN_TOUCH_TARGET_DP.dp.toPx() }
+        val glassShortSidePx = capLocal?.height?.takeIf { it > 1f } ?: defaultShortSidePx
+
+        AndroidView(
+            factory = { ctx ->
+                BatterySafeLiquidGlassView(ctx).also { view ->
+                    markGlassViewPassThrough(view)
+                    applyUnifiedSearchGlass(
+                        view = view,
+                        shortSidePx = glassShortSidePx,
+                        isDark = isDark,
+                        reduceTransparency = effectiveReduceTransparency,
+                        isForeground = isForeground,
+                        isDynamic = isDynamicGlass,
+                        backdropSource = effectiveGlassBackdrop,
+                    )
+                    unifiedGlassView = view
+                }
+            },
+            update = { view ->
+                unifiedGlassView = view
+                applyUnifiedSearchGlass(
+                    view = view,
+                    shortSidePx = glassShortSidePx,
+                    isDark = isDark,
+                    reduceTransparency = effectiveReduceTransparency,
+                    isForeground = isForeground,
+                    isDynamic = isDynamicGlass,
+                    backdropSource = effectiveGlassBackdrop,
+                )
+
+                val glassAlpha = if (useLiquidMerge && hasSearchMorph) {
+                    if (SearchMorphAnchor.morphActive) 1f else 0f
+                } else {
+                    scrimAlpha
+                }
+                view.alpha = glassAlpha
+
+                // Slight vertical plumpness mid-morph (elastic liquid droplet feel)
+                val midPlumpPx = morphMidPulse * 1.6f * densityPx
+
+                // Primary shape: Search button circle -> Search capsule (+ live press swell/drift)
+                when {
+                    useLiquidMerge && hasSearchMorph -> {
+                        val b = searchBtnLocal!!
+                        val c = capLocal!!
+                        // Left edge reaches smoothly outward while right edge lingers briefly near
+                        // the Done body so both shapes split from / merge into one molten circle.
+                        val leftP = morphLerp(openProgress, morphSmoothstep(0f, 0.78f, tClamped), 0.38f)
+                        val rightP = morphSmoothstep(0.14f, 0.90f, tClamped)
+                        val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
+
+                        var rawLeft = morphLerp(b.left, c.left, leftP)
+                        var rawRight = morphLerp(b.right, c.right, rightP)
+                        var rawTop = morphLerp(b.top, c.top, vertP) - midPlumpPx
+                        var rawBottom = morphLerp(b.bottom, c.bottom, vertP) + midPlumpPx
+
+                        // Apply Search capsule press/drag deformation smoothly around its center
+                        val cx = (rawLeft + rawRight) * 0.5f + capDriftXPx
+                        val cy = (rawTop + rawBottom) * 0.5f + capDriftYPx
+                        val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * capSX
+                        val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * capSY
+                        rawLeft = cx - hw
+                        rawRight = cx + hw
+                        rawTop = cy - hh
+                        rawBottom = cy + hh
+
+                        val left = rawLeft.coerceAtMost(rawRight - 2f)
+                        val right = rawRight.coerceAtLeast(left + 2f)
+                        val top = rawTop.coerceAtMost(rawBottom - 2f)
+                        val bottom = rawBottom.coerceAtLeast(top + 2f)
+                        val corner = minOf(right - left, bottom - top) / 2f
+                        view.setPrimaryShape(RectF(left, top, right, bottom), corner)
+                    }
+                    capLocal != null -> {
+                        val cx = (capLocal.left + capLocal.right) * 0.5f + capDriftXPx
+                        val cy = (capLocal.top + capLocal.bottom) * 0.5f + capDriftYPx
+                        val hw = (capLocal.width * 0.5f).coerceAtLeast(1f) * capSX
+                        val hh = (capLocal.height * 0.5f).coerceAtLeast(1f) * capSY
+                        val corner = minOf(hw, hh)
+                        view.setPrimaryShape(
+                            RectF(cx - hw, cy - hh, cx + hw, cy + hh),
+                            corner,
+                        )
+                    }
+                    else -> {
+                        view.setPrimaryShape(RectF(0f, 0f, 1f, 1f), 1f)
+                    }
+                }
+
+                // Secondary shape: splits from Search circle -> Done glass capsule (+ live press swell/drift)
+                when {
+                    useLiquidMerge && hasSplitMorph -> {
+                        val m = searchBtnLocal!!
+                        val d = doneLocal!!
+                        val doneLeftP = morphSmoothstep(0.16f, 0.92f, tClamped)
+                        val doneRightP = morphSmoothstep(0f, 0.85f, tClamped)
+                        val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
+
+                        var rawLeft = morphLerp(m.left, d.left, doneLeftP)
+                        var rawRight = morphLerp(m.right, d.right, doneRightP)
+                        var rawTop = morphLerp(m.top, d.top, vertP) - midPlumpPx * 0.8f
+                        var rawBottom = morphLerp(m.bottom, d.bottom, vertP) + midPlumpPx * 0.8f
+
+                        // Apply Done button immediate press/drag deformation around its center
+                        val cx = (rawLeft + rawRight) * 0.5f + doneDriftXPx
+                        val cy = (rawTop + rawBottom) * 0.5f + doneDriftYPx
+                        val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * doneSX
+                        val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * doneSY
+                        rawLeft = cx - hw
+                        rawRight = cx + hw
+                        rawTop = cy - hh
+                        rawBottom = cy + hh
+
+                        val left = rawLeft.coerceAtMost(rawRight - 2f)
+                        val right = rawRight.coerceAtLeast(left + 2f)
+                        val top = rawTop.coerceAtMost(rawBottom - 2f)
+                        val bottom = rawBottom.coerceAtLeast(top + 2f)
+                        val corner = minOf(right - left, bottom - top) / 2f
+
+                        // Strong viscous metaball bridge peaking mid-morph, zero at both rest ends
+                        val bridgePeak = sin((tClamped / 0.88f).coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f)
+                        val smoothingPx = if (hasSearchMorph && tClamped > 0.004f && tClamped < 0.90f) {
+                            (bridgePeak * (0.65f + 0.35f * bridgePeak) * 36f * densityPx).coerceIn(0f, 180f)
+                        } else {
+                            0f
+                        }
+                        view.setSecondaryShape(
+                            rect = RectF(left, top, right, bottom),
+                            cornerRadiusPx = corner,
+                            smoothing = smoothingPx,
+                        )
+                    }
+                    doneLocal != null -> {
+                        val cx = (doneLocal.left + doneLocal.right) * 0.5f + doneDriftXPx
+                        val cy = (doneLocal.top + doneLocal.bottom) * 0.5f + doneDriftYPx
+                        val hw = (doneLocal.width * 0.5f).coerceAtLeast(1f) * doneSX
+                        val hh = (doneLocal.height * 0.5f).coerceAtLeast(1f) * doneSY
+                        val corner = minOf(hw, hh)
+                        view.setSecondaryShape(
+                            rect = RectF(cx - hw, cy - hh, cx + hw, cy + hh),
+                            cornerRadiusPx = corner,
+                            smoothing = 0f,
+                        )
+                    }
+                    else -> {
+                        view.setSecondaryShape(null, 999f, 0f)
+                    }
+                }
+
+                if (hasRestRects || hasSearchMorph) {
+                    view.invalidate()
+                }
+            },
+            onRelease = { view ->
+                if (unifiedGlassView === view) unifiedGlassView = null
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp)
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(1f, 0.5f)
-                    scaleX = focusScale
-                },
+                .height(with(density) { glassSurfaceHeightPx.toDp() })
+                .zIndex(2f),
+        )
+
+        // Layer 4: interactive header row measured at exact resting bounds (unscaled so morph
+        // anchors match frame 0). All visible frosted matte glass comes exclusively from Layer 3.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .zIndex(3f)
+                .onSizeChanged { headerHeightPx = it.height }
+                .statusBarsPadding()
+                .padding(top = DesignTokens.SPACE_SM_DP.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                    .clip(RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
-                    .background(surface)
-                    .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_MD_DP.dp))
-                    .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
             ) {
-                val iconInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
-                Image(
-                    imageVector = AppIcons.Search,
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(iconInk),
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
-                BasicTextField(
-                    state = queryState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                    cursorBrush = SolidColor(accent),
-                    decorator = TextFieldDecorator { inner ->
-                        Box(modifier = Modifier.padding(vertical = 10.dp)) {
-                            if (queryState.text.isEmpty()) {
-                                BasicText(
-                                    text = "Search songs, albums, artists...",
-                                    style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 16.sp),
+                // Search capsule: halo/rim-only glow (less light than buttons); icon stays sharp always
+                val searchHaloValue = searchHaloProgress.value.coerceIn(0f, 1f)
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                        .onGloballyPositioned { coords ->
+                            capsuleWindowRect = coords.boundsInWindow()
+                            val d = density.density
+                            searchPressPhysics.setSize(
+                                (coords.size.width / d).toDouble(),
+                                (coords.size.height / d).toDouble(),
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            // Observe on Initial pass without consuming so BasicTextField focus & Clear button work unchanged
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial,
+                                )
+                                if (!currentVisible) return@awaitEachGesture
+                                val d = density.density
+                                searchPressPhysics.pointerDown(
+                                    down.position.x.toDouble() / d,
+                                    down.position.y.toDouble() / d,
+                                )
+                                searchTickerRunning = true
+                                searchLightDownPos = down.position
+                                searchLightPos = down.position
+                                searchLightDragDist = 0f
+                                interactionScope.launch {
+                                    if (currentReduceMotion) searchHaloProgress.snapTo(1f)
+                                    else searchHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                }
+                                while (true) {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        searchPressPhysics.pointerUp()
+                                        interactionScope.launch {
+                                            try {
+                                                if (currentReduceMotion) searchHaloProgress.snapTo(0f)
+                                                else searchHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                            } finally {
+                                                if (searchHaloProgress.value <= 0.002f) {
+                                                    searchLightDragDist = 0f
+                                                }
+                                            }
+                                        }
+                                        break
+                                    } else {
+                                        searchPressPhysics.pointerMove(
+                                            change.position.x.toDouble() / d,
+                                            change.position.y.toDouble() / d,
+                                        )
+                                        searchLightPos = change.position
+                                        searchLightDragDist = hypot(
+                                            change.position.x - searchLightDownPos.x,
+                                            change.position.y - searchLightDownPos.y,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    // Subtle elevation shadow matching floating QWEA0 capsule (no white background fill)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                alpha = if (useLiquidMerge && hasSearchMorph) morphSmoothstep(0.18f, 0.72f, tClamped) else scrimAlpha
+                                scaleX = capSX
+                                scaleY = capSY
+                                translationX = capDriftXPx
+                                translationY = capDriftYPx
+                            }
+                            .shadow(
+                                elevation = (8f + 3f * searchHaloValue).dp,
+                                shape = CircleShape,
+                                clip = false,
+                                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.11f),
+                                spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.16f),
+                            ),
+                    )
+
+                    // Capsule halo/rim-only overlay (less light than buttons; NO body wash)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                scaleX = capSX
+                                scaleY = capSY
+                                translationX = capDriftXPx
+                                translationY = capDriftYPx
+                                shape = CircleShape
+                                clip = true
+                            }
+                            .drawBehind {
+                                val p = searchHaloProgress.value.coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    searchHaloRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.minDimension * 0.5f,
+                                        position = searchLightPos,
+                                        dragDistancePx = searchLightDragDist,
+                                        isDark = isDark,
+                                        progress = p,
+                                        haloOnly = true,
+                                        densityPx = densityPx,
+                                    )
+                                }
+                            },
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                            .graphicsLayer {
+                                translationX = capDriftXPx
+                                translationY = capDriftYPx
+                            }
+                            .padding(horizontal = DesignTokens.SPACE_SM_MD_DP.dp),
+                    ) {
+                        val iconGlideX = if (useLiquidMerge && hasSearchMorph) {
+                            val startCx = (searchBtnLocal!!.left + searchBtnLocal.right) / 2f
+                            val endCx = capLocal!!.left + with(density) { (DesignTokens.SPACE_SM_MD_DP.dp + 9.dp).toPx() }
+                            (startCx - endCx) * (1f - openProgress)
+                        } else {
+                            0f
+                        }
+                        val iconGlideY = if (useLiquidMerge && hasSearchMorph) {
+                            val startCy = (searchBtnLocal!!.top + searchBtnLocal.bottom) / 2f
+                            val endCy = (capLocal!!.top + capLocal.bottom) / 2f
+                            (startCy - endCy) * (1f - openProgress)
+                        } else {
+                            0f
+                        }
+                        val baseSearchIconAlpha = if (useLiquidMerge && hasSearchMorph) 1f else scrimAlpha
+                        Image(
+                            imageVector = AppIcons.Search,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(iconInk),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer {
+                                    translationX = iconGlideX
+                                    translationY = iconGlideY
+                                    alpha = baseSearchIconAlpha
+                                },
+                        )
+                        Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
+                        BasicTextField(
+                            state = queryState,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            textStyle = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
+                            cursorBrush = SolidColor(accent),
+                            decorator = TextFieldDecorator { inner ->
+                                Box(modifier = Modifier.padding(vertical = 10.dp)) {
+                                    if (queryState.text.isEmpty()) {
+                                        BasicText(
+                                            text = "Search songs, albums, artists...",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = TextStyle(fontFamily = font, color = textSecondary, fontSize = 16.sp),
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .graphicsLayer { alpha = capsuleTextAlpha },
+                        )
+                        if (query.isNotEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
+                                    .clip(CircleShape)
+                                    .graphicsLayer { alpha = capsuleTextAlpha }
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Clear search"
+                                    }
+                                    .clickable(enabled = visible) { queryState.clearText() },
+                            ) {
+                                Image(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = null,
+                                    colorFilter = ColorFilter.tint(iconInk),
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
-                            inner()
                         }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                if (query.isNotEmpty()) {
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
+
+                // Done glass capsule button: immediate micro-interaction (press light, swell,
+                // stretch, drag); label remains sharp always.
+                val doneLightValue = doneLightProgress.value.coerceIn(0f, 1f)
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
+                            minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp,
+                        )
+                        .onGloballyPositioned { coords ->
+                            doneWindowRect = coords.boundsInWindow()
+                            val d = density.density
+                            donePressPhysics.setSize(
+                                (coords.size.width / d).toDouble(),
+                                (coords.size.height / d).toDouble(),
+                            )
+                        }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Done"
+                            if (currentVisible) {
+                                onClick(label = "Done") {
+                                    currentOnDismiss()
+                                    true
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (!currentVisible) return@awaitEachGesture
+                                down.consume()
+                                val d = density.density
+                                val hitMarginPx = with(density) { 24.dp.toPx() }
+                                donePressPhysics.pointerDown(
+                                    down.position.x.toDouble() / d,
+                                    down.position.y.toDouble() / d,
+                                )
+                                doneTickerRunning = true
+                                doneLightDownPos = down.position
+                                doneLightPos = down.position
+                                doneLightDragDist = 0f
+                                interactionScope.launch {
+                                    if (currentReduceMotion) doneLightProgress.snapTo(1f)
+                                    else doneLightProgress.animateTo(1f, SEARCH_PRESS_LIGHT_IN_SPRING)
+                                }
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        change?.consume()
+                                        donePressPhysics.pointerUp()
+                                        interactionScope.launch {
+                                            try {
+                                                if (currentReduceMotion) doneLightProgress.snapTo(0f)
+                                                else doneLightProgress.animateTo(0f, SEARCH_PRESS_LIGHT_OUT_SPRING)
+                                            } finally {
+                                                if (doneLightProgress.value <= 0.002f) {
+                                                    doneLightDragDist = 0f
+                                                }
+                                            }
+                                        }
+                                        val hit = change != null &&
+                                            change.position.x in -hitMarginPx..(size.width + hitMarginPx) &&
+                                            change.position.y in -hitMarginPx..(size.height + hitMarginPx)
+                                        if (hit && change.changedToUpIgnoreConsumed() && currentVisible) {
+                                            currentOnDismiss()
+                                        }
+                                        break
+                                    } else {
+                                        change.consume()
+                                        donePressPhysics.pointerMove(
+                                            change.position.x.toDouble() / d,
+                                            change.position.y.toDouble() / d,
+                                        )
+                                        doneLightPos = change.position
+                                        doneLightDragDist = hypot(
+                                            change.position.x - doneLightDownPos.x,
+                                            change.position.y - doneLightDownPos.y,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    // Elevation shadow matching LiquidumGlassButton (lifts immediately on press)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                alpha = if (useLiquidMerge && hasSplitMorph) morphSmoothstep(0.18f, 0.72f, tClamped) else scrimAlpha
+                                scaleX = doneSX
+                                scaleY = doneSY
+                                translationX = doneDriftXPx
+                                translationY = doneDriftYPx
+                            }
+                            .shadow(
+                                elevation = (10f + 4.5f * doneLightValue).dp,
+                                shape = CircleShape,
+                                clip = false,
+                                ambientColor = Color.Black.copy(
+                                    alpha = if (isDark) 0.28f + 0.10f * doneLightValue else 0.14f + 0.06f * doneLightValue,
+                                ),
+                                spotColor = Color.Black.copy(
+                                    alpha = if (isDark) 0.36f + 0.12f * doneLightValue else 0.20f + 0.08f * doneLightValue,
+                                ),
+                            ),
+                    )
+
+                    // Button-level press light (inset 3px rim highlight + inset 6px glow + soft sheen, NO white dot)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                scaleX = doneSX
+                                scaleY = doneSY
+                                translationX = doneDriftXPx
+                                translationY = doneDriftYPx
+                                shape = CircleShape
+                                clip = true
+                            }
+                            .drawBehind {
+                                val p = doneLightProgress.value.coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    doneLightRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.minDimension * 0.5f,
+                                        position = doneLightPos,
+                                        dragDistancePx = doneLightDragDist,
+                                        isDark = isDark,
+                                        progress = p,
+                                        haloOnly = false,
+                                        densityPx = densityPx,
+                                    )
+                                }
+                            },
+                    )
+
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clip(CircleShape)
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = "Clear search"
+                            .graphicsLayer {
+                                val labelSwellX = (1f + 0.14f * (doneSX - 1f)).coerceIn(0.95f, 1.18f)
+                                val labelSwellY = (1f + 0.14f * (doneSY - 1f)).coerceIn(0.95f, 1.18f)
+                                scaleX = labelSwellX
+                                scaleY = labelSwellY
+                                translationX = doneDriftXPx
+                                translationY = doneDriftYPx
                             }
-                            .clickable { queryState.clearText() },
+                            .padding(horizontal = 18.dp),
                     ) {
-                        Image(
-                            imageVector = AppIcons.Close,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(iconInk),
-                            modifier = Modifier.size(16.dp),
-                        )
+                        if (doneTextAlpha > 0.01f) {
+                            BasicText(
+                                text = "Done",
+                                maxLines = 1,
+                                style = TextStyle(
+                                    fontFamily = font,
+                                    color = accent,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                modifier = Modifier.graphicsLayer {
+                                    val s = 0.88f + 0.12f * doneTextAlpha
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = doneTextAlpha
+                                },
+                            )
+                        }
                     }
                 }
-            }
-            Spacer(modifier = Modifier.width(DesignTokens.SPACE_SM_DP.dp))
-            PrimaryActionPill(
-                label = "Done",
-                container = surface,
-                contentColor = accent,
-                onClick = onDismiss,
-            )
-        }
-
-        val resultChevronInk = strictIconInk(LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false)
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
-        ) {
-            if (matchedArtists.isNotEmpty()) {
-                item(key = "sr_artists_lbl") {
-                    SearchGroupLabel("Artists", tokens)
-                }
-                items(matchedArtists, key = { "sr_ar_${it.id}" }) { artist ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable {
-                                onOpenArtist(artist)
-                                onDismiss()
-                            }
-                            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            text = artist.name,
-                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Image(
-                            imageVector = AppIcons.ChevronRight,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(resultChevronInk),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-            if (matchedAlbums.isNotEmpty()) {
-                item(key = "sr_albums_lbl") {
-                    SearchGroupLabel("Albums", tokens)
-                }
-                items(matchedAlbums, key = { "sr_al_${it.id}" }) { album ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable {
-                                onOpenAlbum(album)
-                                onDismiss()
-                            }
-                            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            text = "${album.title} — ${album.artist}",
-                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Image(
-                            imageVector = AppIcons.ChevronRight,
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(resultChevronInk),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-            if (matchedPlaylists.isNotEmpty()) {
-                item(key = "sr_pl_lbl") {
-                    SearchGroupLabel("Playlists", tokens)
-                }
-                items(matchedPlaylists, key = { "sr_pl_${it.id}" }) { pl ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
-                            .clickable {
-                                onOpenPlaylist(pl)
-                                onDismiss()
-                            }
-                            .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            text = "${pl.name} (${pl.songIds.size})",
-                            style = TextStyle(fontFamily = font, color = textPrimary, fontSize = 16.sp),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            item(key = "sr_songs_lbl") {
-                SearchGroupLabel(if (query.isEmpty()) "Quick Songs" else "Songs (${matchedSongs.size})", tokens)
-            }
-            items(matchedSongs, key = { "sr_s_${it.id}" }) { song ->
-                OpaqueSongRow(
-                    song = song,
-                    coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
-                    coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
-                    titleText = CoverLoader.resolvedTitle(song, titleOverrides),
-                    artistText = CoverLoader.resolvedArtist(song, artistOverrides),
-                    isCurrent = loadedSongId == song.id,
-                    isPlaying = isPlaying && loadedSongId == song.id,
-                    isFavorite = song.id in favoriteSongIds,
-                    tokens = tokens,
-                    onClick = { onPlaySong(song, songs) },
-                    onToggleFavorite = { onToggleFavorite(song.id) },
-                    onMoreClick = { onOpenSongMore(song) },
-                )
             }
         }
     }
@@ -480,7 +1393,7 @@ private fun SearchGroupLabel(title: String, tokens: AppColorTokens) {
 
 /**
  * Combined Navigation Drawer + Searchable Settings Panel (`§5`: hamburger drawer + Appearance,
- * Tab Labels toggle [OFF default], Theme/Palette, Whole-app Font, Music Pitch/Speed/EQ).
+ * Tab Labels toggle [OFF default], Theme/Palette, Whole-app Font, Music Pitch/EQ).
  * Every toggle uses `LiquidumSwitch` — zero Material switches anywhere.
  */
 @Composable
@@ -495,7 +1408,6 @@ fun DrawerAndSettingsPanel(
     onSetPalette: (AccentPalette) -> Unit,
     onSetFontChoice: (String) -> Unit,
     onSetMotionStyle: (String) -> Unit,
-    onSetSpeed: (Float) -> Unit,
     onSetPitch: (Float) -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
     onSetEqBands: (List<Float>) -> Unit,
@@ -776,25 +1688,17 @@ fun DrawerAndSettingsPanel(
                 }
 
                 if (showAudio) {
-                    if (matchesFilter("speed", "tempo", "audio", "playback")) {
-                        AudioParameterStepperCard(
-                            title = "Playback Speed",
-                            valueText = "${((settings.playbackSpeed * 100).roundToInt() / 100f)}x",
-                            tokens = tokens,
-                            onDecrease = { onSetSpeed((settings.playbackSpeed - 0.05f).coerceIn(0.5f, 2.0f)) },
-                            onReset = { onSetSpeed(1.0f) },
-                            onIncrease = { onSetSpeed((settings.playbackSpeed + 0.05f).coerceIn(0.5f, 2.0f)) },
-                        )
-                    }
-
                     if (matchesFilter("pitch", "tone", "audio", "playback")) {
                         AudioParameterStepperCard(
                             title = "Pitch Shift",
-                            valueText = "${((settings.playbackPitch * 100).roundToInt() / 100f)}x",
+                            valueText = PlaybackRateMath.formatSemitones(settings.playbackPitch),
                             tokens = tokens,
-                            onDecrease = { onSetPitch((settings.playbackPitch - 0.05f).coerceIn(0.5f, 2.0f)) },
+                            onDecrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, -1)) },
                             onReset = { onSetPitch(1.0f) },
-                            onIncrease = { onSetPitch((settings.playbackPitch + 0.05f).coerceIn(0.5f, 2.0f)) },
+                            onIncrease = { onSetPitch(PlaybackRateMath.stepPitchBySemitone(settings.playbackPitch, 1)) },
+                            decreaseLabel = "− 1 st",
+                            resetLabel = "0 st Reset",
+                            increaseLabel = "+ 1 st",
                         )
                     }
 
@@ -955,6 +1859,235 @@ fun SettingsGroupCard(
 }
 
 @Composable
+fun PlaybackSpeedRulerCard(
+    value: Float,
+    tokens: AppColorTokens,
+    onValueChange: (Float) -> Unit,
+    onReset: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val currentValue = rememberUpdatedState(value)
+    val currentOnValueChange = rememberUpdatedState(onValueChange)
+    val display = String.format(Locale.ROOT, "%.2fx", value)
+    val primary = Color(tokens.textPrimaryArgb)
+    val secondary = Color(tokens.textSecondaryArgb)
+    val majorTickColor = remember(secondary) { secondary.copy(alpha = 0.72f) }
+    val minorTickColor = remember(secondary) { secondary.copy(alpha = 0.42f) }
+    val accent = Color(tokens.accentArgb)
+    val backdrop = LocalGlassBackdrop.current
+    val bubbleSurfaceColor = Color(tokens.surfaceArgb)
+    val glassTheme = LocalGlassThemeEnv.current
+    val fontFamily = LocalAppFontFamily.current
+    val bubbleTypeface = remember(fontFamily) {
+        val familyTypeface = when (fontFamily) {
+            FontFamily.Serif -> Typeface.SERIF
+            FontFamily.Monospace -> Typeface.MONOSPACE
+            FontFamily.SansSerif -> Typeface.SANS_SERIF
+            else -> Typeface.DEFAULT
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Typeface.create(familyTypeface, 600, false)
+        } else {
+            Typeface.create(familyTypeface, Typeface.BOLD)
+        }
+    }
+    var qweaBubble by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+
+    DisposableEffect(backdrop, qweaBubble) {
+        val view = qweaBubble
+        if (backdrop != null && view != null) backdrop.registerGlassView(view)
+        onDispose { if (backdrop != null && view != null) backdrop.unregisterGlassView(view) }
+    }
+
+    SettingsGroupCard(title = "Playback Speed ($display)", tokens = tokens) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(94.dp)
+                .pointerInput(density.density) {
+                    val widthPx = size.width.toFloat()
+                    val tickSpacingPx = with(density) { 10.dp.toPx() }
+                    var dragStartValue = 1f
+                    var accumulatedDragPx = 0f
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            accumulatedDragPx = 0f
+                            dragStartValue = currentValue.value +
+                                (offset.x - widthPx / 2f) / tickSpacingPx * SPEED_RULER_VALUE_PER_TICK
+                        },
+                        onDragEnd = {},
+                        onDragCancel = {},
+                    ) { change, dragAmount ->
+                        change.consume()
+                        accumulatedDragPx += dragAmount.x
+                        val next = dragStartValue -
+                            accumulatedDragPx / tickSpacingPx * SPEED_RULER_VALUE_PER_TICK
+                        currentOnValueChange.value(PlaybackRateMath.coerceSpeedRatio(next))
+                    }
+                },
+        ) {
+            // QWEA0 v2.0.11 LiquidGlassButton.kt:48-60 keeps content inside the glass view;
+            // LiquidGlassView.kt:756-768,772-805 captures an explicitly supplied View and documents
+            // the source/host relationship. Keep the
+            // source a same-sheet sibling surface, never the modal host or global page backdrop.
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        val surfaceView = View(ctx).apply {
+                            val color = bubbleSurfaceColor.toArgb()
+                            setBackgroundColor(color)
+                            tag = color
+                        }
+                        addView(
+                            surfaceView,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                        val glassView = BatterySafeLiquidGlassView(ctx).apply {
+                            backdropSource = surfaceView
+                        }
+                        val valueText = TextView(ctx).apply {
+                            gravity = Gravity.CENTER
+                            textAlignment = View.TEXT_ALIGNMENT_CENTER
+                            includeFontPadding = false
+                            maxLines = 1
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                            typeface = bubbleTypeface
+                            setTextColor(primary.toArgb())
+                            text = display
+                        }
+                        glassView.addView(
+                            valueText,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                Gravity.CENTER,
+                            ),
+                        )
+                        addView(
+                            glassView,
+                            FrameLayout.LayoutParams(
+                                with(density) { 72.dp.roundToPx() },
+                                with(density) { 32.dp.roundToPx() },
+                                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                            ),
+                        )
+                        qweaBubble = glassView
+                    }
+                },
+                update = { host ->
+                    val surfaceView = host.getChildAt(0)
+                    val glassView = host.getChildAt(1) as? BatterySafeLiquidGlassView
+                        ?: return@AndroidView
+                    qweaBubble = glassView
+                    val color = bubbleSurfaceColor.toArgb()
+                    if (surfaceView.tag != color) {
+                        surfaceView.setBackgroundColor(color)
+                        surfaceView.tag = color
+                    }
+                    (glassView.getChildAt(0) as? TextView)?.apply {
+                        text = display
+                        setTextColor(primary.toArgb())
+                    }
+                    if (glassView.backdropSource !== surfaceView) glassView.backdropSource = surfaceView
+                    val isDark = glassTheme?.appearanceSnapshot?.isDark ?: false
+                    val reduced = glassTheme?.reduceTransparency ?: false
+                    val shortSidePx = with(density) { 32.dp.toPx() }
+                    val cfg = Qwea0GlassConfigs.configKey(
+                        shortSidePx = shortSidePx,
+                        isDark = isDark,
+                        reduceTransparency = reduced,
+                        isForeground = backdrop?.isForeground ?: true,
+                        isDynamic = backdrop?.isDynamicActive ?: false,
+                        backdropSource = surfaceView,
+                    )
+                    if (glassView.appliedConfigKey != cfg) {
+                        glassView.appliedConfigKey = cfg
+                        Qwea0GlassConfigs.applyClearButton(
+                            view = glassView,
+                            shortSidePx = shortSidePx,
+                            isDark = isDark,
+                            reduceTransparency = reduced,
+                            isForeground = backdrop?.isForeground ?: true,
+                            isDynamic = backdrop?.isDynamicActive ?: false,
+                            backdropSource = surfaceView,
+                        )
+                        glassView.invalidate()
+                    }
+                },
+                modifier = Modifier.matchParentSize(),
+            )
+
+            Canvas(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(64.dp),
+            ) {
+                val tickSpacing = 10.dp.toPx()
+                val majorMaxHeight = 24.dp.toPx()
+                val minorMaxHeight = 14.dp.toPx()
+                val minTickHeight = 5.dp.toPx()
+                val bottomInset = 5.dp.toPx()
+                val tickStrokeWidth = 1.5.dp.toPx()
+                val centerStrokeWidth = 2.dp.toPx()
+                val centerTopY = 2.dp.toPx()
+
+                val valuePerTick = SPEED_RULER_VALUE_PER_TICK
+                val tickCount = ((PlaybackRateMath.MAX_SPEED_RATIO - PlaybackRateMath.MIN_SPEED_RATIO) / valuePerTick)
+                    .roundToInt()
+                val centerValueIndex = (value - PlaybackRateMath.MIN_SPEED_RATIO) / valuePerTick
+                val centerX = size.width / 2f
+                val halfSpan = size.width / 2f
+                val safeHalfSpan = halfSpan.coerceAtLeast(1f)
+                val first = ((centerValueIndex - halfSpan / tickSpacing).toInt() - 1).coerceAtLeast(0)
+                val last = ((centerValueIndex + halfSpan / tickSpacing).toInt() + 1).coerceAtMost(tickCount)
+                val y = size.height - bottomInset
+                for (index in first..last) {
+                    val x = centerX + (index - centerValueIndex) * tickSpacing
+                    if (x < 0f || x > size.width) continue
+                    val major = index % SPEED_RULER_MAJOR_EVERY == 0
+                    val maxHeight = if (major) majorMaxHeight else minorMaxHeight
+                    val distance = (abs(x - centerX) / safeHalfSpan).coerceIn(0f, 1f)
+                    val height = minTickHeight + (maxHeight - minTickHeight) * (1f - distance)
+                    drawLine(
+                        color = if (major) majorTickColor else minorTickColor,
+                        start = Offset(x, y - height),
+                        end = Offset(x, y),
+                        strokeWidth = tickStrokeWidth,
+                        cap = StrokeCap.Round,
+                    )
+                }
+                drawLine(
+                    color = accent,
+                    start = Offset(centerX, centerTopY),
+                    end = Offset(centerX, size.height),
+                    strokeWidth = centerStrokeWidth,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            PrimaryActionPill(
+                label = "1.00x Reset",
+                container = accent,
+                contentColor = Color(tokens.onAccentArgb),
+                onClick = onReset,
+            )
+        }
+    }
+}
+
+private const val SPEED_RULER_VALUE_PER_TICK = 0.01f
+private const val SPEED_RULER_MAJOR_EVERY = 5
+
+@Composable
 fun AudioParameterStepperCard(
     title: String,
     valueText: String,
@@ -962,6 +2095,9 @@ fun AudioParameterStepperCard(
     onDecrease: () -> Unit,
     onReset: () -> Unit,
     onIncrease: () -> Unit,
+    decreaseLabel: String = "− 0.05x",
+    resetLabel: String = "1.00x Reset",
+    increaseLabel: String = "+ 0.05x",
 ) {
     val font = LocalAppFontFamily.current
     val textPrimary = Color(tokens.textPrimaryArgb)
@@ -978,19 +2114,19 @@ fun AudioParameterStepperCard(
                 .horizontalScroll(rememberScrollState()),
         ) {
             PrimaryActionPill(
-                label = "− 0.05x",
+                label = decreaseLabel,
                 container = subtle,
                 contentColor = textPrimary,
                 onClick = onDecrease,
             )
             PrimaryActionPill(
-                label = "1.00x Reset",
+                label = resetLabel,
                 container = accent,
                 contentColor = onAccent,
                 onClick = onReset,
             )
             PrimaryActionPill(
-                label = "+ 0.05x",
+                label = increaseLabel,
                 container = subtle,
                 contentColor = textPrimary,
                 onClick = onIncrease,
@@ -1264,6 +2400,7 @@ fun ChangeCoverSheet(
             }
         }
     }
+
 }
 
 @Composable
@@ -1329,6 +2466,7 @@ fun AddToPlaylistModal(
         }
     }
 }
+
 
 @Composable
 fun AddTracksToPlaylistModal(
@@ -1426,6 +2564,7 @@ fun AddTracksToPlaylistModal(
         }
     }
 }
+
 
 @Composable
 fun AudioPermissionRationaleModal(

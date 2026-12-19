@@ -1,9 +1,11 @@
 package com.spike.glass.app
 
+import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -16,16 +18,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,26 +42,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.spike.glass.app.data.AppSettingsState
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.LocalLibrarySnapshot
 import com.spike.glass.app.data.LocalMusicRepository
+import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.PrefsStore
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.data.SyntheticLibrary
+import com.spike.glass.app.glass.DockScrollCompactState
 import com.spike.glass.app.glass.FloatingGlassDock
 import com.spike.glass.app.glass.GlassBackdropState
 import com.spike.glass.app.glass.GlassThemeEnv
 import com.spike.glass.app.glass.HaloFrameStepper
+import com.spike.glass.app.glass.HaloRenderDebug
 import com.spike.glass.app.glass.HardwareShaderHost
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.MiniPlayerDisplayState
 import com.spike.glass.app.glass.backdropLumaEstimate
 import com.spike.glass.app.player.AudioPlaybackController
+import com.spike.glass.app.player.PlaybackSessionService
 import com.spike.glass.app.ui.AddToPlaylistModal
 import com.spike.glass.app.ui.AddTracksToPlaylistModal
 import com.spike.glass.app.ui.AppThemeSupport
@@ -78,6 +87,8 @@ import com.spike.glass.app.ui.SearchOverlayPanel
 import com.spike.glass.app.ui.SongMoreActionsSheet
 import com.spike.glass.app.ui.TopRightPersistentChrome
 import com.spike.glass.design.optics.GlassAppearance
+import com.spike.glass.design.permission.AudioPermissionAction
+import com.spike.glass.design.permission.AudioPermissionFlow
 import com.spike.glass.design.player.PlaylistOperations
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.physics.PlaybackUiState
@@ -107,11 +118,13 @@ private class MusicPlayerAppState(
     var rescanNonce by mutableIntStateOf(0)
     var localSnapshot by mutableStateOf<LocalLibrarySnapshot?>(null)
     var hasCompletedInitialLocalScan by mutableStateOf(!initialPermission)
-    var showAudioRationale by mutableStateOf(!initialPermission && !initialSettings.hasRequestedAudioPermission)
+    var showAudioRationale by mutableStateOf(!initialPermission && !initialSettings.hasDismissedAudioRationale)
 
     var selectedTab by mutableStateOf(GlassTab.HOME)
     var detailRoute by mutableStateOf<DetailRoute>(DetailRoute.None)
     var searchOpen by mutableStateOf(false)
+    var searchOriginDetailRoute by mutableStateOf<DetailRoute?>(null)
+    var detailOpenedFromSearch by mutableStateOf(false)
     var drawerSettingsOpen by mutableStateOf(false)
     var nowPlayingOpen by mutableStateOf(false)
     var nowPlayingShowLyrics by mutableStateOf(false)
@@ -125,6 +138,7 @@ private class MusicPlayerAppState(
 
     var bottomInsetDp by mutableStateOf(DesignTokens.BOTTOM_OFFSET_DP + DesignTokens.CAPSULE_HEIGHT_DP)
 
+    val dockCompactState = DockScrollCompactState(initialCompact = false)
     val npAnimatable = Animatable(0f)
 
     val appearance = GlassAppearance(
@@ -195,10 +209,40 @@ class MainActivity : ComponentActivity() {
     private var appState: MusicPlayerAppState? = null
     private var unregisterObserver: (() -> Unit)? = null
     private lateinit var audioPermissionLauncher: ActivityResultLauncher<String>
+    private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
+    private var notificationPermissionRequested = false
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && !notificationPermissionRequested &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionRequested = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == PlaybackSessionService.ACTION_OPEN_NOW_PLAYING) {
+            appState?.nowPlayingOpen = true
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Capture failures before Activity, Compose, or shader initialization (`KNOWN-BUGS.md` §1).
         CrashCapture.install(this)
+        // §24 flicker instrumentation: counters run only in debuggable builds, never in release.
+        HaloRenderDebug.debuggable =
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        // §5 real lyrics: the app's music lyrics folders (user places .lrc files there).
+        LyricsCatalog.attachRoots(
+            listOfNotNull(
+                java.io.File(filesDir, "lyrics"),
+                getExternalFilesDir("lyrics"),
+            ),
+        )
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
@@ -232,6 +276,10 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
+        notificationPermissionLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { }
+
         val prefsStore = PrefsStore(this)
         val initialSettings = prefsStore.load()
         val initialPermission = LocalMusicRepository.hasAudioPermission(this)
@@ -251,7 +299,7 @@ class MainActivity : ComponentActivity() {
             initialEqEnabled = initialSettings.eqEnabled,
             initialEqBandsDb = initialSettings.eqBandsDb,
             context = this,
-        )
+        ).apply { onPlaybackRequested = ::requestNotificationPermission }
 
         val backdropState = GlassBackdropState(
             shaderHost = HardwareShaderHost(),
@@ -274,6 +322,9 @@ class MainActivity : ComponentActivity() {
             onSystemBarsChanged = { dark -> applySystemBarsTheme(dark) }
         }
         appState = state
+        if (intent?.action == PlaybackSessionService.ACTION_OPEN_NOW_PLAYING) {
+            state.nowPlayingOpen = true
+        }
 
         audioPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission(),
@@ -292,18 +343,26 @@ class MainActivity : ComponentActivity() {
         val requestPermissionFromBanner: () -> Unit = {
             val perm = LocalMusicRepository.requiredAudioPermission()
             val grantedNow = LocalMusicRepository.hasAudioPermission(this)
-            if (grantedNow) {
-                state.hasAudioPermission = true
-                state.hasCompletedInitialLocalScan = false
-                state.rescanNonce++
-            } else {
-                val canShowSystemPrompt = !state.settings.hasRequestedAudioPermission ||
-                    ActivityCompat.shouldShowRequestPermissionRationale(this, perm)
-                if (canShowSystemPrompt) {
+            when (
+                AudioPermissionFlow.action(
+                    permissionGranted = grantedNow,
+                    hasRequestedBefore = state.settings.hasRequestedAudioPermission,
+                    shouldShowSystemRationale = ActivityCompat.shouldShowRequestPermissionRationale(this, perm),
+                )
+            ) {
+                AudioPermissionAction.ALREADY_GRANTED -> {
+                    state.hasAudioPermission = true
+                    state.showAudioRationale = false
+                    state.hasCompletedInitialLocalScan = false
+                    state.rescanNonce++
+                }
+                AudioPermissionAction.REQUEST_SYSTEM_DIALOG -> {
+                    // Persist only an actual system-dialog attempt; dismissing our explanation is separate.
                     prefsStore.setHasRequestedAudioPermission(true)
                     state.settings = state.settings.copy(hasRequestedAudioPermission = true)
                     audioPermissionLauncher.launch(perm)
-                } else {
+                }
+                AudioPermissionAction.OPEN_APP_SETTINGS -> {
                     runCatching {
                         startActivity(
                             Intent(
@@ -445,6 +504,10 @@ private fun BackdropCoordinatorAndContent(
     onSystemBarsTheme: (Boolean) -> Unit,
     onGrantAudioPermission: () -> Unit,
 ) {
+    // Search state lives above the library/Now Playing composition boundary so exact return
+    // preserves the query and grouped-result scroll position.
+    val searchQueryState = rememberTextFieldState()
+    val searchListState = rememberLazyListState()
     val systemDark = isSystemInDarkTheme()
     LaunchedEffect(systemDark) {
         if (state.systemDark != systemDark) {
@@ -459,6 +522,7 @@ private fun BackdropCoordinatorAndContent(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val densityPx = LocalDensity.current.density
     LaunchedEffect(state.hasAudioPermission, state.rescanNonce) {
         if (state.hasAudioPermission) {
             val prevIsReal = state.localSnapshot?.isRealLibrary == true
@@ -479,10 +543,18 @@ private fun BackdropCoordinatorAndContent(
     val loadedSong = state.player.currentSong
     val isPlaying = state.player.playbackState == PlaybackUiState.PLAYING
 
+    SideEffect {
+        state.dockCompactState.bind(
+            enabled = !state.searchOpen && loadedSong != null,
+            densityPx = densityPx,
+        )
+    }
+
     LaunchedEffect(loadedSong) {
         if (loadedSong == null) {
             state.nowPlayingOpen = false
             state.nowPlayingSheet = NowPlayingSheet.NONE
+            state.dockCompactState.expand()
         }
     }
 
@@ -569,13 +641,17 @@ private fun BackdropCoordinatorAndContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) }
+                        .nestedScroll(state.dockCompactState.nestedScrollConnection)
                         .nestedScroll(state.backdropState.scrollInvalidator),
                 ) {
                     LibraryScreenHost(
                         selectedTab = state.selectedTab,
                         detailRoute = state.detailRoute,
                         onOpenDetail = { state.detailRoute = it },
-                        onCloseDetail = { state.detailRoute = DetailRoute.None },
+                        onCloseDetail = {
+                            state.detailRoute = DetailRoute.None
+                            state.dockCompactState.expand()
+                        },
                         songs = state.songs,
                         albums = state.albums,
                         artists = state.artists,
@@ -642,6 +718,8 @@ private fun BackdropCoordinatorAndContent(
 
                     SearchOverlayPanel(
                         visible = state.searchOpen,
+                        queryState = searchQueryState,
+                        listState = searchListState,
                         reduceMotion = state.reduceMotion,
                         songs = state.songs,
                         albums = state.albums,
@@ -655,14 +733,26 @@ private fun BackdropCoordinatorAndContent(
                         isPlaying = isPlaying,
                         bottomInsetDp = state.bottomInsetDp,
                         tokens = tokens,
-                        onDismiss = { state.searchOpen = false },
+                        onDismiss = {
+                            state.searchOpen = false
+                            if (!state.detailOpenedFromSearch) state.searchOriginDetailRoute = null
+                        },
                         onPlaySong = { song, list ->
                             val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
                             state.player.playQueue(list, idx)
                         },
-                        onOpenAlbum = { state.detailRoute = DetailRoute.AlbumDetail(it.id) },
-                        onOpenArtist = { state.detailRoute = DetailRoute.ArtistDetail(it.id) },
-                        onOpenPlaylist = { state.detailRoute = DetailRoute.PlaylistDetail(it.id) },
+                        onOpenAlbum = {
+                            state.detailOpenedFromSearch = true
+                            state.detailRoute = DetailRoute.AlbumDetail(it.id)
+                        },
+                        onOpenArtist = {
+                            state.detailOpenedFromSearch = true
+                            state.detailRoute = DetailRoute.ArtistDetail(it.id)
+                        },
+                        onOpenPlaylist = {
+                            state.detailOpenedFromSearch = true
+                            state.detailRoute = DetailRoute.PlaylistDetail(it.id)
+                        },
                         onToggleFavorite = { songId ->
                             val next = if (songId in state.settings.favoriteSongIds) {
                                 state.settings.favoriteSongIds - songId
@@ -727,6 +817,8 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         visible = !state.searchOpen,
                         reduceMotion = state.reduceMotion,
                         onSearchClick = {
+                            state.searchOriginDetailRoute = state.detailRoute
+                            state.detailOpenedFromSearch = false
                             state.searchOpen = true
                             state.drawerSettingsOpen = false
                         },
@@ -741,8 +833,11 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         onTabSelected = { tab ->
                             state.selectedTab = tab
                             state.detailRoute = DetailRoute.None
+                            state.detailOpenedFromSearch = false
+                            state.searchOriginDetailRoute = null
                             state.drawerSettingsOpen = false
                             state.searchOpen = false
+                            state.dockCompactState.onTabSwitched()
                         },
                         showTabLabels = state.settings.showTabLabels,
                         miniPlayer = MiniPlayerDisplayState(
@@ -771,6 +866,10 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         onOpenNowPlaying = {
                             if (loadedSong != null) state.nowPlayingOpen = true
                         },
+                        onMenuClick = {
+                            state.drawerSettingsOpen = !state.drawerSettingsOpen
+                        },
+                        compactState = state.dockCompactState,
                         onBottomInsetDpChanged = { state.bottomInsetDp = it },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
@@ -823,8 +922,8 @@ private fun ModalOverlayLayer(
         when {
             state.showAudioRationale -> {
                 state.showAudioRationale = false
-                state.prefsStore.setHasRequestedAudioPermission(true)
-                state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+                state.prefsStore.setHasDismissedAudioRationale(true)
+                state.settings = state.settings.copy(hasDismissedAudioRationale = true)
             }
             state.audioSettingsModalOpen -> state.audioSettingsModalOpen = false
             state.nowPlayingSheet != NowPlayingSheet.NONE -> state.nowPlayingSheet = NowPlayingSheet.NONE
@@ -833,9 +932,21 @@ private fun ModalOverlayLayer(
             state.addTracksPlaylistId != null -> state.addTracksPlaylistId = null
             state.actionSheetSong != null -> state.actionSheetSong = null
             state.drawerSettingsOpen -> state.drawerSettingsOpen = false
-            state.searchOpen -> state.searchOpen = false
+            // Collapse Now Playing first; search remains mounted in state and is restored underneath.
             state.nowPlayingOpen -> state.nowPlayingOpen = false
-            state.detailRoute != DetailRoute.None -> state.detailRoute = DetailRoute.None
+            state.searchOpen -> {
+                state.searchOpen = false
+                state.searchOriginDetailRoute = null
+            }
+            state.detailRoute != DetailRoute.None && state.detailOpenedFromSearch -> {
+                state.detailRoute = state.searchOriginDetailRoute ?: DetailRoute.None
+                state.detailOpenedFromSearch = false
+                state.searchOpen = true
+            }
+            state.detailRoute != DetailRoute.None -> {
+                state.detailRoute = DetailRoute.None
+                state.dockCompactState.expand()
+            }
         }
     }
 
@@ -859,6 +970,7 @@ private fun ModalOverlayLayer(
                     onSelectTab = { tab ->
                         state.selectedTab = tab
                         state.detailRoute = DetailRoute.None
+                        state.dockCompactState.onTabSwitched()
                     },
                     onToggleTabLabels = { v ->
                         state.prefsStore.setShowTabLabels(v)
@@ -883,11 +995,6 @@ private fun ModalOverlayLayer(
                     onSetMotionStyle = { m ->
                         state.prefsStore.setMotionStyle(m)
                         state.settings = state.settings.copy(motionStyleId = m)
-                    },
-                    onSetSpeed = { sp ->
-                        state.prefsStore.setPlaybackSpeed(sp)
-                        state.player.setAudioSpeed(sp)
-                        state.settings = state.settings.copy(playbackSpeed = sp)
                     },
                     onSetPitch = { pt ->
                         state.prefsStore.setPlaybackPitch(pt)
@@ -1043,11 +1150,6 @@ private fun ModalOverlayLayer(
                 NowPlayingAudioSheet(
                     settings = state.settings,
                     tokens = tokens,
-                    onSetSpeed = { sp ->
-                        state.prefsStore.setPlaybackSpeed(sp)
-                        state.player.setAudioSpeed(sp)
-                        state.settings = state.settings.copy(playbackSpeed = sp)
-                    },
                     onSetPitch = { pt ->
                         state.prefsStore.setPlaybackPitch(pt)
                         state.player.setAudioPitch(pt)
@@ -1121,14 +1223,14 @@ private fun ModalOverlayLayer(
                     tokens = tokens,
                     onContinue = {
                         state.showAudioRationale = false
-                        state.prefsStore.setHasRequestedAudioPermission(true)
-                        state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+                        state.prefsStore.setHasDismissedAudioRationale(true)
+                        state.settings = state.settings.copy(hasDismissedAudioRationale = true)
                         onGrantAudioPermission()
                     },
                     onNotNow = {
                         state.showAudioRationale = false
-                        state.prefsStore.setHasRequestedAudioPermission(true)
-                        state.settings = state.settings.copy(hasRequestedAudioPermission = true)
+                        state.prefsStore.setHasDismissedAudioRationale(true)
+                        state.settings = state.settings.copy(hasDismissedAudioRationale = true)
                     },
                 )
             }
