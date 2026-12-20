@@ -899,6 +899,8 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                 song = loadedSong,
                 resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
                 resolvedArtist = CoverLoader.resolvedArtist(loadedSong, state.settings.songArtistOverrides),
+                resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
+                songCoverOverrides = state.settings.songCoverOverrides,
                 isFavorite = loadedSong.id in state.settings.favoriteSongIds,
                 showLyrics = state.nowPlayingShowLyrics,
                 onToggleLyrics = { state.nowPlayingShowLyrics = !state.nowPlayingShowLyrics },

@@ -1,6 +1,7 @@
 package com.spike.glass.app.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -114,6 +115,7 @@ import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.AudioPlaybackController
+import com.spike.glass.design.player.PaletteColorMath
 import com.spike.glass.design.player.PauseColorMath
 import com.spike.glass.design.player.PlaybackRateMath
 import com.spike.glass.design.player.PlaybackTimeFormat
@@ -147,6 +149,12 @@ private const val NP_PAUSE_EASE_MS = 450
  */
 private const val NP_CAPSULE_SCALE_RESPONSE = 0.40f
 private const val NP_CAPSULE_DRIFT_RESPONSE = 0.40f
+
+private const val NP_CAPSULE_ANGLE_DEG_PER_SEC = 28f
+private const val NP_CAPSULE_HARMONY_EASE_MS = 550
+private const val NP_CAPSULE_DEFAULT_HUE = 194f
+private const val NP_CAPSULE_DEFAULT_SAT = 0.71f
+private val NP_CAPSULE_HALO_PALETTE = Triple(0xFFff5005L, 0xFFd0bce1L, 0xFFdbba95L)
 
 /** `§4`: eases one gradient palette colour toward dark monochrome as the pause factor rises. */
 private fun Color.pauseAdjusted(factor: Float): Color =
@@ -327,6 +335,57 @@ private fun rememberSpeedPhase(
     return phase
 }
 
+/**
+ * Ping-pong angle driver for `NP_INNER_CAPSULE` (0..360..0 with no wrap snap).
+ * Runs while active and foreground regardless of play/pause; stops when `reduceMotion` is on,
+ * offscreen, backgrounded, or `speed <= 0.004f`. Returns a draw-phase getter so reading the angle
+ * inside `Canvas` does not recompose `NowPlayingGlassOverlay` per frame.
+ */
+@Composable
+private fun rememberPingPongAngleState(
+    initialAngleDeg: Float,
+    speed: Float,
+    active: Boolean,
+    reduceMotion: Boolean,
+): () -> Float {
+    val clampedInitial = initialAngleDeg.coerceIn(0f, 360f)
+    val angleState = remember { mutableFloatStateOf(clampedInitial) }
+    val dirState = remember { mutableFloatStateOf(1f) }
+    val safeSpeed = if (speed.isFinite()) speed.coerceAtLeast(0f) else 0f
+    val currentSpeed by rememberUpdatedState(safeSpeed)
+
+    LaunchedEffect(clampedInitial) {
+        angleState.floatValue = clampedInitial
+        dirState.floatValue = 1f
+    }
+
+    LaunchedEffect(active, reduceMotion, safeSpeed > 0.004f) {
+        if (!active || reduceMotion || safeSpeed <= 0.004f) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                lastNs = ns
+                val step = dt * currentSpeed * NP_CAPSULE_ANGLE_DEG_PER_SEC
+                if (step > 0f && step.isFinite()) {
+                    val span = 360f
+                    val cycle = 2f * span
+                    val unfolded = if (dirState.floatValue >= 0f) angleState.floatValue else cycle - angleState.floatValue
+                    val pos = (unfolded + step) % cycle
+                    if (pos <= span) {
+                        angleState.floatValue = pos
+                        dirState.floatValue = 1f
+                    } else {
+                        angleState.floatValue = cycle - pos
+                        dirState.floatValue = -1f
+                    }
+                }
+            }
+        }
+    }
+    return remember(angleState) { { angleState.floatValue } }
+}
+
 @Composable
 private fun VerticalGradientSurface(
     colorStops: Array<Pair<Float, Color>>,
@@ -386,6 +445,7 @@ private fun LinearGradientSurface(
     modifier: Modifier = Modifier,
     maxBlurDp: Float = 28f,
     maxCellDp: Float = 28f,
+    angleDegProvider: (() -> Float)? = null,
 ) {
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
@@ -396,7 +456,8 @@ private fun LinearGradientSurface(
             val w = size.width
             val h = size.height
             if (w <= 1f || h <= 1f) return@Canvas
-            val rad = angleDeg.toDouble() * PI / 180.0
+            val activeAngleDeg = angleDegProvider?.invoke() ?: angleDeg
+            val rad = activeAngleDeg.toDouble() * PI / 180.0
             val dx = cos(rad).toFloat()
             val dy = sin(rad).toFloat()
             val halfSpan = (sqrt(w * w + h * h) * 0.5f * spread.coerceIn(0.15f, 1.5f)).coerceAtLeast(1f)
@@ -1012,6 +1073,8 @@ fun NowPlayingGlassOverlay(
     song: Song,
     resolvedTitle: String,
     resolvedArtist: String,
+    resolvedCoverIndex: Int?,
+    songCoverOverrides: Map<Int, Int>,
     isFavorite: Boolean,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
@@ -1054,6 +1117,62 @@ fun NowPlayingGlassOverlay(
             isForeground &&
             transitionProgress > 0.001f,
         reduceMotion = reduceMotion,
+    )
+    val capsuleAngleProvider = rememberPingPongAngleState(
+        initialAngleDeg = capsuleCfg?.angleDeg ?: 208f,
+        speed = capsuleSpeed,
+        active = capsuleCfg != null &&
+            capsuleCfg.enabled &&
+            capsuleCfg.intensity > 0.004f &&
+            !reduceMotion &&
+            isForeground &&
+            transitionProgress > 0.001f,
+        reduceMotion = reduceMotion,
+    )
+
+    val coverSrc = remember(song.id, resolvedCoverIndex, songCoverOverrides) {
+        CoverLoader.resolvedCoverSource(song, songCoverOverrides).let { src ->
+            if (resolvedCoverIndex != null) src.copy(coverIndex = resolvedCoverIndex) else src
+        }
+    }
+    val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverSrc.hasArt && !showLyrics)
+    val targetCapsulePalette = if (showLyrics || !coverSrc.hasArt) {
+        NP_CAPSULE_HALO_PALETTE
+    } else {
+        coverPalette
+    }
+    var heldCapsulePalette by remember { mutableStateOf(targetCapsulePalette) }
+    LaunchedEffect(targetCapsulePalette) {
+        if (targetCapsulePalette != null) {
+            heldCapsulePalette = targetCapsulePalette
+        }
+    }
+    val effectiveCapsulePalette = targetCapsulePalette ?: heldCapsulePalette
+    val capsuleHarmonyBaseColor = remember(effectiveCapsulePalette, capsuleCfg?.hue, capsuleCfg?.saturation, isDark) {
+        val baseHsl = if (effectiveCapsulePalette != null) {
+            PaletteColorMath.computeCapsuleHarmonyHsl(
+                dominantArgb = effectiveCapsulePalette.first,
+                vibrantArgb = effectiveCapsulePalette.second,
+                mutedArgb = effectiveCapsulePalette.third,
+                isDark = isDark,
+            )
+        } else {
+            PaletteColorMath.capsuleAchromaticFallbackHsl(isDark)
+        }
+        val hueOffset = (capsuleCfg?.hue ?: NP_CAPSULE_DEFAULT_HUE) - NP_CAPSULE_DEFAULT_HUE
+        val satGain = ((capsuleCfg?.saturation ?: NP_CAPSULE_DEFAULT_SAT) / NP_CAPSULE_DEFAULT_SAT)
+            .coerceIn(0f, 1.5f)
+        Color.hsl(
+            hue = PaletteColorMath.wrapHueDegrees((baseHsl.hueDegrees + hueOffset).toDouble()),
+            saturation = (baseHsl.saturation * satGain).coerceIn(0f, 1f),
+            lightness = baseHsl.lightness.coerceIn(0f, 1f),
+            alpha = 1f,
+        )
+    }
+    val animatedCapsuleBaseColor by animateColorAsState(
+        targetValue = capsuleHarmonyBaseColor,
+        animationSpec = if (reduceMotion) snap() else tween(NP_CAPSULE_HARMONY_EASE_MS, easing = FastOutSlowInEasing),
+        label = "npCapsuleHarmonyColor",
     )
 
     val lyricsLines = LyricsCatalog.rememberLinesFor(song)
@@ -1313,7 +1432,7 @@ fun NowPlayingGlassOverlay(
 
             // NP_CAPSULE gradient overlay: OFF = not drawn, ON = live angle/span/sheen/hue/sat/opacity + blur/pixel/speed
             if (capsuleCfg != null && capsuleCfg.enabled && capsuleCfg.intensity > 0.004f) {
-                val baseCol = gradientSectionColor(capsuleCfg, isDark, capsuleCfg.intensity)
+                val baseCol = animatedCapsuleBaseColor.copy(alpha = capsuleCfg.intensity.coerceIn(0f, 1f))
                 val sheenBase = lerp(baseCol, Color.White, (0.28f * capsuleCfg.softness).coerceIn(0f, 0.5f))
                 val baseMidStop = (0.26f + capsuleCfg.softness * 0.44f).coerceIn(0.12f, 0.88f)
                 val midStop = if (capsuleSpeed > 0.004f) {
@@ -1337,6 +1456,7 @@ fun NowPlayingGlassOverlay(
                     pixelAmount = capsulePixel,
                     maxBlurDp = 28f,
                     maxCellDp = 28f,
+                    angleDegProvider = capsuleAngleProvider,
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
