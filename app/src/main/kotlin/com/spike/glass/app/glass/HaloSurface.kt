@@ -449,9 +449,9 @@ fun AnimatedHaloSurface(
     val phaseTracker = remember { HaloPhaseTracker() }
     val effectivePhase = phaseTracker.advance(phase, speedFactor)
 
-    val c0Argb = adjustHaloColorArgb(haloCfg.color0Argb, hueShiftDeg, saturationMul, pauseFactor, hsvBuf)
-    val c1Argb = adjustHaloColorArgb(haloCfg.color1Argb, hueShiftDeg, saturationMul, pauseFactor, hsvBuf)
-    val c2Argb = adjustHaloColorArgb(haloCfg.color2Argb, hueShiftDeg, saturationMul, pauseFactor, hsvBuf)
+    val c0Argb = adjustHaloColorArgb(haloCfg.color0Argb.toInt(), hueShiftDeg, saturationMul, pauseFactor, hsvBuf)
+    val c1Argb = adjustHaloColorArgb(haloCfg.color1Argb.toInt(), hueShiftDeg, saturationMul, pauseFactor, hsvBuf)
+    val c2Argb = adjustHaloColorArgb(haloCfg.color2Argb.toInt(), hueShiftDeg, saturationMul, pauseFactor, hsvBuf)
 
     Canvas(
         modifier = modifier.graphicsLayer {
