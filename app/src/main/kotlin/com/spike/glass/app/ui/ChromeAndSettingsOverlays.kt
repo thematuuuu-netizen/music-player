@@ -178,6 +178,7 @@ enum class SettingsSectionTab(val label: String) {
     APPEARANCE("Appearance"),
     AUDIO("Audio & EQ"),
     ACCESSIBILITY("Accessibility"),
+    GRADIENTS("Gradients"),
 }
 
 // ================================================================================================
@@ -3900,6 +3901,7 @@ fun DrawerAndSettingsPanel(
                 val showAppearance = activeSection == SettingsSectionTab.ALL || activeSection == SettingsSectionTab.APPEARANCE
                 val showAudio = activeSection == SettingsSectionTab.ALL || activeSection == SettingsSectionTab.AUDIO
                 val showA11y = activeSection == SettingsSectionTab.ALL || activeSection == SettingsSectionTab.ACCESSIBILITY
+                val showGradients = activeSection == SettingsSectionTab.ALL || activeSection == SettingsSectionTab.GRADIENTS
 
                 if (showAppearance) {
                     if (matchesFilter("tab", "label", "dock", "appearance")) {
@@ -4101,6 +4103,175 @@ fun DrawerAndSettingsPanel(
                             onCheckedChange = onSetHighContrast,
                             tokens = tokens,
                         )
+                    }
+                }
+
+                if (showGradients) {
+                    val gradientController = LocalGradientTuningController.current
+                    if (gradientController != null &&
+                        matchesFilter("gradient", "fx", "blur", "capsule", "halo", "bass")
+                    ) {
+                        var expandedSectionId by remember {
+                            mutableStateOf<GradientSectionId?>(null)
+                        }
+                        val gradFont = LocalAppFontFamily.current
+                        val gradCardBg = Color(tokens.surfaceArgb)
+                        val gradSubtle = Color(tokens.surfaceSubtleArgb)
+                        val gradTextPrimary = Color(tokens.textPrimaryArgb)
+                        val gradTextSecondary = Color(tokens.textSecondaryArgb)
+                        val gradDivider = Color(tokens.dividerArgb)
+                        val gradAccent = Color(tokens.accentArgb)
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BasicText(
+                                text = "Gradients",
+                                maxLines = 1,
+                                style = TextStyle(
+                                    fontFamily = gradFont,
+                                    color = gradTextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
+
+                            gradientController.allConfigs().forEach { config ->
+                                val isExpanded = expandedSectionId == config.id
+                                val swatch = gradientSectionColor(config, effectiveDark, 1f).let {
+                                    if (config.saturation < 0.05f) gradAccent else it
+                                }
+
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(gradCardBg)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isExpanded) {
+                                                    swatch.copy(alpha = 0.65f)
+                                                } else {
+                                                    gradDivider
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                            )
+                                            .semantics {
+                                                role = Role.Button
+                                                contentDescription = if (isExpanded) {
+                                                    "Collapse ${config.id.label} tuning"
+                                                } else {
+                                                    "Expand ${config.id.label} tuning"
+                                                }
+                                            }
+                                            .clickable {
+                                                expandedSectionId =
+                                                    if (isExpanded) null else config.id
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(
+                                                    if (config.enabled) swatch
+                                                    else gradTextSecondary.copy(alpha = 0.35f),
+                                                ),
+                                        )
+                                        BasicText(
+                                            text = config.id.label,
+                                            maxLines = 1,
+                                            style = TextStyle(
+                                                fontFamily = gradFont,
+                                                color = gradTextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        GradientPowerButton(
+                                            enabled = config.enabled,
+                                            swatch = swatch,
+                                            isDark = effectiveDark,
+                                            textSecondary = gradTextSecondary,
+                                            subtleBg = gradSubtle,
+                                            contentDescription = if (config.enabled) {
+                                                "Disable ${config.id.label}"
+                                            } else {
+                                                "Enable ${config.id.label}"
+                                            },
+                                            onClick = {
+                                                gradientController.setSectionEnabled(
+                                                    config.id,
+                                                    !config.enabled,
+                                                )
+                                            },
+                                        )
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .height(24.dp)
+                                                .widthIn(min = 42.dp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(
+                                                    if (isExpanded) {
+                                                        gradAccent.copy(alpha = if (effectiveDark) 0.24f else 0.14f)
+                                                    } else {
+                                                        gradSubtle
+                                                    },
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (isExpanded) {
+                                                        gradAccent.copy(alpha = 0.70f)
+                                                    } else {
+                                                        gradDivider
+                                                    },
+                                                    shape = RoundedCornerShape(7.dp),
+                                                )
+                                                .padding(horizontal = 7.dp),
+                                        ) {
+                                            BasicText(
+                                                text = if (isExpanded) "Hide" else "Tune",
+                                                maxLines = 1,
+                                                style = TextStyle(
+                                                    fontFamily = gradFont,
+                                                    color = if (isExpanded) gradAccent else gradTextSecondary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                            )
+                                        }
+                                    }
+
+                                    if (isExpanded) {
+                                        GradientExpandedPanel(
+                                            config = config,
+                                            controller = gradientController,
+                                            isDark = effectiveDark,
+                                            tokens = tokens,
+                                            maxWidthDp = 420.dp,
+                                            maxHeightDp = 560.dp,
+                                            onDragStart = {},
+                                            onDragDelta = {},
+                                            onDragEndOrCancel = {},
+                                            onMinimize = { expandedSectionId = null },
+                                            onHide = { expandedSectionId = null },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

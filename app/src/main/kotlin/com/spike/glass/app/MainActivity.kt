@@ -75,7 +75,6 @@ import com.spike.glass.app.ui.AudioPermissionRationaleModal
 import com.spike.glass.app.ui.ChangeCoverSheet
 import com.spike.glass.app.ui.DetailRoute
 import com.spike.glass.app.ui.DrawerAndSettingsPanel
-import com.spike.glass.app.ui.GradientTuningBubblesOverlay
 import com.spike.glass.app.ui.GradientTuningController
 import com.spike.glass.app.ui.LibraryScreenHost
 import com.spike.glass.app.ui.LocalAppFontFamily
@@ -432,11 +431,6 @@ class MainActivity : ComponentActivity() {
         glassOverlayView.setContent {
             ProvideAppLocals(state) {
                 GlassChromeLayer(state = state)
-                GradientTuningBubblesOverlay(
-                    controller = state.gradientController,
-                    isDark = state.isDark,
-                    tokens = state.tokens,
-                )
             }
         }
 
