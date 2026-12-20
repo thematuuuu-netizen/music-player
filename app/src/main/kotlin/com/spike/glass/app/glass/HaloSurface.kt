@@ -63,7 +63,7 @@ private fun adjustHaloColorArgb(
         val alpha = (argb ushr 24) and 0xFF
         AndroidColor.HSVToColor(alpha, hsvBuf)
     }
-    return PauseColorMath.monoDarkenArgb(shifted, pauseFactor)
+    return PauseColorMath.monoDarkenArgb(shifted.toLong(), pauseFactor).toInt()
 }
 
 /**
@@ -421,9 +421,9 @@ fun AnimatedHaloSurface(
     val softnessNorm = (resolvedCfg?.softness ?: 0.5f).coerceIn(0f, 1f)
     val hueShiftDeg = resolvedCfg?.hue ?: 0f
     val saturationMul = (resolvedCfg?.saturation ?: 1f).coerceIn(0f, 3f)
-    val angleDeg = resolvedCfg?.angle ?: 0f
-    val focalX = (resolvedCfg?.focalX ?: 0.5f).coerceIn(0f, 1f)
-    val focalY = (resolvedCfg?.focalY ?: 0.5f).coerceIn(0f, 1f)
+    val angleDeg = resolvedCfg?.angleDeg ?: 0f
+    val focalX = (resolvedCfg?.centerX ?: 0.5f).coerceIn(0f, 1f)
+    val focalY = (resolvedCfg?.centerY ?: 0.5f).coerceIn(0f, 1f)
     val matteAlpha = intensity.coerceIn(0f, 1f)
 
     val density = LocalDensity.current
@@ -538,9 +538,9 @@ fun AnimatedHaloSurface(
                 }
                 uniforms.widthPx = haloW.toFloat()
                 uniforms.heightPx = haloH.toFloat()
-                uniforms.color0Argb = c0Argb
-                uniforms.color1Argb = c1Argb
-                uniforms.color2Argb = c2Argb
+                uniforms.color0Argb = c0Argb.toLong()
+                uniforms.color1Argb = c1Argb.toLong()
+                uniforms.color2Argb = c2Argb.toLong()
                 uniforms.uStrength = haloCfg.uStrength * strengthMul
                 uniforms.uDensity = haloCfg.uDensity * densityMul
                 uniforms.phase = effectivePhase
