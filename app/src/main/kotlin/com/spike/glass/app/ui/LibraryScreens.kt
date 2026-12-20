@@ -1,10 +1,24 @@
 package com.spike.glass.app.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideIn
+import androidx.compose.animation.slideOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,30 +28,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideIn
-import androidx.compose.animation.slideOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.LocalOverscrollFactory
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,12 +60,19 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,11 +80,20 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -93,6 +120,10 @@ import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.HaloConfig
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 sealed interface DetailRoute {
     data object None : DetailRoute
@@ -109,6 +140,92 @@ private data class LibraryScreenTarget(val tab: GlassTab, val route: DetailRoute
             is DetailRoute.ArtistDetail -> "artist_${detail.artistId}"
             is DetailRoute.PlaylistDetail -> "playlist_${detail.playlistId}"
         }
+}
+
+private data class SavedScrollPosition(val index: Int = 0, val offset: Int = 0)
+
+private object LibraryScrollStateStore {
+    private val listPositions = mutableMapOf<String, SavedScrollPosition>()
+    private val gridPositions = mutableMapOf<String, SavedScrollPosition>()
+    var songsSortOrder: SongSortOrder = SongSortOrder.DEFAULT
+
+    fun getListPosition(key: String): SavedScrollPosition = listPositions[key] ?: SavedScrollPosition()
+    fun saveListPosition(key: String, index: Int, offset: Int) {
+        listPositions[key] = SavedScrollPosition(index, offset)
+    }
+
+    fun getGridPosition(key: String): SavedScrollPosition = gridPositions[key] ?: SavedScrollPosition()
+    fun saveGridPosition(key: String, index: Int, offset: Int) {
+        gridPositions[key] = SavedScrollPosition(index, offset)
+    }
+}
+
+@Composable
+private fun rememberPersistedLazyListState(key: String): LazyListState {
+    val initial = remember(key) { LibraryScrollStateStore.getListPosition(key) }
+    val state = rememberLazyListState(
+        initialFirstVisibleItemIndex = initial.index,
+        initialFirstVisibleItemScrollOffset = initial.offset,
+    )
+    LaunchedEffect(state, key) {
+        snapshotFlow {
+            Triple(
+                state.firstVisibleItemIndex,
+                state.firstVisibleItemScrollOffset,
+                state.layoutInfo.totalItemsCount,
+            )
+        }.collect { (index, offset, totalItems) ->
+            if (totalItems > 0) {
+                LibraryScrollStateStore.saveListPosition(key, index, offset)
+            }
+        }
+    }
+    DisposableEffect(state, key) {
+        onDispose {
+            if (state.layoutInfo.totalItemsCount > 0) {
+                LibraryScrollStateStore.saveListPosition(
+                    key,
+                    state.firstVisibleItemIndex,
+                    state.firstVisibleItemScrollOffset,
+                )
+            }
+        }
+    }
+    return state
+}
+
+@Composable
+private fun rememberPersistedLazyGridState(key: String): LazyGridState {
+    val initial = remember(key) { LibraryScrollStateStore.getGridPosition(key) }
+    val state = rememberLazyGridState(
+        initialFirstVisibleItemIndex = initial.index,
+        initialFirstVisibleItemScrollOffset = initial.offset,
+    )
+    LaunchedEffect(state, key) {
+        snapshotFlow {
+            Triple(
+                state.firstVisibleItemIndex,
+                state.firstVisibleItemScrollOffset,
+                state.layoutInfo.totalItemsCount,
+            )
+        }.collect { (index, offset, totalItems) ->
+            if (totalItems > 0) {
+                LibraryScrollStateStore.saveGridPosition(key, index, offset)
+            }
+        }
+    }
+    DisposableEffect(state, key) {
+        onDispose {
+            if (state.layoutInfo.totalItemsCount > 0) {
+                LibraryScrollStateStore.saveGridPosition(
+                    key,
+                    state.firstVisibleItemIndex,
+                    state.firstVisibleItemScrollOffset,
+                )
+            }
+        }
+    }
+    return state
 }
 
 enum class SongSortOrder(val label: String) {
@@ -170,190 +287,190 @@ fun LibraryScreenHost(
         val target = LibraryScreenTarget(selectedTab, detailRoute)
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
             AnimatedContent(
-            targetState = target,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = {
-                val direction = if (targetState.tab.ordinal >= initialState.tab.ordinal) 1 else -1
-                val motion = spring<Float>(dampingRatio = 0.86f, stiffness = 610f)
-                val offsetMotion = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 610f)
-                (slideIn(
-                    initialOffset = { size -> IntOffset(direction * (size.width / 40), 0) },
-                    animationSpec = offsetMotion,
-                ) + fadeIn(animationSpec = motion) +
-                    scaleIn(initialScale = 0.985f, animationSpec = motion)) togetherWith
-                    (slideOut(
-                        targetOffset = { size -> IntOffset(-direction * (size.width / 40), 0) },
+                targetState = target,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = {
+                    val direction = if (targetState.tab.ordinal >= initialState.tab.ordinal) 1 else -1
+                    val motion = spring<Float>(dampingRatio = 0.86f, stiffness = 610f)
+                    val offsetMotion = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 610f)
+                    (slideIn(
+                        initialOffset = { size -> IntOffset(direction * (size.width / 40), 0) },
                         animationSpec = offsetMotion,
-                    ) + fadeOut(animationSpec = motion))
-            },
-            label = "Library page transition",
-        ) { page ->
-            stateHolder.SaveableStateProvider(page.saveKey) {
-                when (val route = page.route) {
-            is DetailRoute.AlbumDetail -> {
-                val album = albums.firstOrNull { it.id == route.albumId }
-                if (album != null) {
-                    AlbumDetailView(
-                        album = album,
-                        allSongs = songs,
-                        coverOverrides = coverOverrides,
-                        titleOverrides = titleOverrides,
-                        artistOverrides = artistOverrides,
-                        favoriteSongIds = favoriteSongIds,
-                        loadedSongId = loadedSongId,
-                        isPlaying = isPlaying,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onBack = onCloseDetail,
-                        onPlaySong = onPlaySong,
-                        onShuffleSongs = onShuffleSongs,
-                        onToggleFavorite = onToggleFavorite,
-                        onOpenSongMore = onOpenSongMore,
-                    )
-                }
-            }
-            is DetailRoute.ArtistDetail -> {
-                val artist = artists.firstOrNull { it.id == route.artistId }
-                if (artist != null) {
-                    ArtistDetailView(
-                        artist = artist,
-                        allSongs = songs,
-                        allAlbums = albums,
-                        coverOverrides = coverOverrides,
-                        titleOverrides = titleOverrides,
-                        artistOverrides = artistOverrides,
-                        favoriteSongIds = favoriteSongIds,
-                        loadedSongId = loadedSongId,
-                        isPlaying = isPlaying,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onBack = onCloseDetail,
-                        onOpenAlbum = { onOpenDetail(DetailRoute.AlbumDetail(it.id)) },
-                        onPlaySong = onPlaySong,
-                        onShuffleSongs = onShuffleSongs,
-                        onToggleFavorite = onToggleFavorite,
-                        onOpenSongMore = onOpenSongMore,
-                    )
-                }
-            }
-            is DetailRoute.PlaylistDetail -> {
-                val playlist = playlists.firstOrNull { it.id == route.playlistId }
-                if (playlist != null) {
-                    PlaylistDetailView(
-                        playlist = playlist,
-                        allSongs = songs,
-                        coverOverrides = coverOverrides,
-                        titleOverrides = titleOverrides,
-                        artistOverrides = artistOverrides,
-                        loadedSongId = loadedSongId,
-                        isPlaying = isPlaying,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onBack = onCloseDetail,
-                        onPlaySong = onPlaySong,
-                        onShuffleSongs = onShuffleSongs,
-                        onAddTracks = { onOpenAddTrackToPlaylist(playlist.id) },
-                        onRemoveAt = { idx -> onRemoveFromPlaylist(playlist.id, idx) },
-                        onMove = { from, to -> onMovePlaylistSong(playlist.id, from, to) },
-                        onDeletePlaylist = {
-                            onDeletePlaylist(playlist.id)
-                            onCloseDetail()
-                        },
-                        onOpenSongMore = onOpenSongMore,
-                    )
-                }
-            }
-            DetailRoute.None -> {
-                when (page.tab) {
-                    GlassTab.HOME -> HomeTabView(
-                        songs = songs,
-                        albums = albums,
-                        playlists = playlists,
-                        favoriteSongIds = favoriteSongIds,
-                        coverOverrides = coverOverrides,
-                        titleOverrides = titleOverrides,
-                        artistOverrides = artistOverrides,
-                        isRealLibrary = isRealLibrary,
-                        hasAudioPermission = hasAudioPermission,
-                        onGrantAudioPermission = onGrantAudioPermission,
-                        onRescanLibrary = onRescanLibrary,
-                        loadedSongId = loadedSongId,
-                        isPlaying = isPlaying,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onPlaySong = onPlaySong,
-                        onShuffleSongs = onShuffleSongs,
-                        onOpenAlbum = { onOpenDetail(DetailRoute.AlbumDetail(it.id)) },
-                        onOpenPlaylist = { onOpenDetail(DetailRoute.PlaylistDetail(it.id)) },
-                        onToggleFavorite = onToggleFavorite,
-                        onOpenSongMore = onOpenSongMore,
-                    )
-                    GlassTab.ARTISTS -> ArtistsTabView(
-                        artists = artists,
-                        songs = songs,
-                        albums = albums,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onOpenArtist = { onOpenDetail(DetailRoute.ArtistDetail(it.id)) },
-                    )
-                    GlassTab.ALBUMS -> AlbumsTabView(
-                        albums = albums,
-                        songs = songs,
-                        coverOverrides = coverOverrides,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onOpenAlbum = { onOpenDetail(DetailRoute.AlbumDetail(it.id)) },
-                    )
-                    GlassTab.SONGS -> SongsTabView(
-                        songs = songs,
-                        coverOverrides = coverOverrides,
-                        titleOverrides = titleOverrides,
-                        artistOverrides = artistOverrides,
-                        isRealLibrary = isRealLibrary,
-                        hasAudioPermission = hasAudioPermission,
-                        onGrantAudioPermission = onGrantAudioPermission,
-                        onRescanLibrary = onRescanLibrary,
-                        favoriteSongIds = favoriteSongIds,
-                        loadedSongId = loadedSongId,
-                        isPlaying = isPlaying,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onPlaySong = onPlaySong,
-                        onShuffleSongs = onShuffleSongs,
-                        onToggleFavorite = onToggleFavorite,
-                        onOpenSongMore = onOpenSongMore,
-                    )
-                    GlassTab.PLAYLISTS -> PlaylistsTabView(
-                        playlists = playlists,
-                        allSongs = songs,
-                        coverOverrides = coverOverrides,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onCreatePlaylist = onCreatePlaylist,
-                        onOpenPlaylist = { onOpenDetail(DetailRoute.PlaylistDetail(it.id)) },
-                    )
-                    GlassTab.FAVORITES -> FavoritesTabView(
-                        songs = songs,
-                        favoriteSongIds = favoriteSongIds,
-                        coverOverrides = coverOverrides,
-                        titleOverrides = titleOverrides,
-                        artistOverrides = artistOverrides,
-                        loadedSongId = loadedSongId,
-                        isPlaying = isPlaying,
-                        bottomInsetDp = bottomInsetDp,
-                        tokens = tokens,
-                        onPlaySong = onPlaySong,
-                        onShuffleSongs = onShuffleSongs,
-                        onToggleFavorite = onToggleFavorite,
-                        onOpenSongMore = onOpenSongMore,
-                    )
+                    ) + fadeIn(animationSpec = motion) +
+                        scaleIn(initialScale = 0.985f, animationSpec = motion)) togetherWith
+                        (slideOut(
+                            targetOffset = { size -> IntOffset(-direction * (size.width / 40), 0) },
+                            animationSpec = offsetMotion,
+                        ) + fadeOut(animationSpec = motion))
+                },
+                label = "Library page transition",
+            ) { page ->
+                stateHolder.SaveableStateProvider(page.saveKey) {
+                    when (val route = page.route) {
+                        is DetailRoute.AlbumDetail -> {
+                            val album = albums.firstOrNull { it.id == route.albumId }
+                            if (album != null) {
+                                AlbumDetailView(
+                                    album = album,
+                                    allSongs = songs,
+                                    coverOverrides = coverOverrides,
+                                    titleOverrides = titleOverrides,
+                                    artistOverrides = artistOverrides,
+                                    favoriteSongIds = favoriteSongIds,
+                                    loadedSongId = loadedSongId,
+                                    isPlaying = isPlaying,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onBack = onCloseDetail,
+                                    onPlaySong = onPlaySong,
+                                    onShuffleSongs = onShuffleSongs,
+                                    onToggleFavorite = onToggleFavorite,
+                                    onOpenSongMore = onOpenSongMore,
+                                )
+                            }
+                        }
+                        is DetailRoute.ArtistDetail -> {
+                            val artist = artists.firstOrNull { it.id == route.artistId }
+                            if (artist != null) {
+                                ArtistDetailView(
+                                    artist = artist,
+                                    allSongs = songs,
+                                    allAlbums = albums,
+                                    coverOverrides = coverOverrides,
+                                    titleOverrides = titleOverrides,
+                                    artistOverrides = artistOverrides,
+                                    favoriteSongIds = favoriteSongIds,
+                                    loadedSongId = loadedSongId,
+                                    isPlaying = isPlaying,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onBack = onCloseDetail,
+                                    onOpenAlbum = { onOpenDetail(DetailRoute.AlbumDetail(it.id)) },
+                                    onPlaySong = onPlaySong,
+                                    onShuffleSongs = onShuffleSongs,
+                                    onToggleFavorite = onToggleFavorite,
+                                    onOpenSongMore = onOpenSongMore,
+                                )
+                            }
+                        }
+                        is DetailRoute.PlaylistDetail -> {
+                            val playlist = playlists.firstOrNull { it.id == route.playlistId }
+                            if (playlist != null) {
+                                PlaylistDetailView(
+                                    playlist = playlist,
+                                    allSongs = songs,
+                                    coverOverrides = coverOverrides,
+                                    titleOverrides = titleOverrides,
+                                    artistOverrides = artistOverrides,
+                                    loadedSongId = loadedSongId,
+                                    isPlaying = isPlaying,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onBack = onCloseDetail,
+                                    onPlaySong = onPlaySong,
+                                    onShuffleSongs = onShuffleSongs,
+                                    onAddTracks = { onOpenAddTrackToPlaylist(playlist.id) },
+                                    onRemoveAt = { idx -> onRemoveFromPlaylist(playlist.id, idx) },
+                                    onMove = { from, to -> onMovePlaylistSong(playlist.id, from, to) },
+                                    onDeletePlaylist = {
+                                        onDeletePlaylist(playlist.id)
+                                        onCloseDetail()
+                                    },
+                                    onOpenSongMore = onOpenSongMore,
+                                )
+                            }
+                        }
+                        DetailRoute.None -> {
+                            when (page.tab) {
+                                GlassTab.HOME -> HomeTabView(
+                                    songs = songs,
+                                    albums = albums,
+                                    playlists = playlists,
+                                    favoriteSongIds = favoriteSongIds,
+                                    coverOverrides = coverOverrides,
+                                    titleOverrides = titleOverrides,
+                                    artistOverrides = artistOverrides,
+                                    isRealLibrary = isRealLibrary,
+                                    hasAudioPermission = hasAudioPermission,
+                                    onGrantAudioPermission = onGrantAudioPermission,
+                                    onRescanLibrary = onRescanLibrary,
+                                    loadedSongId = loadedSongId,
+                                    isPlaying = isPlaying,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onPlaySong = onPlaySong,
+                                    onShuffleSongs = onShuffleSongs,
+                                    onOpenAlbum = { onOpenDetail(DetailRoute.AlbumDetail(it.id)) },
+                                    onOpenPlaylist = { onOpenDetail(DetailRoute.PlaylistDetail(it.id)) },
+                                    onToggleFavorite = onToggleFavorite,
+                                    onOpenSongMore = onOpenSongMore,
+                                )
+                                GlassTab.ARTISTS -> ArtistsTabView(
+                                    artists = artists,
+                                    songs = songs,
+                                    albums = albums,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onOpenArtist = { onOpenDetail(DetailRoute.ArtistDetail(it.id)) },
+                                )
+                                GlassTab.ALBUMS -> AlbumsTabView(
+                                    albums = albums,
+                                    songs = songs,
+                                    coverOverrides = coverOverrides,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onOpenAlbum = { onOpenDetail(DetailRoute.AlbumDetail(it.id)) },
+                                )
+                                GlassTab.SONGS -> SongsTabView(
+                                    songs = songs,
+                                    coverOverrides = coverOverrides,
+                                    titleOverrides = titleOverrides,
+                                    artistOverrides = artistOverrides,
+                                    isRealLibrary = isRealLibrary,
+                                    hasAudioPermission = hasAudioPermission,
+                                    onGrantAudioPermission = onGrantAudioPermission,
+                                    onRescanLibrary = onRescanLibrary,
+                                    favoriteSongIds = favoriteSongIds,
+                                    loadedSongId = loadedSongId,
+                                    isPlaying = isPlaying,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onPlaySong = onPlaySong,
+                                    onShuffleSongs = onShuffleSongs,
+                                    onToggleFavorite = onToggleFavorite,
+                                    onOpenSongMore = onOpenSongMore,
+                                )
+                                GlassTab.PLAYLISTS -> PlaylistsTabView(
+                                    playlists = playlists,
+                                    allSongs = songs,
+                                    coverOverrides = coverOverrides,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onCreatePlaylist = onCreatePlaylist,
+                                    onOpenPlaylist = { onOpenDetail(DetailRoute.PlaylistDetail(it.id)) },
+                                )
+                                GlassTab.FAVORITES -> FavoritesTabView(
+                                    songs = songs,
+                                    favoriteSongIds = favoriteSongIds,
+                                    coverOverrides = coverOverrides,
+                                    titleOverrides = titleOverrides,
+                                    artistOverrides = artistOverrides,
+                                    loadedSongId = loadedSongId,
+                                    isPlaying = isPlaying,
+                                    bottomInsetDp = bottomInsetDp,
+                                    tokens = tokens,
+                                    onPlaySong = onPlaySong,
+                                    onShuffleSongs = onShuffleSongs,
+                                    onToggleFavorite = onToggleFavorite,
+                                    onOpenSongMore = onOpenSongMore,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        }
     }
-}
 }
 
 @Composable
@@ -466,6 +583,7 @@ private fun HomeTabView(
     val accent = Color(tokens.accentArgb)
     val onAccent = Color(tokens.onAccentArgb)
 
+    val listState = rememberPersistedLazyListState("library_HOME")
     val featuredSongs = remember(songs, coverOverrides) {
         val withArt = songs.filter { CoverLoader.resolvedCoverSource(it, coverOverrides).hasArt }
         val others = songs.filter { !CoverLoader.resolvedCoverSource(it, coverOverrides).hasArt }.take(5)
@@ -474,6 +592,7 @@ private fun HomeTabView(
     val favSongs = remember(songs, favoriteSongIds) { songs.filter { it.id in favoriteSongIds } }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
@@ -707,7 +826,7 @@ private fun SongsTabView(
     onToggleFavorite: (Int) -> Unit,
     onOpenSongMore: (Song) -> Unit,
 ) {
-    var sortOrder by remember { mutableStateOf(SongSortOrder.DEFAULT) }
+    var sortOrder by remember { mutableStateOf(LibraryScrollStateStore.songsSortOrder) }
     val sorted = remember(songs, sortOrder, coverOverrides, titleOverrides, artistOverrides) {
         when (sortOrder) {
             SongSortOrder.DEFAULT -> songs
@@ -719,80 +838,333 @@ private fun SongsTabView(
         }
     }
 
+    val listState = rememberPersistedLazyListState("library_SONGS")
     val accent = Color(tokens.accentArgb)
     val onAccent = Color(tokens.onAccentArgb)
     val surface = Color(tokens.surfaceArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-
-        contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
-    ) {
-        item(key = "songs_header") {
-            TabPageHeader(
-                title = "Songs",
-                subtitle = if (isRealLibrary) {
-                    "${sorted.size} local tracks"
-                } else {
-                    "Fallback demo • ${sorted.size} tracks"
-                },
-                tokens = tokens,
-            )
-        }
-
-        if (!isRealLibrary) {
-            item(key = "songs_local_status") {
-                LocalLibraryStatusBanner(
-                    hasAudioPermission = hasAudioPermission,
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
+        ) {
+            item(key = "songs_header") {
+                TabPageHeader(
+                    title = "Songs",
+                    subtitle = if (isRealLibrary) {
+                        "${sorted.size} local tracks"
+                    } else {
+                        "Fallback demo • ${sorted.size} tracks"
+                    },
                     tokens = tokens,
-                    onGrantPermission = onGrantAudioPermission,
-                    onRescan = onRescanLibrary,
                 )
             }
-        }
 
-        item(key = "songs_controls") {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
-            ) {
-                PrimaryActionPill(
-                    label = "Shuffle All",
-                    container = accent,
-                    contentColor = onAccent,
-                    onClick = { onShuffleSongs(sorted) },
-                )
-                SongSortOrder.entries.forEach { order ->
-                    val sel = sortOrder == order
-                    PrimaryActionPill(
-                        label = order.label,
-                        container = if (sel) textPrimary else surface,
-                        contentColor = if (sel) Color(tokens.backgroundArgb) else textPrimary,
-                        onClick = { sortOrder = order },
+            if (!isRealLibrary) {
+                item(key = "songs_local_status") {
+                    LocalLibraryStatusBanner(
+                        hasAudioPermission = hasAudioPermission,
+                        tokens = tokens,
+                        onGrantPermission = onGrantAudioPermission,
+                        onRescan = onRescanLibrary,
                     )
                 }
             }
+
+            item(key = "songs_controls") {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.SPACE_SM_DP.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = DesignTokens.SPACE_MD_DP.dp, vertical = DesignTokens.SPACE_SM_DP.dp),
+                ) {
+                    PrimaryActionPill(
+                        label = "Shuffle All",
+                        container = accent,
+                        contentColor = onAccent,
+                        onClick = { onShuffleSongs(sorted) },
+                    )
+                    SongSortOrder.entries.forEach { order ->
+                        val sel = sortOrder == order
+                        PrimaryActionPill(
+                            label = order.label,
+                            container = if (sel) textPrimary else surface,
+                            contentColor = if (sel) Color(tokens.backgroundArgb) else textPrimary,
+                            onClick = {
+                                sortOrder = order
+                                LibraryScrollStateStore.songsSortOrder = order
+                            },
+                        )
+                    }
+                }
+            }
+
+            items(sorted, key = { it.id }) { song ->
+                OpaqueSongRow(
+                    song = song,
+                    coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
+                    coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
+                    titleText = CoverLoader.resolvedTitle(song, titleOverrides),
+                    artistText = CoverLoader.resolvedArtist(song, artistOverrides),
+                    isCurrent = loadedSongId == song.id,
+                    isPlaying = isPlaying && loadedSongId == song.id,
+                    isFavorite = song.id in favoriteSongIds,
+                    tokens = tokens,
+                    onClick = { onPlaySong(song, sorted) },
+                    onToggleFavorite = { onToggleFavorite(song.id) },
+                    onMoreClick = { onOpenSongMore(song) },
+                )
+            }
         }
 
-        items(sorted, key = { it.id }) { song ->
-            OpaqueSongRow(
-                song = song,
-                coverIndex = CoverLoader.resolvedCoverIndex(song, coverOverrides),
-                coverSource = CoverLoader.resolvedCoverSource(song, coverOverrides),
-                titleText = CoverLoader.resolvedTitle(song, titleOverrides),
-                artistText = CoverLoader.resolvedArtist(song, artistOverrides),
-                isCurrent = loadedSongId == song.id,
-                isPlaying = isPlaying && loadedSongId == song.id,
-                isFavorite = song.id in favoriteSongIds,
-                tokens = tokens,
-                onClick = { onPlaySong(song, sorted) },
-                onToggleFavorite = { onToggleFavorite(song.id) },
-                onMoreClick = { onOpenSongMore(song) },
-            )
+        SongListFastScrollThumb(
+            listState = listState,
+            bottomInsetDp = bottomInsetDp,
+            tokens = tokens,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun SongListFastScrollThumb(
+    listState: LazyListState,
+    bottomInsetDp: Float,
+    tokens: AppColorTokens,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val isDark = LocalGlassThemeEnv.current?.appearanceSnapshot?.isDark ?: false
+    val surface = Color(tokens.surfaceArgb)
+    val divider = Color(tokens.dividerArgb)
+    val accent = Color(tokens.accentArgb)
+    val onAccent = Color(tokens.onAccentArgb)
+    val iconInk = strictIconInk(isDark)
+
+    val isScrollable by remember(listState) {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    val scrollFraction by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val visibleItems = layoutInfo.visibleItemsInfo
+            if (totalItems <= 0 || visibleItems.isEmpty()) return@derivedStateOf 0f
+            if (!listState.canScrollBackward) return@derivedStateOf 0f
+            if (!listState.canScrollForward) return@derivedStateOf 1f
+
+            val viewportSizePx = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset -
+                layoutInfo.beforeContentPadding - layoutInfo.afterContentPadding).coerceAtLeast(1)
+            val avgItemSizePx = (visibleItems.sumOf { it.size }.toFloat() / visibleItems.size).coerceAtLeast(1f)
+            val estimatedTotalPx = avgItemSizePx * totalItems
+            val maxScrollPx = (estimatedTotalPx - viewportSizePx).coerceAtLeast(1f)
+            val currentScrollPx = listState.firstVisibleItemIndex * avgItemSizePx +
+                listState.firstVisibleItemScrollOffset
+            (currentScrollPx / maxScrollPx).coerceIn(0f, 1f)
+        }
+    }
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var isThumbVisible by remember { mutableStateOf(false) }
+    var trackHeightPx by remember { mutableIntStateOf(0) }
+    var trackCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var thumbCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    val thumbHeightDp = 56.dp
+    val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+    val thumbWidthPx = with(density) { 30.dp.toPx() }
+    val currentScrollFraction by rememberUpdatedState(scrollFraction)
+    val currentListState by rememberUpdatedState(listState)
+    val currentTrackHeightPx by rememberUpdatedState(trackHeightPx)
+
+    LaunchedEffect(listState.isScrollInProgress, isDragging, isScrollable) {
+        if (!isScrollable) {
+            isThumbVisible = false
+            return@LaunchedEffect
+        }
+        if (listState.isScrollInProgress || isDragging) {
+            isThumbVisible = true
+        } else if (isThumbVisible) {
+            delay(2000L)
+            isThumbVisible = false
+        }
+    }
+
+    val visibilityProgress by animateFloatAsState(
+        targetValue = if (isThumbVisible && isScrollable) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isThumbVisible) 180 else 360,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "fastScrollThumbVisibility",
+    )
+    val dragMorphProgress by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "fastScrollThumbDragMorph",
+    )
+
+    val activeFraction = if (isDragging) dragFraction else scrollFraction
+    val usableTrackPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+    val thumbTopPx = (activeFraction * usableTrackPx).roundToInt()
+
+    val handleShape = remember {
+        RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp, topEnd = 0.dp, bottomEnd = 0.dp)
+    }
+
+    Box(
+        modifier = modifier
+            .statusBarsPadding()
+            .padding(top = 64.dp, bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp)
+            .fillMaxHeight()
+            .onSizeChanged { trackHeightPx = it.height }
+            .onGloballyPositioned { trackCoords = it },
+    ) {
+        if (visibilityProgress > 0.01f && trackHeightPx > thumbHeightPx) {
+            val handleWidth = 30.dp + (6.dp * dragMorphProgress)
+            val handleBg = lerp(surface.copy(alpha = 0.94f), accent, dragMorphProgress)
+            val handleBorder = lerp(divider.copy(alpha = 0.9f), accent, dragMorphProgress)
+            val arrowColor = lerp(iconInk, onAccent, dragMorphProgress)
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(x = 0, y = thumbTopPx) }
+                    .onGloballyPositioned { thumbCoords = it }
+                    .graphicsLayer {
+                        alpha = visibilityProgress
+                        transformOrigin = TransformOrigin(1f, 0.5f)
+                        scaleX = 0.68f + 0.32f * visibilityProgress
+                        scaleY = 0.72f + 0.28f * visibilityProgress
+                        translationX = (1f - visibilityProgress) * thumbWidthPx * 0.9f + 1.dp.toPx()
+                    }
+                    .size(width = handleWidth, height = thumbHeightDp)
+                    .clip(handleShape)
+                    .background(handleBg)
+                    .border(1.dp, handleBorder, handleShape)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Fast scroll handle"
+                    }
+                    .pointerInput(listState) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val track = trackCoords
+                            val thumb = thumbCoords
+                            val startUsable = (currentTrackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+                            val startThumbTop = currentScrollFraction * startUsable
+                            val startPointerTrackY = if (
+                                track != null && thumb != null && track.isAttached && thumb.isAttached
+                            ) {
+                                track.localPositionOf(thumb, down.position).y
+                            } else {
+                                startThumbTop + down.position.y
+                            }
+                            val grabOffsetY = startPointerTrackY - startThumbTop
+                            isDragging = true
+                            dragFraction = currentScrollFraction
+                            var lastTargetIndex = -1
+                            var lastTargetOffset = -1
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    change.consume()
+                                    val liveTrack = trackCoords
+                                    val liveThumb = thumbCoords
+                                    val pointerTrackY = if (
+                                        liveTrack != null && liveThumb != null &&
+                                        liveTrack.isAttached && liveThumb.isAttached
+                                    ) {
+                                        liveTrack.localPositionOf(liveThumb, change.position).y
+                                    } else {
+                                        startThumbTop + change.position.y
+                                    }
+                                    val liveUsable = (currentTrackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+                                    val nextFraction = ((pointerTrackY - grabOffsetY) / liveUsable).coerceIn(0f, 1f)
+                                    dragFraction = nextFraction
+                                    val state = currentListState
+                                    val layoutInfo = state.layoutInfo
+                                    val totalItems = layoutInfo.totalItemsCount
+                                    if (totalItems > 0) {
+                                        val visibleCount = layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+                                        val targetIndex: Int
+                                        val targetOffset: Int
+                                        when {
+                                            nextFraction >= 0.999f -> {
+                                                targetIndex = totalItems - 1
+                                                targetOffset = 0
+                                            }
+                                            nextFraction <= 0.001f -> {
+                                                targetIndex = 0
+                                                targetOffset = 0
+                                            }
+                                            else -> {
+                                                val span = (totalItems - visibleCount).coerceAtLeast(0)
+                                                val rawPos = nextFraction * span
+                                                targetIndex = rawPos.toInt().coerceIn(0, totalItems - 1)
+                                                val avgSize = if (layoutInfo.visibleItemsInfo.isNotEmpty()) {
+                                                    layoutInfo.visibleItemsInfo.sumOf { it.size } /
+                                                        layoutInfo.visibleItemsInfo.size
+                                                } else {
+                                                    0
+                                                }
+                                                targetOffset = ((rawPos - targetIndex) * avgSize)
+                                                    .toInt()
+                                                    .coerceAtLeast(0)
+                                            }
+                                        }
+                                        if (targetIndex != lastTargetIndex ||
+                                            abs(targetOffset - lastTargetOffset) > 4
+                                        ) {
+                                            lastTargetIndex = targetIndex
+                                            lastTargetOffset = targetOffset
+                                            scope.launch {
+                                                state.scrollToItem(targetIndex, targetOffset)
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                isDragging = false
+                            }
+                        }
+                    },
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .padding(end = 1.dp)
+                        .size(width = 14.dp, height = 24.dp),
+                ) {
+                    val cx = size.width / 2f
+                    val arrowHalfW = size.width * 0.36f
+                    val arrowH = size.height * 0.19f
+                    val gap = size.height * 0.13f
+                    val strokeW = 2.dp.toPx()
+
+                    val upPath = Path().apply {
+                        moveTo(cx - arrowHalfW, size.height / 2f - gap)
+                        lineTo(cx, size.height / 2f - gap - arrowH)
+                        lineTo(cx + arrowHalfW, size.height / 2f - gap)
+                    }
+                    val downPath = Path().apply {
+                        moveTo(cx - arrowHalfW, size.height / 2f + gap)
+                        lineTo(cx, size.height / 2f + gap + arrowH)
+                        lineTo(cx + arrowHalfW, size.height / 2f + gap)
+                    }
+                    val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    drawPath(path = upPath, color = arrowColor, style = stroke)
+                    drawPath(path = downPath, color = arrowColor, style = stroke)
+                }
+            }
         }
     }
 }
@@ -810,8 +1182,10 @@ private fun AlbumsTabView(
     val textPrimary = Color(tokens.textPrimaryArgb)
     val textSecondary = Color(tokens.textSecondaryArgb)
     val surface = Color(tokens.surfaceArgb)
+    val gridState = rememberPersistedLazyGridState("library_ALBUMS")
 
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -901,8 +1275,10 @@ private fun ArtistsTabView(
     val textPrimary = Color(tokens.textPrimaryArgb)
     val textSecondary = Color(tokens.textSecondaryArgb)
     val divider = Color(tokens.dividerArgb)
+    val listState = rememberPersistedLazyListState("library_ARTISTS")
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
@@ -1019,8 +1395,10 @@ private fun PlaylistsTabView(
     val onAccent = Color(tokens.onAccentArgb)
 
     val nameState = rememberTextFieldState()
+    val listState = rememberPersistedLazyListState("library_PLAYLISTS")
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
@@ -1157,8 +1535,10 @@ private fun FavoritesTabView(
     val surface = Color(tokens.surfaceArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
     val textSecondary = Color(tokens.textSecondaryArgb)
+    val listState = rememberPersistedLazyListState("library_FAVORITES")
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
@@ -1254,8 +1634,10 @@ private fun AlbumDetailView(
     val onAccent = Color(tokens.onAccentArgb)
     val surface = Color(tokens.surfaceArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
+    val listState = rememberPersistedLazyListState("album_${album.id}")
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
@@ -1344,8 +1726,10 @@ private fun ArtistDetailView(
     val onAccent = Color(tokens.onAccentArgb)
     val surface = Color(tokens.surfaceArgb)
     val textPrimary = Color(tokens.textPrimaryArgb)
+    val listState = rememberPersistedLazyListState("artist_${artist.id}")
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
@@ -1455,8 +1839,10 @@ private fun PlaylistDetailView(
     val textPrimary = Color(tokens.textPrimaryArgb)
     val textSecondary = Color(tokens.textSecondaryArgb)
     val destructive = Color(tokens.destructiveArgb)
+    val listState = rememberPersistedLazyListState("playlist_${playlist.id}")
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = (bottomInsetDp + DesignTokens.SPACE_MD_DP).dp),
     ) {
