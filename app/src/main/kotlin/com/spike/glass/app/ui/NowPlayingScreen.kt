@@ -180,7 +180,12 @@ private fun mapSpreadAnchored(
 
 private fun scaledHaloBassLift(rawBassLift: Float, cfg: GradientSectionConfig?): Float {
     if (cfg == null) return rawBassLift
-    val baseSpread = cfg.id.defaultSpread.coerceAtLeast(0.15f)
+    // Keep pre-Phase-2 NP_COVERLESS_BG spread anchor (0.65f) so Bass Lift ratio stays unchanged.
+    val baseSpread = if (cfg.id == GradientSectionId.NP_COVERLESS_BG) {
+        0.65f
+    } else {
+        cfg.id.defaultSpread.coerceAtLeast(0.15f)
+    }
     return (rawBassLift * (cfg.spread / baseSpread)).coerceAtLeast(0f)
 }
 
@@ -780,7 +785,8 @@ fun NowPlayingBackdropLayer(
                 val baseMidStop = if (coverBgCfg != null) {
                     mapSpreadAnchored(
                         spread = coverBgCfg.spread,
-                        defaultSpread = GradientSectionId.NP_COVER_BG.defaultSpread,
+                        // Keep pre-Phase-2 spread anchor so midStop mapping stays unchanged.
+                        defaultSpread = 0.50f,
                         minOut = 0.10f,
                         defaultOut = 0.50f,
                         maxOut = 0.92f,
@@ -861,7 +867,8 @@ fun NowPlayingBackdropLayer(
             val topEnd = if (topScrimCfg != null) {
                 mapSpreadAnchored(
                     spread = topScrimCfg.spread,
-                    defaultSpread = GradientSectionId.NP_TOP_SCRIM.defaultSpread,
+                    // Keep pre-Phase-2 spread anchor so topEnd mapping stays unchanged.
+                    defaultSpread = 0.50f,
                     minOut = 0.10f,
                     defaultOut = 0.50f,
                     maxOut = 1.00f,
@@ -912,7 +919,8 @@ fun NowPlayingBackdropLayer(
             val bottomHeight = if (bottomScrimCfg != null) {
                 mapSpreadAnchored(
                     spread = bottomScrimCfg.spread,
-                    defaultSpread = GradientSectionId.NP_BOTTOM_SCRIM.defaultSpread,
+                    // Keep pre-Phase-2 spread anchor so bottomHeight mapping stays unchanged.
+                    defaultSpread = 0.50f,
                     minOut = 0.10f,
                     defaultOut = 0.50f,
                     maxOut = 1.00f,
