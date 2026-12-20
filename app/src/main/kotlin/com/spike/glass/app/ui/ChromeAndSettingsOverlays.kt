@@ -1066,7 +1066,7 @@ class GradientTuningController(context: Context) {
     }
 
     companion object {
-        private const val PREFS_NAME = "spike_glass_gradient_tuning_v1"
+        private const val PREFS_NAME = "spike_glass_gradient_tuning_v2"
         private const val KEY_HUB_X = "hub_x"
         private const val KEY_HUB_Y = "hub_y"
         private const val KEY_HUB_PAGE = "hub_page"
