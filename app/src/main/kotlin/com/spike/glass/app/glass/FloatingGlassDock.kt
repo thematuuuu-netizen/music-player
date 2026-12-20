@@ -380,7 +380,7 @@ fun FloatingGlassDock(
     val appFont = LocalAppFontFamily.current
 
     val npCapsuleCfg = gradientTuning?.configOf(GradientSectionId.NP_CAPSULE)
-    val tabBarHaloCfg = gradientTuning?.configOf(GradientSectionId.NP_CAPSULE)
+    val tabBarHaloCfg = gradientTuning?.configOf(GradientSectionId.TAB_BAR_HALO)
 
     val npCapsuleGradientEnabled = npCapsuleCfg?.enabled ?: true
     val tabBarHaloEnabled = tabBarHaloCfg?.enabled ?: true

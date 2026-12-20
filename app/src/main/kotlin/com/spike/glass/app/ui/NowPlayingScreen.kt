@@ -1070,7 +1070,7 @@ fun NowPlayingGlassOverlay(
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
     val gradCtrl = LocalGradientTuningController.current
-    val capsuleCfg = gradCtrl?.configOf(GradientSectionId.NP_CAPSULE)
+    val capsuleCfg = gradCtrl?.configOf(GradientSectionId.NP_INNER_CAPSULE)
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: true
     val isForeground = backdrop?.isForeground != false
