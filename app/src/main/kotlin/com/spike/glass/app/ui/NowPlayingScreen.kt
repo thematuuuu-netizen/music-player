@@ -501,7 +501,7 @@ private fun HaloTintOverlay(
     if (cfg.saturation <= 0.004f || cfg.intensity <= 0.004f) return
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
-    val clampedPixel = cfg.pixelAmount.coerceIn(0f, 1f)
+    val clampedPixel = cfg.pixelSize.coerceIn(0f, 1f)
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -635,7 +635,7 @@ fun NowPlayingBackdropLayer(
     val coverBgEnabled = coverBgCfg?.enabled ?: true
     val coverBgStrength = coverBgCfg?.intensity ?: 1.0f
     val coverBgBlur = coverBgCfg?.blurAmount ?: 0f
-    val coverBgPixel = coverBgCfg?.pixelAmount ?: 0f
+    val coverBgPixel = coverBgCfg?.pixelSize ?: 0f
     val coverBgSpeed = coverBgCfg?.speed ?: 0f
 
     val topScrimEnabled = topScrimCfg?.enabled ?: true
@@ -647,7 +647,7 @@ fun NowPlayingBackdropLayer(
         }
     )
     val topScrimBlur = topScrimCfg?.blurAmount ?: 0f
-    val topScrimPixel = topScrimCfg?.pixelAmount ?: 0f
+    val topScrimPixel = topScrimCfg?.pixelSize ?: 0f
     val topScrimSpeed = topScrimCfg?.speed ?: 0f
 
     val bottomScrimEnabled = bottomScrimCfg?.enabled ?: true
@@ -659,15 +659,15 @@ fun NowPlayingBackdropLayer(
         }
     )
     val bottomScrimBlur = bottomScrimCfg?.blurAmount ?: 0f
-    val bottomScrimPixel = bottomScrimCfg?.pixelAmount ?: 0f
+    val bottomScrimPixel = bottomScrimCfg?.pixelSize ?: 0f
     val bottomScrimSpeed = bottomScrimCfg?.speed ?: 0f
 
     val activeHaloBlur = activeHaloCfg?.blurAmount ?: 0f
-    val activeHaloPixel = activeHaloCfg?.pixelAmount ?: 0f
+    val activeHaloPixel = activeHaloCfg?.pixelSize ?: 0f
     val activeHaloSpeed = activeHaloCfg?.speed ?: 1f
 
     val cardHaloBlur = coverlessCardCfg?.blurAmount ?: 0f
-    val cardHaloPixel = coverlessCardCfg?.pixelAmount ?: 0f
+    val cardHaloPixel = coverlessCardCfg?.pixelSize ?: 0f
     val cardHaloSpeed = coverlessCardCfg?.speed ?: 1f
 
     val activeMotionWindow = isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
@@ -1084,7 +1084,7 @@ fun NowPlayingGlassOverlay(
     var scrubbingProgress by remember { mutableStateOf<Float?>(null) }
 
     val capsuleBlur = capsuleCfg?.blurAmount ?: 0f
-    val capsulePixel = capsuleCfg?.pixelAmount ?: 0f
+    val capsulePixel = capsuleCfg?.pixelSize ?: 0f
     val capsuleSpeed = capsuleCfg?.speed ?: 0f
     val capsuleSpeedPhase = rememberSpeedPhase(
         speed = capsuleSpeed,
