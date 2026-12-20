@@ -1,4 +1,7 @@
 package com.spike.glass.app.glass
+import com.spike.glass.app.ui.GradientSectionConfig
+import com.spike.glass.app.ui.GradientSectionId
+import com.spike.glass.app.ui.LocalGradientTuningController
 
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
@@ -202,8 +205,8 @@ fun AnimatedHaloSurface(
     pauseFactor: Float = 0f,
     modifier: Modifier = Modifier,
     maxBufferPx: Int = 128,
-    section: GradientTuningSection? = null,
-    configOverride: GradientTuningConfig? = null,
+    section: GradientSectionId? = null,
+    configOverride: GradientSectionConfig? = null,
 ) {
     val tuningController = LocalGradientTuningController.current
     val resolvedCfg = configOverride ?: section?.let { tuningController?.configOf(it) }
@@ -211,8 +214,8 @@ fun AnimatedHaloSurface(
         return
     }
 
-    val blurDp = (resolvedCfg?.blur ?: 0f).coerceAtLeast(0f)
-    val pixelDivisor = (resolvedCfg?.pixel ?: 1f).coerceAtLeast(1f)
+    val blurDp = (resolvedCfg?.blurAmount ?: 0f).coerceAtLeast(0f)
+    val pixelDivisor = (resolvedCfg?.pixelSize ?: 1f).coerceAtLeast(1f)
     val speedFactor = (resolvedCfg?.speed ?: 1f).coerceAtLeast(0f)
     val intensity = (resolvedCfg?.intensity ?: 1f).coerceAtLeast(0f)
     val softnessNorm = (resolvedCfg?.softness ?: 0.5f).coerceIn(0f, 1f)

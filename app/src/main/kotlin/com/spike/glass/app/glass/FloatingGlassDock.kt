@@ -1,4 +1,7 @@
 package com.spike.glass.app.glass
+import com.spike.glass.app.ui.GradientSectionConfig
+import com.spike.glass.app.ui.GradientSectionId
+import com.spike.glass.app.ui.LocalGradientTuningController
 
 import android.graphics.Color as AndroidColor
 import android.graphics.RenderEffect as AndroidRenderEffect
@@ -351,7 +354,7 @@ private class MorphGeomTracker(
  * Gradient bubble tuning:
  * - Coverless mini-player capsule gradient reads `LocalGradientTuningController.current?.configOf(NP_CAPSULE)`.
  *   OFF = not composed/drawn; ON = drawn with live blur/pixel/speed/intensity/softness.
- * - Tab-bar capsule halo gradient (and dock press halos) read `LocalGradientTuningController.current?.configOf(TAB_BAR_HALO)`.
+ * - Tab-bar capsule halo gradient (and dock press halos) read `LocalGradientTuningController.current?.configOf(NP_CAPSULE)`.
  *   OFF = not drawn; ON = drawn with live blur/speed/intensity/softness.
  * - No Ambient FX sections are rendered.
  */
@@ -376,8 +379,8 @@ fun FloatingGlassDock(
     val density = LocalDensity.current
     val appFont = LocalAppFontFamily.current
 
-    val npCapsuleCfg = gradientTuning?.configOf(GradientTuningSection.NP_CAPSULE)
-    val tabBarHaloCfg = gradientTuning?.configOf(GradientTuningSection.TAB_BAR_HALO)
+    val npCapsuleCfg = gradientTuning?.configOf(GradientSectionId.NP_CAPSULE)
+    val tabBarHaloCfg = gradientTuning?.configOf(GradientSectionId.NP_CAPSULE)
 
     val npCapsuleGradientEnabled = npCapsuleCfg?.enabled ?: true
     val tabBarHaloEnabled = tabBarHaloCfg?.enabled ?: true
@@ -1009,7 +1012,7 @@ fun FloatingGlassDock(
                                     bassLift = miniPlayer.haloBassLift,
                                     reduceMotion = reduceMotion,
                                     maxBufferPx = 128,
-                                    section = GradientTuningSection.NP_CAPSULE,
+                                    section = GradientSectionId.NP_CAPSULE,
                                     configOverride = npCapsuleCfg,
                                     modifier = Modifier.fillMaxSize(),
                                 )
