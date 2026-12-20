@@ -186,10 +186,48 @@ object CoverLoader {
         return triple
     }
 
+    private val capsulePaletteCache =
+        android.util.LruCache<String, List<PaletteColorMath.CapsuleHueFamily>>(64)
+
+    /**
+     * Extracts population-weighted OKLCH hue families strictly for inner capsule harmony.
+     * Separate from [extractArtworkPaletteArgb] so background gradients remain unchanged.
+     */
+    fun extractCapsuleHueFamilies(
+        context: Context,
+        source: CoverSource,
+    ): List<PaletteColorMath.CapsuleHueFamily>? {
+        if (source.coverIndex != null) return extractCapsuleHueFamilies(context, source.coverIndex)
+        val uriIdentity = "${source.artUri.orEmpty()}|${source.fallbackContentUri.orEmpty()}"
+        if (uriIdentity == "|") return null
+        val cacheKey = "uri:$uriIdentity"
+        capsulePaletteCache.get(cacheKey)?.let { return it }
+
+        val bmp = decodeUriBitmap(context, source.artUri, source.fallbackContentUri, 128) ?: return null
+        val families = computeCapsuleHueFamiliesFromBitmap(bmp)
+        capsulePaletteCache.put(cacheKey, families)
+        return families
+    }
+
+    fun extractCapsuleHueFamilies(
+        context: Context,
+        coverIndex: Int,
+    ): List<PaletteColorMath.CapsuleHueFamily> {
+        val idx = coverIndex.coerceIn(0, COVER_COUNT - 1)
+        val cacheKey = "asset:$idx"
+        capsulePaletteCache.get(cacheKey)?.let { return it }
+
+        val bmp = decodeAssetBitmap(context, idx, 64) ?: return emptyList()
+        val families = computeCapsuleHueFamiliesFromBitmap(bmp)
+        capsulePaletteCache.put(cacheKey, families)
+        return families
+    }
+
     fun invalidateCaches() {
         bitmapCache.evictAll()
         missingArtCache.evictAll()
         paletteCache.evictAll()
+        capsulePaletteCache.evictAll()
     }
 
     private fun bucketFor(targetPx: Int): Int = when {
@@ -333,6 +371,88 @@ object CoverLoader {
         return Triple(dominant, vibrant, muted)
     }
 
+    /**
+     * Builds a 24-bin (15-degree) OKLCH hue histogram weighted by perceptual chroma x pixel area.
+     * Ignores near-grey (C < 0.04), near-black (L < 0.14), and near-white (L > 0.92).
+     * Merges adjacent bins (+/-15 deg) around each peak so split hues form one family.
+     */
+    private fun computeCapsuleHueFamiliesFromBitmap(bmp: Bitmap): List<PaletteColorMath.CapsuleHueFamily> {
+        val binCount = 24
+        val binWeight = FloatArray(binCount)
+        val binR = DoubleArray(binCount)
+        val binG = DoubleArray(binCount)
+        val binB = DoubleArray(binCount)
+
+        val w = bmp.width
+        val h = bmp.height
+        val stepX = max(1, w / 24)
+        val stepY = max(1, h / 24)
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val p = bmp.getPixel(x, y)
+                val argb = 0xFF000000L or (p.toLong() and 0xFFFFFFL)
+                val oklch = PaletteColorMath.argbToOklch(argb)
+                if (oklch.lightness in 0.14f..0.92f && oklch.chroma >= 0.04f) {
+                    val bin = (oklch.hueDegrees / 15f).toInt().coerceIn(0, binCount - 1)
+                    val pxWeight = oklch.chroma
+                    binWeight[bin] += pxWeight
+                    binR[bin] += ((p shr 16) and 0xFF) * pxWeight.toDouble()
+                    binG[bin] += ((p shr 8) and 0xFF) * pxWeight.toDouble()
+                    binB[bin] += (p and 0xFF) * pxWeight.toDouble()
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+
+        val totalWeight = binWeight.sum()
+        if (totalWeight <= 1e-5f) return emptyList()
+
+        val active = BooleanArray(binCount) { binWeight[it] > 0f }
+        val families = ArrayList<PaletteColorMath.CapsuleHueFamily>(4)
+        repeat(4) {
+            var peak = -1
+            var peakWeight = 0f
+            for (i in 0 until binCount) {
+                if (active[i] && binWeight[i] > peakWeight) {
+                    peakWeight = binWeight[i]
+                    peak = i
+                }
+            }
+            if (peak < 0) return@repeat
+            val prev = (peak + binCount - 1) % binCount
+            val next = (peak + 1) % binCount
+            var famWeight = 0f
+            var rSum = 0.0
+            var gSum = 0.0
+            var bSum = 0.0
+            for (idx in intArrayOf(prev, peak, next)) {
+                if (active[idx]) {
+                    famWeight += binWeight[idx]
+                    rSum += binR[idx]
+                    gSum += binG[idx]
+                    bSum += binB[idx]
+                    active[idx] = false
+                }
+            }
+            if (famWeight > 0f) {
+                val avgR = (rSum / famWeight).toInt().coerceIn(0, 255)
+                val avgG = (gSum / famWeight).toInt().coerceIn(0, 255)
+                val avgB = (bSum / famWeight).toInt().coerceIn(0, 255)
+                val repArgb = (0xFFL shl 24) or (avgR.toLong() shl 16) or (avgG.toLong() shl 8) or avgB.toLong()
+                families.add(
+                    PaletteColorMath.CapsuleHueFamily(
+                        representativeArgb = repArgb,
+                        weight = famWeight / totalWeight,
+                    ),
+                )
+            }
+        }
+        return families.sortedByDescending { it.weight }
+    }
+
     /** Deterministic rich gradient colors for coverless songs (used for crisp placeholders). */
     fun coverlessGradient(songId: Int): Pair<Color, Color> {
         // MediaStore IDs can be large; multiply in Double, then normalize before Compose HSL.
@@ -385,5 +505,30 @@ object CoverLoader {
             }
         }
         return palette
+    }
+
+    @Composable
+    fun rememberCapsulePalette(
+        source: CoverSource,
+        enabled: Boolean,
+    ): List<PaletteColorMath.CapsuleHueFamily>? {
+        val context = LocalContext.current
+        val initial = remember(source, enabled) {
+            if (!enabled) null
+            else if (source.coverIndex != null) extractCapsuleHueFamilies(context, source.coverIndex)
+            else {
+                val uriIdentity = "${source.artUri.orEmpty()}|${source.fallbackContentUri.orEmpty()}"
+                if (uriIdentity == "|") null else capsulePaletteCache.get("uri:$uriIdentity")
+            }
+        }
+        var families by remember(source, enabled) { mutableStateOf(initial) }
+        LaunchedEffect(source, enabled) {
+            if (enabled && families == null && source.hasArt) {
+                families = withContext(Dispatchers.IO) {
+                    extractCapsuleHueFamilies(context, source)
+                }
+            }
+        }
+        return families
     }
 }

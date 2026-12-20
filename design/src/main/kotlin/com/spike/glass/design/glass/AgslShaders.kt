@@ -132,7 +132,8 @@ object AgslShaders {
             );
 
             float tLoop = sin(uParams.z * 0.31415926) * 2.4 + uParams.z * uParams.w * 0.35;
-            float strengthVal = uParams.x + uLight.w * 0.25;
+            float bassLift = clamp(uLight.w, 0.0, 3.0);
+            float strengthVal = uParams.x + bassLift * 1.15;
             float densityVal = uParams.y;
 
             float h0 = haloHeight(planeCoord, tLoop, densityVal, strengthVal);
@@ -144,7 +145,7 @@ object AgslShaders {
             float3 keyLight = normalize(float3(-0.45, -0.55, 0.72));
             float sheen = clamp(dot(surfNrm, keyLight) * 0.5 + 0.5, 0.0, 1.0);
 
-            float bandVal = clamp((h0 / max(strengthVal, 0.1)) * 0.85 + 0.18 * (planeCoord.x - planeCoord.y * 0.5), 0.0, 1.0);
+            float bandVal = clamp((h0 / max(strengthVal, 0.1)) * 0.85 + 0.18 * (planeCoord.x - planeCoord.y * 0.5) + bassLift * 0.09, 0.0, 1.0);
             float w1 = smoothstep(0.10, 0.62, bandVal);
             float w2 = smoothstep(0.46, 0.94, bandVal);
 

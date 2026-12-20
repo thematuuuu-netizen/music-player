@@ -35,8 +35,12 @@ class PlaybackSessionService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val processor = pendingAudioProcessor ?: EqAndBassAudioProcessor(
-            bassTrackerProvider = { BassEnergyTracker(44_100) },
-            onTrackerSampleRateChanged = {},
+            bassTrackerProvider = { sharedBassTracker },
+            onTrackerSampleRateChanged = { sr ->
+                if (sr > 0) {
+                    sharedBassTracker = BassEnergyTracker(sr)
+                }
+            },
         )
         pendingAudioProcessor = null
 
@@ -102,6 +106,9 @@ class PlaybackSessionService : MediaSessionService() {
         const val ACTION_OPEN_NOW_PLAYING = "com.spike.glass.app.OPEN_NOW_PLAYING"
         private const val REQUEST_OPEN_NOW_PLAYING = 41
         private const val NOTIFICATION_CHANNEL_ID = "music_playback"
+
+        @Volatile
+        var sharedBassTracker: BassEnergyTracker = BassEnergyTracker(44_100)
 
         @Volatile
         private var pendingAudioProcessor: EqAndBassAudioProcessor? = null

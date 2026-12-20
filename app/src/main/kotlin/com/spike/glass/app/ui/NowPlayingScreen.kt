@@ -858,8 +858,13 @@ fun NowPlayingBackdropLayer(
                 )
             }
         } else if (bgHaloVisible) {
-            val haloBrightness = (player.bassBrightnessMultiplier * (activeHaloCfg?.intensity ?: 1f)).coerceAtLeast(0f)
-            val haloBassLift = scaledHaloBassLift(player.bassEnergyNormalized, activeHaloCfg)
+            val baseHaloBrightness = 1.3f
+            val haloSpreadRatio = ((activeHaloCfg?.spread ?: 0.40f) / 0.40f).coerceIn(0f, 3.75f)
+            val rawBassBrightnessDelta = (player.bassBrightnessMultiplier - baseHaloBrightness).coerceAtLeast(0f)
+            val gatedBassBrightness = (baseHaloBrightness + rawBassBrightnessDelta * haloSpreadRatio)
+                .coerceIn(0f, baseHaloBrightness * 1.35f)
+            val haloBrightness = (gatedBassBrightness * (activeHaloCfg?.intensity ?: 1f)).coerceAtLeast(0f)
+            val haloBassLift = (player.bassEnergyNormalized * haloSpreadRatio).coerceIn(0f, 3.75f)
             val haloAlpha = (activeHaloCfg?.intensity ?: 1f).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
@@ -1135,25 +1140,41 @@ fun NowPlayingGlassOverlay(
             if (resolvedCoverIndex != null) src.copy(coverIndex = resolvedCoverIndex) else src
         }
     }
-    val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverSrc.hasArt && !showLyrics)
-    val targetCapsulePalette = if (showLyrics || !coverSrc.hasArt) {
-        NP_CAPSULE_HALO_PALETTE
-    } else {
-        coverPalette
+    val haloCapsuleFamilies = remember {
+        listOf(
+            PaletteColorMath.CapsuleHueFamily(0xFFFF5005L, 0.45f),
+            PaletteColorMath.CapsuleHueFamily(0xFFDBBA95L, 0.30f),
+            PaletteColorMath.CapsuleHueFamily(0xFFD0BCE1L, 0.25f),
+        )
     }
-    var heldCapsulePalette by remember { mutableStateOf(targetCapsulePalette) }
-    LaunchedEffect(targetCapsulePalette) {
-        if (targetCapsulePalette != null) {
-            heldCapsulePalette = targetCapsulePalette
+    val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverSrc.hasArt && !showLyrics)
+    val coverCapsuleFamilies = CoverLoader.rememberCapsulePalette(coverSrc, coverSrc.hasArt && !showLyrics)
+    val isHaloBg = showLyrics || !coverSrc.hasArt
+    val targetCapsuleFamilies = if (isHaloBg) haloCapsuleFamilies else coverCapsuleFamilies
+    val targetBgDominantArgb = if (isHaloBg) 0xFFDBBA95L else coverPalette?.first
+    var heldCapsuleFamilies by remember { mutableStateOf(targetCapsuleFamilies) }
+    var heldBgDominantArgb by remember { mutableStateOf(targetBgDominantArgb) }
+    LaunchedEffect(targetCapsuleFamilies, targetBgDominantArgb) {
+        if (targetCapsuleFamilies != null) {
+            heldCapsuleFamilies = targetCapsuleFamilies
+        }
+        if (targetBgDominantArgb != null) {
+            heldBgDominantArgb = targetBgDominantArgb
         }
     }
-    val effectiveCapsulePalette = targetCapsulePalette ?: heldCapsulePalette
-    val capsuleHarmonyBaseColor = remember(effectiveCapsulePalette, capsuleCfg?.hue, capsuleCfg?.saturation, isDark) {
-        val baseHsl = if (effectiveCapsulePalette != null) {
-            PaletteColorMath.computeCapsuleHarmonyHsl(
-                dominantArgb = effectiveCapsulePalette.first,
-                vibrantArgb = effectiveCapsulePalette.second,
-                mutedArgb = effectiveCapsulePalette.third,
+    val effectiveCapsuleFamilies = targetCapsuleFamilies ?: heldCapsuleFamilies
+    val effectiveBgDominantArgb = targetBgDominantArgb ?: heldBgDominantArgb
+    val capsuleHarmonyBaseColor = remember(
+        effectiveCapsuleFamilies,
+        effectiveBgDominantArgb,
+        capsuleCfg?.hue,
+        capsuleCfg?.saturation,
+        isDark,
+    ) {
+        val baseHsl = if (effectiveCapsuleFamilies != null) {
+            PaletteColorMath.computeCapsuleHarmonyHslV2(
+                families = effectiveCapsuleFamilies,
+                backgroundDominantArgb = effectiveBgDominantArgb,
                 isDark = isDark,
             )
         } else {

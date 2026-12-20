@@ -142,8 +142,11 @@ class AudioPlaybackController(
         setGains(initialEqBandsDb)
     }
 
-    @Volatile
-    private var mediaBassTracker = BassEnergyTracker(44100)
+    private var mediaBassTracker: BassEnergyTracker
+        get() = PlaybackSessionService.sharedBassTracker
+        set(value) {
+            PlaybackSessionService.sharedBassTracker = value
+        }
     private val syntheticBassTracker = BassEnergyTracker(SAMPLE_RATE_HZ)
 
     private val mediaAudioProcessor = EqAndBassAudioProcessor(
