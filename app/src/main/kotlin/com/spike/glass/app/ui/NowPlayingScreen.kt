@@ -605,8 +605,6 @@ fun NowPlayingBackdropLayer(
 
     val coverBgCfg = gradCtrl?.configOf(GradientSectionId.NP_COVER_BG)
     val coverlessBgCfg = gradCtrl?.configOf(GradientSectionId.NP_COVERLESS_BG)
-    val coverlessCardCfg = gradCtrl?.configOf(GradientSectionId.NP_COVERLESS_CARD)
-    val lyricsBgCfg = gradCtrl?.configOf(GradientSectionId.NP_LYRICS_BG)
     val topScrimCfg = gradCtrl?.configOf(GradientSectionId.NP_TOP_SCRIM)
     val bottomScrimCfg = gradCtrl?.configOf(GradientSectionId.NP_BOTTOM_SCRIM)
 
@@ -620,13 +618,10 @@ fun NowPlayingBackdropLayer(
     val showHaloBackdrop = showLyrics || coverBitmap == null
     val isCoverReady = !showHaloBackdrop && coverBitmap != null && coverPalette != null
 
-    val activeHaloCfg = if (showLyrics) lyricsBgCfg else coverlessBgCfg
+    val activeHaloCfg = coverlessBgCfg
     val bgHaloVisible = !isCoverReady &&
         (activeHaloCfg?.enabled ?: true) &&
         ((activeHaloCfg?.intensity ?: 1f) > 0.004f)
-    val cardHaloVisible = !showLyrics && coverBitmap == null &&
-        (coverlessCardCfg?.enabled ?: true) &&
-        ((coverlessCardCfg?.intensity ?: 1f) > 0.004f)
 
     // §4: ONE animated factor at rest when finished — pause eases ONLY the gradient palette
     // colours to dark monochrome and resume eases them back. No overlay exists above the
@@ -671,15 +666,12 @@ fun NowPlayingBackdropLayer(
     val activeHaloPixel = activeHaloCfg?.pixelSize ?: 0f
     val activeHaloSpeed = activeHaloCfg?.speed ?: 1f
 
-    val cardHaloBlur = coverlessCardCfg?.blurAmount ?: 0f
-    val cardHaloPixel = coverlessCardCfg?.pixelSize ?: 0f
-    val cardHaloSpeed = coverlessCardCfg?.speed ?: 1f
 
     val activeMotionWindow = isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
     val coverBgSpeedActive = isCoverReady && coverBgEnabled && coverBgStrength > 0.004f && coverBgSpeed > 0.004f
     val topScrimSpeedActive = topScrimEnabled && topScrimAlpha > 0.004f && topScrimSpeed > 0.004f
     val bottomScrimSpeedActive = bottomScrimEnabled && bottomScrimAlpha > 0.004f && bottomScrimSpeed > 0.004f
-    val animateHalo = (bgHaloVisible || cardHaloVisible) && activeMotionWindow
+    val animateHalo = bgHaloVisible && activeMotionWindow
     val animateStaticBackdrop = (coverBgSpeedActive || topScrimSpeedActive || bottomScrimSpeedActive) && activeMotionWindow
     val animateBackdrop = animateHalo || animateStaticBackdrop
 
@@ -689,7 +681,7 @@ fun NowPlayingBackdropLayer(
     }
 
     HaloFrameStepper(
-        active = (bgHaloVisible || cardHaloVisible) && isForeground && transitionProgress > 0.001f,
+        active = bgHaloVisible && isForeground && transitionProgress > 0.001f,
         player = player,
         reduceMotion = reduceMotion,
         onTicked = { backdrop?.invalidateAllGlassViews() },
@@ -718,12 +710,6 @@ fun NowPlayingBackdropLayer(
         basePhase = player.haloPhase,
         speed = activeHaloSpeed,
         active = bgHaloVisible && activeMotionWindow,
-        reduceMotion = reduceMotion,
-    )
-    val cardHaloPhase = rememberSpeedAdjustedPhase(
-        basePhase = player.haloPhase,
-        speed = cardHaloSpeed,
-        active = cardHaloVisible && activeMotionWindow,
         reduceMotion = reduceMotion,
     )
 
@@ -1006,42 +992,6 @@ fun NowPlayingBackdropLayer(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else if (cardHaloVisible) {
-                        val cardBrightness = (player.bassBrightnessMultiplier * (coverlessCardCfg?.intensity ?: 1f)).coerceAtLeast(0f)
-                        val cardBassLift = scaledHaloBassLift(player.bassEnergyNormalized, coverlessCardCfg)
-                        val cardAlpha = (coverlessCardCfg?.intensity ?: 1f).coerceIn(0f, 1f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .gradientBlur(cardHaloBlur, maxBlurDp = 28f),
-                        ) {
-                            AnimatedHaloSurface(
-                                phase = cardHaloPhase,
-                                brightness = cardBrightness,
-                                bassLift = cardBassLift,
-                                reduceMotion = reduceMotion,
-                                pauseFactor = pauseFactor,
-                                maxBufferPx = haloMaxBufferPxForPixel(cardHaloPixel),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .alpha(cardAlpha),
-                            )
-                            if (coverlessCardCfg != null) {
-                                HaloTintOverlay(
-                                    cfg = coverlessCardCfg,
-                                    isDark = isDark,
-                                    maxCellDp = 28f,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            if (cardHaloPixel > 0.004f) {
-                                HaloPixelMosaicOverlay(
-                                    pixelAmount = cardHaloPixel,
-                                    maxCellDp = 28f,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
                     }
                 }
             }

@@ -75,7 +75,6 @@ import com.spike.glass.app.ui.AudioPermissionRationaleModal
 import com.spike.glass.app.ui.ChangeCoverSheet
 import com.spike.glass.app.ui.DetailRoute
 import com.spike.glass.app.ui.DrawerAndSettingsPanel
-import com.spike.glass.app.ui.GradientTuningBackdropLayer
 import com.spike.glass.app.ui.GradientTuningBubblesOverlay
 import com.spike.glass.app.ui.GradientTuningController
 import com.spike.glass.app.ui.LibraryScreenHost
@@ -799,12 +798,6 @@ private fun BackdropCoordinatorAndContent(
                 )
             }
 
-            // Ambient FX gradients rendered into backdropContentView (Child 0) so QWEA0 glass refracts them live
-            GradientTuningBackdropLayer(
-                controller = state.gradientController,
-                isDark = isDark,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }

@@ -182,7 +182,7 @@ enum class SettingsSectionTab(val label: String) {
 
 // ================================================================================================
 // Floating Gradient Tuning Bubbles (completely outside Settings)
-// Each real app gradient & ambient FX layer owns its own independent floating bubble/panel with:
+// Each real app gradient layer owns its own independent floating bubble/panel with:
 //   - small explicit ON/OFF button (not a toggle switch)
 //   - explicit Hide button
 //   - precise +/- steppers with selectable step resolution (0.5% / 1% / 5%)
@@ -192,7 +192,6 @@ enum class SettingsSectionTab(val label: String) {
 
 enum class GradientCategory(val label: String) {
     NOW_PLAYING("Now Playing"),
-    AMBIENT_FX("Ambient FX"),
 }
 
 enum class GradientSectionId(
@@ -272,60 +271,6 @@ enum class GradientSectionId(
         defaultSpeed = 0.40f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.22f,
-        hasAngle = true,
-        hasPosition = true,
-        intensityLabel = "Brightness",
-        spreadLabel = "Bass Lift",
-        softnessLabel = "Tint Softness",
-        saturationLabel = "Tint Overlay",
-        hueLabel = "Tint Hue",
-    ),
-    NP_COVERLESS_CARD(
-        key = "np_coverless_card",
-        label = "NP Art Card (Coverless)",
-        shortLabel = "Art Card",
-        category = GradientCategory.NOW_PLAYING,
-        defaultEnabled = true,
-        defaultIntensity = 1.00f,
-        defaultSpread = 0.70f,
-        defaultCenterX = 0.50f,
-        defaultCenterY = 0.50f,
-        defaultAngleDeg = 135f,
-        defaultHue = 212f,
-        defaultSaturation = 0.00f,
-        defaultSoftness = 0.48f,
-        defaultBlurAmount = 0.00f,
-        defaultPixelSize = 0.00f,
-        defaultSpeed = 1.00f,
-        defaultBubbleX = 0.03f,
-        defaultBubbleY = 0.30f,
-        hasAngle = true,
-        hasPosition = true,
-        intensityLabel = "Brightness",
-        spreadLabel = "Bass Lift",
-        softnessLabel = "Tint Softness",
-        saturationLabel = "Tint Overlay",
-        hueLabel = "Tint Hue",
-    ),
-    NP_LYRICS_BG(
-        key = "np_lyrics_bg",
-        label = "NP Lyrics BG",
-        shortLabel = "Lyrics BG",
-        category = GradientCategory.NOW_PLAYING,
-        defaultEnabled = true,
-        defaultIntensity = 1.00f,
-        defaultSpread = 0.65f,
-        defaultCenterX = 0.50f,
-        defaultCenterY = 0.50f,
-        defaultAngleDeg = 90f,
-        defaultHue = 240f,
-        defaultSaturation = 0.00f,
-        defaultSoftness = 0.45f,
-        defaultBlurAmount = 0.00f,
-        defaultPixelSize = 0.00f,
-        defaultSpeed = 1.00f,
-        defaultBubbleX = 0.03f,
-        defaultBubbleY = 0.38f,
         hasAngle = true,
         hasPosition = true,
         intensityLabel = "Brightness",
@@ -468,118 +413,6 @@ enum class GradientSectionId(
         softnessLabel = "Sheen",
         saturationLabel = "Saturation",
         hueLabel = "Hue",
-    ),
-
-    // --- Ambient FX Backdrop Gradients (Chrome.kt) ---
-    TOP_AMBIENT(
-        key = "top_ambient",
-        label = "Top Ambient",
-        shortLabel = "Top FX",
-        category = GradientCategory.AMBIENT_FX,
-        defaultEnabled = false,
-        defaultIntensity = 0.42f,
-        defaultSpread = 0.72f,
-        defaultCenterX = 0.50f,
-        defaultCenterY = 0.00f,
-        defaultAngleDeg = 90f,
-        defaultHue = 214f,
-        defaultSaturation = 0.74f,
-        defaultSoftness = 0.85f,
-        defaultBlurAmount = 0.00f,
-        defaultPixelSize = 0.00f,
-        defaultSpeed = 0.00f,
-        defaultBubbleX = 0.03f,
-        defaultBubbleY = 0.16f,
-        hasAngle = true,
-        hasPosition = true,
-    ),
-    BOTTOM_AMBIENT(
-        key = "bottom_ambient",
-        label = "Bottom Glow",
-        shortLabel = "Bottom FX",
-        category = GradientCategory.AMBIENT_FX,
-        defaultEnabled = false,
-        defaultIntensity = 0.38f,
-        defaultSpread = 0.78f,
-        defaultCenterX = 0.50f,
-        defaultCenterY = 1.00f,
-        defaultAngleDeg = 270f,
-        defaultHue = 282f,
-        defaultSaturation = 0.68f,
-        defaultSoftness = 0.88f,
-        defaultBlurAmount = 0.00f,
-        defaultPixelSize = 0.00f,
-        defaultSpeed = 0.00f,
-        defaultBubbleX = 0.03f,
-        defaultBubbleY = 0.25f,
-        hasAngle = true,
-        hasPosition = true,
-    ),
-    MID_GLOW(
-        key = "mid_glow",
-        label = "Center Spot",
-        shortLabel = "Spot FX",
-        category = GradientCategory.AMBIENT_FX,
-        defaultEnabled = false,
-        defaultIntensity = 0.30f,
-        defaultSpread = 0.60f,
-        defaultCenterX = 0.50f,
-        defaultCenterY = 0.46f,
-        defaultAngleDeg = 0f,
-        defaultHue = 330f,
-        defaultSaturation = 0.64f,
-        defaultSoftness = 0.90f,
-        defaultBlurAmount = 0.00f,
-        defaultPixelSize = 0.00f,
-        defaultSpeed = 0.00f,
-        defaultBubbleX = 0.03f,
-        defaultBubbleY = 0.34f,
-        hasAngle = true,
-        hasPosition = true,
-    ),
-    COLOR_WASH(
-        key = "color_wash",
-        label = "Linear Wash",
-        shortLabel = "Wash FX",
-        category = GradientCategory.AMBIENT_FX,
-        defaultEnabled = false,
-        defaultIntensity = 0.24f,
-        defaultSpread = 1.00f,
-        defaultCenterX = 0.50f,
-        defaultCenterY = 0.50f,
-        defaultAngleDeg = 135f,
-        defaultHue = 176f,
-        defaultSaturation = 0.62f,
-        defaultSoftness = 0.75f,
-        defaultBlurAmount = 0.00f,
-        defaultPixelSize = 0.00f,
-        defaultSpeed = 0.00f,
-        defaultBubbleX = 0.03f,
-        defaultBubbleY = 0.43f,
-        hasAngle = true,
-        hasPosition = true,
-    ),
-    EDGE_VIGNETTE(
-        key = "edge_vignette",
-        label = "Edge Vignette",
-        shortLabel = "Vignette",
-        category = GradientCategory.AMBIENT_FX,
-        defaultEnabled = false,
-        defaultIntensity = 0.36f,
-        defaultSpread = 0.92f,
-        defaultCenterX = 0.50f,
-        defaultCenterY = 0.50f,
-        defaultAngleDeg = 0f,
-        defaultHue = 228f,
-        defaultSaturation = 0.48f,
-        defaultSoftness = 0.80f,
-        defaultBlurAmount = 0.00f,
-        defaultPixelSize = 0.00f,
-        defaultSpeed = 0.00f,
-        defaultBubbleX = 0.03f,
-        defaultBubbleY = 0.52f,
-        hasAngle = true,
-        hasPosition = true,
     );
 }
 
@@ -835,14 +668,23 @@ class GradientTuningController(context: Context) {
         }
 
     init {
-        if (prefs.getInt(KEY_DEFAULTS_VERSION, 0) < CURRENT_DEFAULTS_VERSION) {
+        val savedVersion = prefs.getInt(KEY_DEFAULTS_VERSION, 0)
+        if (savedVersion < CURRENT_DEFAULTS_VERSION) {
             val editor = prefs.edit()
-            MIGRATED_SECTIONS_V1.forEach { id ->
-                val p = id.key
-                MIGRATED_PARAM_SUFFIXES.forEach { suffix ->
+            if (savedVersion < 1) {
+                MIGRATED_SECTIONS_V1.forEach { id ->
+                    val p = id.key
+                    MIGRATED_PARAM_SUFFIXES.forEach { suffix ->
+                        editor.remove("${p}$suffix")
+                    }
+                }
+            }
+            DELETED_SECTION_KEYS_V2.forEach { p ->
+                ALL_SECTION_PREF_SUFFIXES.forEach { suffix ->
                     editor.remove("${p}$suffix")
                 }
             }
+            editor.remove(KEY_HUB_PAGE)
             editor.putInt(KEY_DEFAULTS_VERSION, CURRENT_DEFAULTS_VERSION).apply()
         }
         GradientSectionId.entries.forEachIndexed { idx, id ->
@@ -1137,7 +979,7 @@ class GradientTuningController(context: Context) {
         private const val DEFAULT_HUB_X = 1.0f
         private const val DEFAULT_HUB_Y = 0.14f
         private const val KEY_DEFAULTS_VERSION = "gradient_defaults_version"
-        private const val CURRENT_DEFAULTS_VERSION = 1
+        private const val CURRENT_DEFAULTS_VERSION = 2
         private val MIGRATED_SECTIONS_V1 = listOf(
             GradientSectionId.NP_COVERLESS_BG,
             GradientSectionId.NP_COVER_BG,
@@ -1161,315 +1003,23 @@ class GradientTuningController(context: Context) {
             "_pixel",
             "_speed",
         )
-    }
-}
-
-/**
- * Renders every enabled Ambient FX gradient section directly onto `backdropContentView`.
- * Real Now Playing gradients are rendered strictly inside `NowPlayingScreen.kt`.
- * Each section renders in its own isolated layer so per-section blur, pixel/size, speed,
- * softness, intensity, spread, hue, saturation, position, angle, and on/off work in real time.
- * Pure non-interactive `Canvas` so touches pass straight through and QWEA0 glass refracts it live.
- */
-@Composable
-fun GradientTuningBackdropLayer(
-    controller: GradientTuningController,
-    isDark: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val backdrop = LocalGlassBackdrop.current
-    val versionRead = controller.renderVersion
-    LaunchedEffect(backdrop, versionRead) {
-        backdrop?.invalidateAllGlassViews()
-    }
-
-    val activeConfigs = controller.configsForCategory(GradientCategory.AMBIENT_FX)
-        .filter { it.enabled && it.intensity > 0.004f }
-    if (activeConfigs.isEmpty()) return
-
-    val hasAnimatedFx = activeConfigs.any { it.speed > 0.005f }
-    var animTimeSec by remember { mutableFloatStateOf(0f) }
-
-    DisposableEffect(backdrop, hasAnimatedFx) {
-        val endMotion = if (hasAnimatedFx) backdrop?.beginAnimationMotion() else null
-        onDispose { endMotion?.invoke() }
-    }
-
-    LaunchedEffect(hasAnimatedFx) {
-        if (!hasAnimatedFx) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            withFrameNanos { ns ->
-                val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                lastNs = ns
-                animTimeSec += dt
-                backdrop?.invalidateAllGlassViews()
-            }
-        }
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
-        activeConfigs.forEach { rawCfg ->
-            key(rawCfg.id) {
-                val cfg = animatedGradientConfig(rawCfg, if (rawCfg.speed > 0.005f) animTimeSec else 0f)
-                val pixelBuffer = remember { PixelGradientBuffer() }
-                val effectiveSoft = (cfg.softness + cfg.blurAmount * 0.25f).coerceIn(0.1f, 1f)
-
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(gradientBlurModifier(cfg.blurAmount, bounded = false)),
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 1f || h <= 1f) return@Canvas
-
-                    when (cfg.id) {
-                        GradientSectionId.TOP_AMBIENT -> {
-                            val cx = w * cfg.centerX
-                            val cy = h * cfg.centerY
-                            val radius = (max(w, h) * 0.72f * cfg.spread).coerceAtLeast(1f)
-                            val midStop = (0.35f + effectiveSoft * 0.35f).coerceIn(0.15f, 0.90f)
-                            val radialStops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + effectiveSoft * 0.22f)),
-                                1f to gradientSectionColor(cfg, isDark, 0f),
-                            )
-                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
-                            val dx = cos(rad).toFloat()
-                            val dy = sin(rad).toFloat()
-                            val linLen = ((abs(dx) * w + abs(dy) * h) * 0.28f * cfg.spread).coerceAtLeast(12f)
-                            val start = Offset(cx, cy)
-                            val end = Offset(cx + dx * linLen, cy + dy * linLen)
-                            val linearStops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.32f),
-                                1f to gradientSectionColor(cfg, isDark, 0f),
-                            )
-
-                            if (cfg.pixelSize > 0.005f) {
-                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
-                                    val cRad = sampleRadialGradientStops(nx, ny, w, h, cfg.centerX, cfg.centerY, radius, radialStops)
-                                    val cLin = sampleLinearGradientSegment(nx, ny, w, h, start.x, start.y, end.x, end.y, linearStops)
-                                    val outA = (cRad.alpha + cLin.alpha * (1f - cRad.alpha)).coerceIn(0f, 1f)
-                                    if (outA <= 0.001f) Color.Transparent
-                                    else cRad.copy(alpha = outA)
-                                }
-                            } else {
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colorStops = radialStops,
-                                        center = Offset(cx, cy),
-                                        radius = radius,
-                                    ),
-                                )
-                                drawRect(
-                                    brush = Brush.linearGradient(
-                                        colorStops = linearStops,
-                                        start = start,
-                                        end = end,
-                                    ),
-                                )
-                            }
-                        }
-
-                        GradientSectionId.BOTTOM_AMBIENT -> {
-                            val cx = w * cfg.centerX
-                            val cy = h * cfg.centerY
-                            val radius = (max(w, h) * 0.76f * cfg.spread).coerceAtLeast(1f)
-                            val midStop = (0.35f + effectiveSoft * 0.35f).coerceIn(0.15f, 0.90f)
-                            val radialStops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + effectiveSoft * 0.22f)),
-                                1f to gradientSectionColor(cfg, isDark, 0f),
-                            )
-                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
-                            val dx = cos(rad).toFloat()
-                            val dy = sin(rad).toFloat()
-                            val linLen = ((abs(dx) * w + abs(dy) * h) * 0.30f * cfg.spread).coerceAtLeast(12f)
-                            val start = Offset(cx, cy)
-                            val end = Offset(cx + dx * linLen, cy + dy * linLen)
-                            val linearStops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.30f),
-                                1f to gradientSectionColor(cfg, isDark, 0f),
-                            )
-
-                            if (cfg.pixelSize > 0.005f) {
-                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
-                                    val cRad = sampleRadialGradientStops(nx, ny, w, h, cfg.centerX, cfg.centerY, radius, radialStops)
-                                    val cLin = sampleLinearGradientSegment(nx, ny, w, h, start.x, start.y, end.x, end.y, linearStops)
-                                    val outA = (cRad.alpha + cLin.alpha * (1f - cRad.alpha)).coerceIn(0f, 1f)
-                                    if (outA <= 0.001f) Color.Transparent
-                                    else cRad.copy(alpha = outA)
-                                }
-                            } else {
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colorStops = radialStops,
-                                        center = Offset(cx, cy),
-                                        radius = radius,
-                                    ),
-                                )
-                                drawRect(
-                                    brush = Brush.linearGradient(
-                                        colorStops = linearStops,
-                                        start = start,
-                                        end = end,
-                                    ),
-                                )
-                            }
-                        }
-
-                        GradientSectionId.MID_GLOW -> {
-                            val cx = w * cfg.centerX
-                            val cy = h * cfg.centerY
-                            val radius = (max(w, h) * 0.60f * cfg.spread).coerceAtLeast(1f)
-                            val mid1 = (0.28f + effectiveSoft * 0.22f).coerceIn(0.12f, 0.62f)
-                            val mid2 = (0.62f + effectiveSoft * 0.20f).coerceIn(mid1 + 0.06f, 0.95f)
-                            val stops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                                mid1 to gradientSectionColor(cfg, isDark, cfg.intensity * (0.48f + effectiveSoft * 0.16f)),
-                                mid2 to gradientSectionColor(cfg, isDark, cfg.intensity * 0.16f * effectiveSoft),
-                                1f to gradientSectionColor(cfg, isDark, 0f),
-                            )
-                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
-                            val dx = cos(rad).toFloat()
-                            val dy = sin(rad).toFloat()
-                            val tailLen = radius * 0.65f
-                            val tailStart = Offset(cx - dx * tailLen * 0.25f, cy - dy * tailLen * 0.25f)
-                            val tailEnd = Offset(cx + dx * tailLen, cy + dy * tailLen)
-                            val tailStops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.18f),
-                                1f to gradientSectionColor(cfg, isDark, 0f),
-                            )
-                            val useTail = abs(cfg.angleDeg) > 0.5f
-
-                            if (cfg.pixelSize > 0.005f) {
-                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
-                                    val cRad = sampleRadialGradientStops(nx, ny, w, h, cfg.centerX, cfg.centerY, radius, stops)
-                                    if (!useTail) {
-                                        cRad
-                                    } else {
-                                        val cTail = sampleLinearGradientSegment(nx, ny, w, h, tailStart.x, tailStart.y, tailEnd.x, tailEnd.y, tailStops)
-                                        val outA = (cRad.alpha + cTail.alpha * (1f - cRad.alpha)).coerceIn(0f, 1f)
-                                        if (outA <= 0.001f) Color.Transparent else cRad.copy(alpha = outA)
-                                    }
-                                }
-                            } else {
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colorStops = stops,
-                                        center = Offset(cx, cy),
-                                        radius = radius,
-                                    ),
-                                )
-                                if (useTail) {
-                                    drawRect(
-                                        brush = Brush.linearGradient(
-                                            colorStops = tailStops,
-                                            start = tailStart,
-                                            end = tailEnd,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-
-                        GradientSectionId.COLOR_WASH -> {
-                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
-                            val dx = cos(rad).toFloat()
-                            val dy = sin(rad).toFloat()
-                            val halfDiag = sqrt(w * w + h * h) * 0.5f * cfg.spread.coerceAtLeast(0.2f)
-                            val center = Offset(w * cfg.centerX, h * cfg.centerY)
-                            val start = Offset(center.x - dx * halfDiag, center.y - dy * halfDiag)
-                            val end = Offset(center.x + dx * halfDiag, center.y + dy * halfDiag)
-                            val midStop = (0.34f + effectiveSoft * 0.36f).coerceIn(0.15f, 0.88f)
-                            val stops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.32f + effectiveSoft * 0.20f)),
-                                1f to gradientSectionColor(cfg, isDark, 0f),
-                            )
-
-                            if (cfg.pixelSize > 0.005f) {
-                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
-                                    sampleLinearGradientSegment(nx, ny, w, h, start.x, start.y, end.x, end.y, stops)
-                                }
-                            } else {
-                                drawRect(
-                                    brush = Brush.linearGradient(
-                                        colorStops = stops,
-                                        start = start,
-                                        end = end,
-                                    ),
-                                )
-                            }
-                        }
-
-                        GradientSectionId.EDGE_VIGNETTE -> {
-                            val cx = w * cfg.centerX
-                            val cy = h * cfg.centerY
-                            val maxCornerDist = maxOf(
-                                hypot(cx, cy),
-                                hypot(w - cx, cy),
-                                hypot(cx, h - cy),
-                                hypot(w - cx, h - cy),
-                            ).coerceAtLeast(1f)
-                            val innerClear = (0.14f + cfg.spread * 0.46f).coerceIn(0.05f, 0.82f)
-                            val midStop = (innerClear + (1f - innerClear) * (0.40f + (1f - effectiveSoft) * 0.30f))
-                                .coerceIn(innerClear + 0.03f, 0.98f)
-                            val stops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, 0f),
-                                innerClear to gradientSectionColor(cfg, isDark, 0f),
-                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + effectiveSoft * 0.14f)),
-                                1f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                            )
-                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
-                            val dx = cos(rad).toFloat()
-                            val dy = sin(rad).toFloat()
-                            val halfSpan = (abs(dx) * w + abs(dy) * h) * 0.5f
-                            val biasStart = Offset(cx, cy)
-                            val biasEnd = Offset(cx + dx * halfSpan, cy + dy * halfSpan)
-                            val biasStops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, 0f),
-                                1f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.28f),
-                            )
-                            val useBias = abs(cfg.angleDeg) > 0.5f
-
-                            if (cfg.pixelSize > 0.005f) {
-                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
-                                    val cRad = sampleRadialGradientStops(nx, ny, w, h, cfg.centerX, cfg.centerY, maxCornerDist, stops)
-                                    if (!useBias) {
-                                        cRad
-                                    } else {
-                                        val cBias = sampleLinearGradientSegment(nx, ny, w, h, biasStart.x, biasStart.y, biasEnd.x, biasEnd.y, biasStops)
-                                        val outA = (cRad.alpha + cBias.alpha * (1f - cRad.alpha)).coerceIn(0f, 1f)
-                                        if (outA <= 0.001f) Color.Transparent else cRad.copy(alpha = outA)
-                                    }
-                                }
-                            } else {
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colorStops = stops,
-                                        center = Offset(cx, cy),
-                                        radius = maxCornerDist,
-                                    ),
-                                )
-                                if (useBias) {
-                                    drawRect(
-                                        brush = Brush.linearGradient(
-                                            colorStops = biasStops,
-                                            start = biasStart,
-                                            end = biasEnd,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-
-                        else -> Unit
-                    }
-                }
-            }
-        }
+        private val MIGRATED_BUBBLE_SUFFIXES = listOf(
+            "_open",
+            "_exp",
+            "_bx",
+            "_by",
+        )
+        private val ALL_SECTION_PREF_SUFFIXES =
+            MIGRATED_PARAM_SUFFIXES + MIGRATED_BUBBLE_SUFFIXES
+        private val DELETED_SECTION_KEYS_V2 = listOf(
+            "np_coverless_card",
+            "np_lyrics_bg",
+            "top_ambient",
+            "bottom_ambient",
+            "mid_glow",
+            "color_wash",
+            "edge_vignette",
+        )
     }
 }
 
