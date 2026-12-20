@@ -384,7 +384,7 @@ fun FloatingGlassDock(
 
     val npCapsuleGradientEnabled = npCapsuleCfg?.enabled ?: true
     val tabBarHaloEnabled = tabBarHaloCfg?.enabled ?: true
-    val tabBarHaloBlurDp = (tabBarHaloCfg?.blur ?: 0f).coerceAtLeast(0f)
+    val tabBarHaloBlurDp = (tabBarHaloCfg?.blurAmount ?: 0f).coerceAtLeast(0f)
     val tabBarHaloSoftness = (tabBarHaloCfg?.softness ?: 0.5f).coerceIn(0f, 1f)
     val tabBarHaloIntensity = (tabBarHaloCfg?.intensity ?: 1f).coerceAtLeast(0f)
     val tabBarHaloSpeed = (tabBarHaloCfg?.speed ?: 1f).coerceAtLeast(0f)
