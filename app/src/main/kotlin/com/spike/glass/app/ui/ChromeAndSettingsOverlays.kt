@@ -1,4 +1,13 @@
 package com.spike.glass.app.ui
+import android.graphics.Bitmap
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -200,17 +209,23 @@ enum class GradientSectionId(
     val defaultHue: Float,
     val defaultSaturation: Float,
     val defaultSoftness: Float,
+    val defaultBlurAmount: Float,
+    val defaultPixelSize: Float,
+    val defaultSpeed: Float,
     val defaultBubbleX: Float,
     val defaultBubbleY: Float,
-    val hasAngle: Boolean,
-    val hasPosition: Boolean,
+    val hasAngle: Boolean = true,
+    val hasPosition: Boolean = true,
     val intensityLabel: String = "Intensity",
     val spreadLabel: String = "Spread",
     val softnessLabel: String = "Softness",
     val saturationLabel: String = "Saturation",
     val hueLabel: String = "Hue",
+    val blurLabel: String = "Blur",
+    val pixelSizeLabel: String = "Pixel / Size",
+    val speedLabel: String = "Speed",
 ) {
-    // --- Real Now Playing Gradients (NowPlaying.kt) ---
+    // --- Real Now Playing Gradients (NowPlayingScreen.kt) ---
     NP_COVER_BG(
         key = "np_cover_bg",
         label = "NP Cover BG",
@@ -225,10 +240,13 @@ enum class GradientSectionId(
         defaultHue = 220f,
         defaultSaturation = 0.00f,
         defaultSoftness = 0.74f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.14f,
-        hasAngle = false,
-        hasPosition = false,
+        hasAngle = true,
+        hasPosition = true,
         intensityLabel = "Strength",
         spreadLabel = "Mid Stop",
         softnessLabel = "Bottom Fade",
@@ -249,9 +267,12 @@ enum class GradientSectionId(
         defaultHue = 262f,
         defaultSaturation = 0.00f,
         defaultSoftness = 0.42f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 1.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.22f,
-        hasAngle = false,
+        hasAngle = true,
         hasPosition = true,
         intensityLabel = "Brightness",
         spreadLabel = "Bass Lift",
@@ -273,9 +294,12 @@ enum class GradientSectionId(
         defaultHue = 212f,
         defaultSaturation = 0.00f,
         defaultSoftness = 0.48f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 1.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.30f,
-        hasAngle = false,
+        hasAngle = true,
         hasPosition = true,
         intensityLabel = "Brightness",
         spreadLabel = "Bass Lift",
@@ -297,9 +321,12 @@ enum class GradientSectionId(
         defaultHue = 240f,
         defaultSaturation = 0.00f,
         defaultSoftness = 0.45f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 1.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.38f,
-        hasAngle = false,
+        hasAngle = true,
         hasPosition = true,
         intensityLabel = "Brightness",
         spreadLabel = "Bass Lift",
@@ -321,10 +348,13 @@ enum class GradientSectionId(
         defaultHue = 220f,
         defaultSaturation = 0.00f,
         defaultSoftness = 0.55f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.46f,
-        hasAngle = false,
-        hasPosition = false,
+        hasAngle = true,
+        hasPosition = true,
         intensityLabel = "Opacity",
         spreadLabel = "Height",
         softnessLabel = "Falloff",
@@ -345,10 +375,13 @@ enum class GradientSectionId(
         defaultHue = 220f,
         defaultSaturation = 0.00f,
         defaultSoftness = 0.55f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.54f,
-        hasAngle = false,
-        hasPosition = false,
+        hasAngle = true,
+        hasPosition = true,
         intensityLabel = "Opacity",
         spreadLabel = "Height",
         softnessLabel = "Falloff",
@@ -369,10 +402,13 @@ enum class GradientSectionId(
         defaultHue = 212f,
         defaultSaturation = 0.38f,
         defaultSoftness = 0.72f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.62f,
         hasAngle = true,
-        hasPosition = false,
+        hasPosition = true,
         intensityLabel = "Opacity",
         spreadLabel = "Span",
         softnessLabel = "Sheen",
@@ -395,9 +431,12 @@ enum class GradientSectionId(
         defaultHue = 214f,
         defaultSaturation = 0.74f,
         defaultSoftness = 0.85f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.16f,
-        hasAngle = false,
+        hasAngle = true,
         hasPosition = true,
     ),
     BOTTOM_AMBIENT(
@@ -414,9 +453,12 @@ enum class GradientSectionId(
         defaultHue = 282f,
         defaultSaturation = 0.68f,
         defaultSoftness = 0.88f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.25f,
-        hasAngle = false,
+        hasAngle = true,
         hasPosition = true,
     ),
     MID_GLOW(
@@ -433,9 +475,12 @@ enum class GradientSectionId(
         defaultHue = 330f,
         defaultSaturation = 0.64f,
         defaultSoftness = 0.90f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.34f,
-        hasAngle = false,
+        hasAngle = true,
         hasPosition = true,
     ),
     COLOR_WASH(
@@ -452,10 +497,13 @@ enum class GradientSectionId(
         defaultHue = 176f,
         defaultSaturation = 0.62f,
         defaultSoftness = 0.75f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.43f,
         hasAngle = true,
-        hasPosition = false,
+        hasPosition = true,
     ),
     EDGE_VIGNETTE(
         key = "edge_vignette",
@@ -471,9 +519,12 @@ enum class GradientSectionId(
         defaultHue = 228f,
         defaultSaturation = 0.48f,
         defaultSoftness = 0.80f,
+        defaultBlurAmount = 0.00f,
+        defaultPixelSize = 0.00f,
+        defaultSpeed = 0.00f,
         defaultBubbleX = 0.03f,
         defaultBubbleY = 0.52f,
-        hasAngle = false,
+        hasAngle = true,
         hasPosition = true,
     );
 }
@@ -489,6 +540,9 @@ data class GradientSectionConfig(
     val hue: Float,
     val saturation: Float,
     val softness: Float,
+    val blurAmount: Float,
+    val pixelSize: Float,
+    val speed: Float,
     val bubbleOpen: Boolean,
     val expanded: Boolean,
     val bubbleXFraction: Float,
@@ -508,6 +562,9 @@ data class GradientSectionConfig(
                 hue = id.defaultHue,
                 saturation = id.defaultSaturation,
                 softness = id.defaultSoftness,
+                blurAmount = id.defaultBlurAmount,
+                pixelSize = id.defaultPixelSize,
+                speed = id.defaultSpeed,
                 bubbleOpen = false,
                 expanded = false,
                 bubbleXFraction = id.defaultBubbleX,
@@ -533,6 +590,132 @@ internal fun gradientSectionColor(
         saturation = cfg.saturation.coerceIn(0f, 1f),
         value = value,
         alpha = a,
+    )
+}
+
+internal fun gradientBlurModifier(blurAmount: Float, bounded: Boolean = false): Modifier {
+    val clamped = blurAmount.coerceIn(0f, 1f)
+    if (clamped <= 0.005f) return Modifier
+    val radiusDp = (clamped * 48f).dp
+    return Modifier.blur(
+        radius = radiusDp,
+        edgeTreatment = if (bounded) BlurredEdgeTreatment.Rectangle else BlurredEdgeTreatment.Unbounded,
+    )
+}
+
+internal fun animatedGradientConfig(cfg: GradientSectionConfig, timeSec: Float): GradientSectionConfig {
+    val spd = cfg.speed.coerceIn(0f, 3f)
+    if (spd <= 0.005f || timeSec == 0f) return cfg
+    val t = timeSec * spd
+    return cfg.copy(
+        centerX = (cfg.centerX + sin(t * 0.85f).toFloat() * 0.14f).coerceIn(0f, 1f),
+        centerY = (cfg.centerY + cos(t * 0.67f).toFloat() * 0.12f).coerceIn(0f, 1f),
+        angleDeg = normalizeHue(cfg.angleDeg + t * 28f),
+        spread = (cfg.spread * (1f + sin(t * 0.92f).toFloat() * 0.14f)).coerceIn(0.15f, 1.5f),
+        softness = (cfg.softness + sin(t * 0.73f).toFloat() * 0.08f).coerceIn(0.1f, 1f),
+    )
+}
+
+internal class PixelGradientBuffer {
+    private var bitmap: Bitmap? = null
+    private var pixels: IntArray = IntArray(0)
+
+    fun render(cols: Int, rows: Int, colorAt: (nx: Float, ny: Float) -> Color): ImageBitmap {
+        val safeCols = cols.coerceIn(4, 56)
+        val safeRows = rows.coerceIn(4, 96)
+        val needed = safeCols * safeRows
+        var bmp = bitmap
+        if (bmp == null || bmp.width != safeCols || bmp.height != safeRows) {
+            bmp = Bitmap.createBitmap(safeCols, safeRows, Bitmap.Config.ARGB_8888)
+            bitmap = bmp
+        }
+        if (pixels.size != needed) {
+            pixels = IntArray(needed)
+        }
+        val invCols = 1f / safeCols.toFloat()
+        val invRows = 1f / safeRows.toFloat()
+        var idx = 0
+        for (ry in 0 until safeRows) {
+            val ny = (ry + 0.5f) * invRows
+            for (cx in 0 until safeCols) {
+                val nx = (cx + 0.5f) * invCols
+                pixels[idx++] = colorAt(nx, ny).toArgb()
+            }
+        }
+        bmp.setPixels(pixels, 0, safeCols, 0, 0, safeCols, safeRows)
+        return bmp.asImageBitmap()
+    }
+}
+
+internal fun sampleColorStops(t: Float, stops: Array<Pair<Float, Color>>): Color {
+    if (stops.isEmpty()) return Color.Transparent
+    if (t <= stops.first().first) return stops.first().second
+    if (t >= stops.last().first) return stops.last().second
+    for (i in 0 until stops.lastIndex) {
+        val (p0, c0) = stops[i]
+        val (p1, c1) = stops[i + 1]
+        if (t <= p1) {
+            val span = (p1 - p0).coerceAtLeast(0.0001f)
+            return lerp(c0, c1, ((t - p0) / span).coerceIn(0f, 1f))
+        }
+    }
+    return stops.last().second
+}
+
+internal fun sampleLinearGradientSegment(
+    nx: Float,
+    ny: Float,
+    w: Float,
+    h: Float,
+    startX: Float,
+    startY: Float,
+    endX: Float,
+    endY: Float,
+    stops: Array<Pair<Float, Color>>,
+): Color {
+    val vx = endX - startX
+    val vy = endY - startY
+    val lenSq = (vx * vx + vy * vy).coerceAtLeast(1f)
+    val px = nx * w - startX
+    val py = ny * h - startY
+    val t = ((px * vx + py * vy) / lenSq).coerceIn(0f, 1f)
+    return sampleColorStops(t, stops)
+}
+
+internal fun sampleRadialGradientStops(
+    nx: Float,
+    ny: Float,
+    w: Float,
+    h: Float,
+    centerX: Float,
+    centerY: Float,
+    radius: Float,
+    stops: Array<Pair<Float, Color>>,
+): Color {
+    val px = (nx - centerX) * w
+    val py = (ny - centerY) * h
+    val t = (hypot(px, py) / radius.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    return sampleColorStops(t, stops)
+}
+
+internal fun DrawScope.drawPixelatedGradient(
+    buffer: PixelGradientBuffer,
+    pixelSize: Float,
+    colorAt: (nx: Float, ny: Float) -> Color,
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 1f || h <= 1f) return
+    val p = pixelSize.coerceIn(0f, 1f)
+    val cellPx = max(2f, (2f + p * 44f) * density)
+    val cols = (w / cellPx).roundToInt().coerceIn(4, 56)
+    val rows = (h / cellPx).roundToInt().coerceIn(4, 96)
+    val image = buffer.render(cols, rows, colorAt)
+    drawImage(
+        image = image,
+        dstOffset = IntOffset.Zero,
+        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+        filterQuality = FilterQuality.None,
     )
 }
 
@@ -611,6 +794,9 @@ class GradientTuningController(context: Context) {
                 hue = normalizeHue(prefs.getFloat("${p}_hue", id.defaultHue)),
                 saturation = prefs.getFloat("${p}_sat", id.defaultSaturation).coerceIn(0f, 1f),
                 softness = prefs.getFloat("${p}_soft", id.defaultSoftness).coerceIn(0.1f, 1f),
+                blurAmount = prefs.getFloat("${p}_blur", id.defaultBlurAmount).coerceIn(0f, 1f),
+                pixelSize = prefs.getFloat("${p}_pixel", id.defaultPixelSize).coerceIn(0f, 1f),
+                speed = prefs.getFloat("${p}_speed", id.defaultSpeed).coerceIn(0f, 3f),
                 bubbleOpen = prefs.getBoolean("${p}_open", false),
                 expanded = prefs.getBoolean("${p}_exp", false),
                 bubbleXFraction = prefs.getFloat("${p}_bx", id.defaultBubbleX).coerceIn(0f, 1f),
@@ -843,6 +1029,9 @@ class GradientTuningController(context: Context) {
                 hue = normalizeHue(it.hue),
                 saturation = it.saturation.coerceIn(0f, 1f),
                 softness = it.softness.coerceIn(0.1f, 1f),
+                blurAmount = it.blurAmount.coerceIn(0f, 1f),
+                pixelSize = it.pixelSize.coerceIn(0f, 1f),
+                speed = it.speed.coerceIn(0f, 3f),
                 bubbleXFraction = it.bubbleXFraction.coerceIn(0f, 1f),
                 bubbleYFraction = it.bubbleYFraction.coerceIn(0f, 1f),
             )
@@ -867,6 +1056,9 @@ class GradientTuningController(context: Context) {
             .putFloat("${p}_hue", cfg.hue)
             .putFloat("${p}_sat", cfg.saturation)
             .putFloat("${p}_soft", cfg.softness)
+            .putFloat("${p}_blur", cfg.blurAmount)
+            .putFloat("${p}_pixel", cfg.pixelSize)
+            .putFloat("${p}_speed", cfg.speed)
             .putBoolean("${p}_open", cfg.bubbleOpen)
             .putBoolean("${p}_exp", cfg.expanded)
             .putFloat("${p}_bx", cfg.bubbleXFraction)
@@ -885,7 +1077,9 @@ class GradientTuningController(context: Context) {
 
 /**
  * Renders every enabled Ambient FX gradient section directly onto `backdropContentView`.
- * Real Now Playing gradients are rendered strictly inside `NowPlaying.kt`.
+ * Real Now Playing gradients are rendered strictly inside `NowPlayingScreen.kt`.
+ * Each section renders in its own isolated layer so per-section blur, pixel/size, speed,
+ * softness, intensity, spread, hue, saturation, position, angle, and on/off work in real time.
  * Pure non-interactive `Canvas` so touches pass straight through and QWEA0 glass refracts it live.
  */
 @Composable
@@ -904,134 +1098,287 @@ fun GradientTuningBackdropLayer(
         .filter { it.enabled && it.intensity > 0.004f }
     if (activeConfigs.isEmpty()) return
 
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        if (w <= 1f || h <= 1f) return@Canvas
+    val hasAnimatedFx = activeConfigs.any { it.speed > 0.005f }
+    var animTimeSec by remember { mutableFloatStateOf(0f) }
 
-        activeConfigs.forEach { cfg ->
-            when (cfg.id) {
-                GradientSectionId.TOP_AMBIENT -> {
-                    val cx = w * cfg.centerX
-                    val cy = h * cfg.centerY
-                    val radius = (max(w, h) * 0.72f * cfg.spread).coerceAtLeast(1f)
-                    val midStop = (0.35f + cfg.softness * 0.35f).coerceIn(0.15f, 0.90f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
+    DisposableEffect(backdrop, hasAnimatedFx) {
+        val endMotion = if (hasAnimatedFx) backdrop?.beginAnimationMotion() else null
+        onDispose { endMotion?.invoke() }
+    }
+
+    LaunchedEffect(hasAnimatedFx) {
+        if (!hasAnimatedFx) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                lastNs = ns
+                animTimeSec += dt
+                backdrop?.invalidateAllGlassViews()
+            }
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        activeConfigs.forEach { rawCfg ->
+            key(rawCfg.id) {
+                val cfg = animatedGradientConfig(rawCfg, if (rawCfg.speed > 0.005f) animTimeSec else 0f)
+                val pixelBuffer = remember { PixelGradientBuffer() }
+                val effectiveSoft = (cfg.softness + cfg.blurAmount * 0.25f).coerceIn(0.1f, 1f)
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(gradientBlurModifier(cfg.blurAmount, bounded = false)),
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 1f || h <= 1f) return@Canvas
+
+                    when (cfg.id) {
+                        GradientSectionId.TOP_AMBIENT -> {
+                            val cx = w * cfg.centerX
+                            val cy = h * cfg.centerY
+                            val radius = (max(w, h) * 0.72f * cfg.spread).coerceAtLeast(1f)
+                            val midStop = (0.35f + effectiveSoft * 0.35f).coerceIn(0.15f, 0.90f)
+                            val radialStops = arrayOf(
                                 0f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + cfg.softness * 0.22f)),
+                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + effectiveSoft * 0.22f)),
                                 1f to gradientSectionColor(cfg, isDark, 0f),
-                            ),
-                            center = Offset(cx, cy),
-                            radius = radius,
-                        ),
-                    )
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
+                            )
+                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
+                            val dx = cos(rad).toFloat()
+                            val dy = sin(rad).toFloat()
+                            val linLen = ((abs(dx) * w + abs(dy) * h) * 0.28f * cfg.spread).coerceAtLeast(12f)
+                            val start = Offset(cx, cy)
+                            val end = Offset(cx + dx * linLen, cy + dy * linLen)
+                            val linearStops = arrayOf(
                                 0f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.32f),
-                                (0.28f * cfg.spread).coerceIn(0.12f, 0.65f) to gradientSectionColor(cfg, isDark, 0f),
-                            ),
-                        ),
-                    )
-                }
-
-                GradientSectionId.BOTTOM_AMBIENT -> {
-                    val cx = w * cfg.centerX
-                    val cy = h * cfg.centerY
-                    val radius = (max(w, h) * 0.76f * cfg.spread).coerceAtLeast(1f)
-                    val midStop = (0.35f + cfg.softness * 0.35f).coerceIn(0.15f, 0.90f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + cfg.softness * 0.22f)),
                                 1f to gradientSectionColor(cfg, isDark, 0f),
-                            ),
-                            center = Offset(cx, cy),
-                            radius = radius,
-                        ),
-                    )
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                (1f - 0.30f * cfg.spread).coerceIn(0.35f, 0.88f) to gradientSectionColor(cfg, isDark, 0f),
-                                1f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.30f),
-                            ),
-                        ),
-                    )
-                }
+                            )
 
-                GradientSectionId.MID_GLOW -> {
-                    val cx = w * cfg.centerX
-                    val cy = h * cfg.centerY
-                    val radius = (max(w, h) * 0.60f * cfg.spread).coerceAtLeast(1f)
-                    val mid1 = (0.28f + cfg.softness * 0.22f).coerceIn(0.12f, 0.62f)
-                    val mid2 = (0.62f + cfg.softness * 0.20f).coerceIn(mid1 + 0.06f, 0.95f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
+                            if (cfg.pixelSize > 0.005f) {
+                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
+                                    val cRad = sampleRadialGradientStops(nx, ny, w, h, cfg.centerX, cfg.centerY, radius, radialStops)
+                                    val cLin = sampleLinearGradientSegment(nx, ny, w, h, start.x, start.y, end.x, end.y, linearStops)
+                                    val outA = (cRad.alpha + cLin.alpha * (1f - cRad.alpha)).coerceIn(0f, 1f)
+                                    if (outA <= 0.001f) Color.Transparent
+                                    else cRad.copy(alpha = outA)
+                                }
+                            } else {
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colorStops = radialStops,
+                                        center = Offset(cx, cy),
+                                        radius = radius,
+                                    ),
+                                )
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colorStops = linearStops,
+                                        start = start,
+                                        end = end,
+                                    ),
+                                )
+                            }
+                        }
+
+                        GradientSectionId.BOTTOM_AMBIENT -> {
+                            val cx = w * cfg.centerX
+                            val cy = h * cfg.centerY
+                            val radius = (max(w, h) * 0.76f * cfg.spread).coerceAtLeast(1f)
+                            val midStop = (0.35f + effectiveSoft * 0.35f).coerceIn(0.15f, 0.90f)
+                            val radialStops = arrayOf(
                                 0f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                                mid1 to gradientSectionColor(cfg, isDark, cfg.intensity * (0.48f + cfg.softness * 0.16f)),
-                                mid2 to gradientSectionColor(cfg, isDark, cfg.intensity * 0.16f * cfg.softness),
+                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + effectiveSoft * 0.22f)),
                                 1f to gradientSectionColor(cfg, isDark, 0f),
-                            ),
-                            center = Offset(cx, cy),
-                            radius = radius,
-                        ),
-                    )
-                }
+                            )
+                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
+                            val dx = cos(rad).toFloat()
+                            val dy = sin(rad).toFloat()
+                            val linLen = ((abs(dx) * w + abs(dy) * h) * 0.30f * cfg.spread).coerceAtLeast(12f)
+                            val start = Offset(cx, cy)
+                            val end = Offset(cx + dx * linLen, cy + dy * linLen)
+                            val linearStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.30f),
+                                1f to gradientSectionColor(cfg, isDark, 0f),
+                            )
 
-                GradientSectionId.COLOR_WASH -> {
-                    val rad = cfg.angleDeg.toDouble() * PI / 180.0
-                    val dx = cos(rad).toFloat()
-                    val dy = sin(rad).toFloat()
-                    val halfDiag = sqrt(w * w + h * h) * 0.5f * cfg.spread.coerceAtLeast(0.2f)
-                    val center = Offset(w * 0.5f, h * 0.5f)
-                    val start = Offset(center.x - dx * halfDiag, center.y - dy * halfDiag)
-                    val end = Offset(center.x + dx * halfDiag, center.y + dy * halfDiag)
-                    val midStop = (0.34f + cfg.softness * 0.36f).coerceIn(0.15f, 0.88f)
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colorStops = arrayOf(
+                            if (cfg.pixelSize > 0.005f) {
+                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
+                                    val cRad = sampleRadialGradientStops(nx, ny, w, h, cfg.centerX, cfg.centerY, radius, radialStops)
+                                    val cLin = sampleLinearGradientSegment(nx, ny, w, h, start.x, start.y, end.x, end.y, linearStops)
+                                    val outA = (cRad.alpha + cLin.alpha * (1f - cRad.alpha)).coerceIn(0f, 1f)
+                                    if (outA <= 0.001f) Color.Transparent
+                                    else cRad.copy(alpha = outA)
+                                }
+                            } else {
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colorStops = radialStops,
+                                        center = Offset(cx, cy),
+                                        radius = radius,
+                                    ),
+                                )
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colorStops = linearStops,
+                                        start = start,
+                                        end = end,
+                                    ),
+                                )
+                            }
+                        }
+
+                        GradientSectionId.MID_GLOW -> {
+                            val cx = w * cfg.centerX
+                            val cy = h * cfg.centerY
+                            val radius = (max(w, h) * 0.60f * cfg.spread).coerceAtLeast(1f)
+                            val mid1 = (0.28f + effectiveSoft * 0.22f).coerceIn(0.12f, 0.62f)
+                            val mid2 = (0.62f + effectiveSoft * 0.20f).coerceIn(mid1 + 0.06f, 0.95f)
+                            val stops = arrayOf(
                                 0f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.32f + cfg.softness * 0.20f)),
+                                mid1 to gradientSectionColor(cfg, isDark, cfg.intensity * (0.48f + effectiveSoft * 0.16f)),
+                                mid2 to gradientSectionColor(cfg, isDark, cfg.intensity * 0.16f * effectiveSoft),
                                 1f to gradientSectionColor(cfg, isDark, 0f),
-                            ),
-                            start = start,
-                            end = end,
-                        ),
-                    )
-                }
+                            )
+                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
+                            val dx = cos(rad).toFloat()
+                            val dy = sin(rad).toFloat()
+                            val tailLen = radius * 0.65f
+                            val tailStart = Offset(cx - dx * tailLen * 0.25f, cy - dy * tailLen * 0.25f)
+                            val tailEnd = Offset(cx + dx * tailLen, cy + dy * tailLen)
+                            val tailStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.18f),
+                                1f to gradientSectionColor(cfg, isDark, 0f),
+                            )
+                            val useTail = abs(cfg.angleDeg) > 0.5f
 
-                GradientSectionId.EDGE_VIGNETTE -> {
-                    val cx = w * cfg.centerX
-                    val cy = h * cfg.centerY
-                    val maxCornerDist = maxOf(
-                        hypot(cx, cy),
-                        hypot(w - cx, cy),
-                        hypot(cx, h - cy),
-                        hypot(w - cx, h - cy),
-                    ).coerceAtLeast(1f)
-                    val innerClear = (0.14f + cfg.spread * 0.46f).coerceIn(0.05f, 0.82f)
-                    val midStop = (innerClear + (1f - innerClear) * (0.40f + (1f - cfg.softness) * 0.30f))
-                        .coerceIn(innerClear + 0.03f, 0.98f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
+                            if (cfg.pixelSize > 0.005f) {
+                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
+                                    val cRad = sampleRadialGradientStops(nx, ny, w, h, cfg.centerX, cfg.centerY, radius, stops)
+                                    if (!useTail) {
+                                        cRad
+                                    } else {
+                                        val cTail = sampleLinearGradientSegment(nx, ny, w, h, tailStart.x, tailStart.y, tailEnd.x, tailEnd.y, tailStops)
+                                        val outA = (cRad.alpha + cTail.alpha * (1f - cRad.alpha)).coerceIn(0f, 1f)
+                                        if (outA <= 0.001f) Color.Transparent else cRad.copy(alpha = outA)
+                                    }
+                                }
+                            } else {
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colorStops = stops,
+                                        center = Offset(cx, cy),
+                                        radius = radius,
+                                    ),
+                                )
+                                if (useTail) {
+                                    drawRect(
+                                        brush = Brush.linearGradient(
+                                            colorStops = tailStops,
+                                            start = tailStart,
+                                            end = tailEnd,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+
+                        GradientSectionId.COLOR_WASH -> {
+                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
+                            val dx = cos(rad).toFloat()
+                            val dy = sin(rad).toFloat()
+                            val halfDiag = sqrt(w * w + h * h) * 0.5f * cfg.spread.coerceAtLeast(0.2f)
+                            val center = Offset(w * cfg.centerX, h * cfg.centerY)
+                            val start = Offset(center.x - dx * halfDiag, center.y - dy * halfDiag)
+                            val end = Offset(center.x + dx * halfDiag, center.y + dy * halfDiag)
+                            val midStop = (0.34f + effectiveSoft * 0.36f).coerceIn(0.15f, 0.88f)
+                            val stops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, cfg.intensity),
+                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.32f + effectiveSoft * 0.20f)),
+                                1f to gradientSectionColor(cfg, isDark, 0f),
+                            )
+
+                            if (cfg.pixelSize > 0.005f) {
+                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
+                                    sampleLinearGradientSegment(nx, ny, w, h, start.x, start.y, end.x, end.y, stops)
+                                }
+                            } else {
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colorStops = stops,
+                                        start = start,
+                                        end = end,
+                                    ),
+                                )
+                            }
+                        }
+
+                        GradientSectionId.EDGE_VIGNETTE -> {
+                            val cx = w * cfg.centerX
+                            val cy = h * cfg.centerY
+                            val maxCornerDist = maxOf(
+                                hypot(cx, cy),
+                                hypot(w - cx, cy),
+                                hypot(cx, h - cy),
+                                hypot(w - cx, h - cy),
+                            ).coerceAtLeast(1f)
+                            val innerClear = (0.14f + cfg.spread * 0.46f).coerceIn(0.05f, 0.82f)
+                            val midStop = (innerClear + (1f - innerClear) * (0.40f + (1f - effectiveSoft) * 0.30f))
+                                .coerceIn(innerClear + 0.03f, 0.98f)
+                            val stops = arrayOf(
                                 0f to gradientSectionColor(cfg, isDark, 0f),
                                 innerClear to gradientSectionColor(cfg, isDark, 0f),
-                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + cfg.softness * 0.14f)),
+                                midStop to gradientSectionColor(cfg, isDark, cfg.intensity * (0.36f + effectiveSoft * 0.14f)),
                                 1f to gradientSectionColor(cfg, isDark, cfg.intensity),
-                            ),
-                            center = Offset(cx, cy),
-                            radius = maxCornerDist,
-                        ),
-                    )
-                }
+                            )
+                            val rad = cfg.angleDeg.toDouble() * PI / 180.0
+                            val dx = cos(rad).toFloat()
+                            val dy = sin(rad).toFloat()
+                            val halfSpan = (abs(dx) * w + abs(dy) * h) * 0.5f
+                            val biasStart = Offset(cx, cy)
+                            val biasEnd = Offset(cx + dx * halfSpan, cy + dy * halfSpan)
+                            val biasStops = arrayOf(
+                                0f to gradientSectionColor(cfg, isDark, 0f),
+                                1f to gradientSectionColor(cfg, isDark, cfg.intensity * 0.28f),
+                            )
+                            val useBias = abs(cfg.angleDeg) > 0.5f
 
-                else -> Unit
+                            if (cfg.pixelSize > 0.005f) {
+                                drawPixelatedGradient(pixelBuffer, cfg.pixelSize) { nx, ny ->
+                                    val cRad = sampleRadialGradientStops(nx, ny, w, h, cfg.centerX, cfg.centerY, maxCornerDist, stops)
+                                    if (!useBias) {
+                                        cRad
+                                    } else {
+                                        val cBias = sampleLinearGradientSegment(nx, ny, w, h, biasStart.x, biasStart.y, biasEnd.x, biasEnd.y, biasStops)
+                                        val outA = (cRad.alpha + cBias.alpha * (1f - cRad.alpha)).coerceIn(0f, 1f)
+                                        if (outA <= 0.001f) Color.Transparent else cRad.copy(alpha = outA)
+                                    }
+                                }
+                            } else {
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colorStops = stops,
+                                        center = Offset(cx, cy),
+                                        radius = maxCornerDist,
+                                    ),
+                                )
+                                if (useBias) {
+                                    drawRect(
+                                        brush = Brush.linearGradient(
+                                            colorStops = biasStops,
+                                            start = biasStart,
+                                            end = biasEnd,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> Unit
+                    }
+                }
             }
         }
     }
@@ -1529,8 +1876,8 @@ private fun GradientFloatingSectionItem(
             controller = controller,
             isDark = isDark,
             tokens = tokens,
-            maxWidthDp = minOf(312.dp, maxPanelWidthDp),
-            maxHeightDp = minOf(520.dp, maxPanelHeightDp),
+            maxWidthDp = minOf(316.dp, maxPanelWidthDp),
+            maxHeightDp = minOf(540.dp, maxPanelHeightDp),
             onDragStart = onDragStart,
             onDragDelta = onDragDelta,
             onDragEndOrCancel = onDragEndOrCancel,
@@ -1689,9 +2036,14 @@ private fun GradientExpandedPanel(
         if (config.saturation < 0.05f) accent else it
     }
 
-    var pageIndex by remember(config.id) { mutableIntStateOf(0) } // 0 = Core, 1 = Color / Pos
+    var pageIndex by remember(config.id) { mutableIntStateOf(0) } // 0 = Core, 1 = FX, 2 = Color / Pos
     var stepAmount by remember(config.id) { mutableFloatStateOf(0.01f) } // 0.5% / 1% / 5%
     val degStep = if (stepAmount >= 0.05f) 5f else 1f
+    val speedStep = when {
+        stepAmount < 0.01f -> 0.01f
+        stepAmount < 0.05f -> 0.05f
+        else -> 0.20f
+    }
 
     val rainbowBrush = remember(isDark) {
         val v = if (isDark) 0.92f else 0.84f
@@ -1726,9 +2078,24 @@ private fun GradientExpandedPanel(
             "${(value * 100f).roundToInt()}%"
         }
 
+    fun formatBlur(value: Float): String =
+        if (value <= 0.004f) {
+            "Off"
+        } else if (stepAmount < 0.01f) {
+            String.format(Locale.US, "%.1fdp", value * 48f)
+        } else {
+            "${(value * 48f).roundToInt()}dp"
+        }
+
+    fun formatPixel(value: Float): String =
+        if (value <= 0.004f) "Off" else formatPct(value)
+
+    fun formatSpeed(value: Float): String =
+        String.format(Locale.US, "%.2fx", value)
+
     Column(
         modifier = modifier
-            .widthIn(min = 256.dp, max = maxWidthDp)
+            .widthIn(min = 264.dp, max = maxWidthDp)
             .heightIn(max = maxHeightDp)
             .shadow(
                 elevation = 16.dp,
@@ -1750,7 +2117,7 @@ private fun GradientExpandedPanel(
                 })
             },
     ) {
-        // Draggable header with swatch, title, ON/OFF button, Min, and Hide
+        // Draggable header with swatch, title, page indicator, ON/OFF button, and Hide
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1793,7 +2160,7 @@ private fun GradientExpandedPanel(
                     ),
                 )
                 BasicText(
-                    text = config.id.category.label,
+                    text = "${config.id.category.label} • ${pageIndex + 1}/3",
                     maxLines = 1,
                     style = TextStyle(
                         fontFamily = font,
@@ -1836,7 +2203,7 @@ private fun GradientExpandedPanel(
             }
         }
 
-        // Scrollable body with generous spacing & multi-page tabs
+        // Scrollable body with generous spacing & 3-page tabs covering EVERY controllable setting
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
@@ -1844,24 +2211,31 @@ private fun GradientExpandedPanel(
                 .verticalScroll(rememberScrollState())
                 .padding(14.dp),
         ) {
-            // Page switcher: Core vs Color / Pos
+            // Page switcher: Core / FX / Color & Pos
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 MiniBubbleActionChip(
-                    label = "Core (1/2)",
+                    label = "Core",
                     container = if (pageIndex == 0) accent else subtle,
                     contentColor = if (pageIndex == 0) onAccent else textSecondary,
                     modifier = Modifier.weight(1f),
                     onClick = { pageIndex = 0 },
                 )
                 MiniBubbleActionChip(
-                    label = "Color / Pos (2/2)",
+                    label = "FX",
                     container = if (pageIndex == 1) accent else subtle,
                     contentColor = if (pageIndex == 1) onAccent else textSecondary,
                     modifier = Modifier.weight(1f),
                     onClick = { pageIndex = 1 },
+                )
+                MiniBubbleActionChip(
+                    label = "Color/Pos",
+                    container = if (pageIndex == 2) accent else subtle,
+                    contentColor = if (pageIndex == 2) onAccent else textSecondary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { pageIndex = 2 },
                 )
             }
 
@@ -1911,157 +2285,230 @@ private fun GradientExpandedPanel(
                 }
             }
 
-            if (pageIndex == 0) {
-                GradientPreciseStepperRow(
-                    label = config.id.intensityLabel,
-                    valueText = formatPct(config.intensity),
-                    value = config.intensity,
-                    valueRange = 0f..1f,
-                    step = stepAmount,
-                    accentColor = swatch,
-                    trackBg = subtle,
-                    textPrimary = textPrimary,
-                    textSecondary = textSecondary,
-                    onInteractionStart = { controller.beginInteraction() },
-                    onInteractionEnd = {
-                        controller.persistSection(config.id)
-                        controller.endInteraction()
-                    },
-                    onStepChange = { next ->
-                        controller.updateParameters(config.id, persist = true) { it.copy(intensity = next) }
-                    },
-                    onValueChange = { v ->
-                        controller.updateParameters(config.id) { it.copy(intensity = v) }
-                    },
-                )
+            when (pageIndex) {
+                0 -> {
+                    GradientPreciseStepperRow(
+                        label = config.id.intensityLabel,
+                        valueText = formatPct(config.intensity),
+                        value = config.intensity,
+                        valueRange = 0f..1f,
+                        step = stepAmount,
+                        accentColor = swatch,
+                        trackBg = subtle,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        onInteractionStart = { controller.beginInteraction() },
+                        onInteractionEnd = {
+                            controller.persistSection(config.id)
+                            controller.endInteraction()
+                        },
+                        onStepChange = { next ->
+                            controller.updateParameters(config.id, persist = true) { it.copy(intensity = next) }
+                        },
+                        onValueChange = { v ->
+                            controller.updateParameters(config.id) { it.copy(intensity = v) }
+                        },
+                    )
 
-                GradientPreciseStepperRow(
-                    label = config.id.spreadLabel,
-                    valueText = formatPct(config.spread),
-                    value = config.spread,
-                    valueRange = 0.15f..1.5f,
-                    step = stepAmount,
-                    accentColor = swatch,
-                    trackBg = subtle,
-                    textPrimary = textPrimary,
-                    textSecondary = textSecondary,
-                    onInteractionStart = { controller.beginInteraction() },
-                    onInteractionEnd = {
-                        controller.persistSection(config.id)
-                        controller.endInteraction()
-                    },
-                    onStepChange = { next ->
-                        controller.updateParameters(config.id, persist = true) { it.copy(spread = next) }
-                    },
-                    onValueChange = { v ->
-                        controller.updateParameters(config.id) { it.copy(spread = v) }
-                    },
-                )
+                    GradientPreciseStepperRow(
+                        label = config.id.spreadLabel,
+                        valueText = formatPct(config.spread),
+                        value = config.spread,
+                        valueRange = 0.15f..1.5f,
+                        step = stepAmount,
+                        accentColor = swatch,
+                        trackBg = subtle,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        onInteractionStart = { controller.beginInteraction() },
+                        onInteractionEnd = {
+                            controller.persistSection(config.id)
+                            controller.endInteraction()
+                        },
+                        onStepChange = { next ->
+                            controller.updateParameters(config.id, persist = true) { it.copy(spread = next) }
+                        },
+                        onValueChange = { v ->
+                            controller.updateParameters(config.id) { it.copy(spread = v) }
+                        },
+                    )
 
-                GradientPreciseStepperRow(
-                    label = config.id.softnessLabel,
-                    valueText = formatPct(config.softness),
-                    value = config.softness,
-                    valueRange = 0.1f..1f,
-                    step = stepAmount,
-                    accentColor = swatch,
-                    trackBg = subtle,
-                    textPrimary = textPrimary,
-                    textSecondary = textSecondary,
-                    onInteractionStart = { controller.beginInteraction() },
-                    onInteractionEnd = {
-                        controller.persistSection(config.id)
-                        controller.endInteraction()
-                    },
-                    onStepChange = { next ->
-                        controller.updateParameters(config.id, persist = true) { it.copy(softness = next) }
-                    },
-                    onValueChange = { v ->
-                        controller.updateParameters(config.id) { it.copy(softness = v) }
-                    },
-                )
-            } else {
-                // Quick preset swatches
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    GRADIENT_PRESET_HUES.forEach { presetHue ->
-                        val presetColor = Color.hsv(
-                            hue = presetHue,
-                            saturation = 0.72f,
-                            value = if (isDark) 0.90f else 0.78f,
-                        )
-                        val selected = abs(normalizeHue(config.hue) - presetHue) < 12f
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(presetColor)
-                                .border(
-                                    width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) textPrimary else Color.White.copy(alpha = 0.35f),
-                                    shape = CircleShape,
-                                )
-                                .clickable {
-                                    controller.updateParameters(config.id, persist = true) {
-                                        it.copy(hue = presetHue, saturation = max(it.saturation, 0.45f))
-                                    }
-                                },
-                        )
-                    }
+                    GradientPreciseStepperRow(
+                        label = config.id.softnessLabel,
+                        valueText = formatPct(config.softness),
+                        value = config.softness,
+                        valueRange = 0.1f..1f,
+                        step = stepAmount,
+                        accentColor = swatch,
+                        trackBg = subtle,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        onInteractionStart = { controller.beginInteraction() },
+                        onInteractionEnd = {
+                            controller.persistSection(config.id)
+                            controller.endInteraction()
+                        },
+                        onStepChange = { next ->
+                            controller.updateParameters(config.id, persist = true) { it.copy(softness = next) }
+                        },
+                        onValueChange = { v ->
+                            controller.updateParameters(config.id) { it.copy(softness = v) }
+                        },
+                    )
                 }
 
-                GradientPreciseStepperRow(
-                    label = config.id.hueLabel,
-                    valueText = "${config.hue.roundToInt()}°",
-                    value = config.hue,
-                    valueRange = 0f..359f,
-                    step = degStep,
-                    wrapAround = true,
-                    accentColor = swatch,
-                    trackBg = subtle,
-                    textPrimary = textPrimary,
-                    textSecondary = textSecondary,
-                    customTrackBrush = rainbowBrush,
-                    onInteractionStart = { controller.beginInteraction() },
-                    onInteractionEnd = {
-                        controller.persistSection(config.id)
-                        controller.endInteraction()
-                    },
-                    onStepChange = { next ->
-                        controller.updateParameters(config.id, persist = true) { it.copy(hue = next) }
-                    },
-                    onValueChange = { v ->
-                        controller.updateParameters(config.id) { it.copy(hue = v) }
-                    },
-                )
+                1 -> {
+                    GradientPreciseStepperRow(
+                        label = config.id.blurLabel,
+                        valueText = formatBlur(config.blurAmount),
+                        value = config.blurAmount,
+                        valueRange = 0f..1f,
+                        step = stepAmount,
+                        accentColor = swatch,
+                        trackBg = subtle,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        onInteractionStart = { controller.beginInteraction() },
+                        onInteractionEnd = {
+                            controller.persistSection(config.id)
+                            controller.endInteraction()
+                        },
+                        onStepChange = { next ->
+                            controller.updateParameters(config.id, persist = true) { it.copy(blurAmount = next) }
+                        },
+                        onValueChange = { v ->
+                            controller.updateParameters(config.id) { it.copy(blurAmount = v) }
+                        },
+                    )
 
-                GradientPreciseStepperRow(
-                    label = config.id.saturationLabel,
-                    valueText = formatPct(config.saturation),
-                    value = config.saturation,
-                    valueRange = 0f..1f,
-                    step = stepAmount,
-                    accentColor = swatch,
-                    trackBg = subtle,
-                    textPrimary = textPrimary,
-                    textSecondary = textSecondary,
-                    customTrackBrush = satBrush,
-                    onInteractionStart = { controller.beginInteraction() },
-                    onInteractionEnd = {
-                        controller.persistSection(config.id)
-                        controller.endInteraction()
-                    },
-                    onStepChange = { next ->
-                        controller.updateParameters(config.id, persist = true) { it.copy(saturation = next) }
-                    },
-                    onValueChange = { v ->
-                        controller.updateParameters(config.id) { it.copy(saturation = v) }
-                    },
-                )
+                    GradientPreciseStepperRow(
+                        label = config.id.pixelSizeLabel,
+                        valueText = formatPixel(config.pixelSize),
+                        value = config.pixelSize,
+                        valueRange = 0f..1f,
+                        step = stepAmount,
+                        accentColor = swatch,
+                        trackBg = subtle,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        onInteractionStart = { controller.beginInteraction() },
+                        onInteractionEnd = {
+                            controller.persistSection(config.id)
+                            controller.endInteraction()
+                        },
+                        onStepChange = { next ->
+                            controller.updateParameters(config.id, persist = true) { it.copy(pixelSize = next) }
+                        },
+                        onValueChange = { v ->
+                            controller.updateParameters(config.id) { it.copy(pixelSize = v) }
+                        },
+                    )
 
-                if (config.id.hasAngle) {
+                    GradientPreciseStepperRow(
+                        label = config.id.speedLabel,
+                        valueText = formatSpeed(config.speed),
+                        value = config.speed,
+                        valueRange = 0f..3f,
+                        step = speedStep,
+                        accentColor = swatch,
+                        trackBg = subtle,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        onInteractionStart = { controller.beginInteraction() },
+                        onInteractionEnd = {
+                            controller.persistSection(config.id)
+                            controller.endInteraction()
+                        },
+                        onStepChange = { next ->
+                            controller.updateParameters(config.id, persist = true) { it.copy(speed = next) }
+                        },
+                        onValueChange = { v ->
+                            controller.updateParameters(config.id) { it.copy(speed = v) }
+                        },
+                    )
+                }
+
+                else -> {
+                    // Quick preset swatches
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        GRADIENT_PRESET_HUES.forEach { presetHue ->
+                            val presetColor = Color.hsv(
+                                hue = presetHue,
+                                saturation = 0.72f,
+                                value = if (isDark) 0.90f else 0.78f,
+                            )
+                            val selected = abs(normalizeHue(config.hue) - presetHue) < 12f
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(presetColor)
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) textPrimary else Color.White.copy(alpha = 0.35f),
+                                        shape = CircleShape,
+                                    )
+                                    .clickable {
+                                        controller.updateParameters(config.id, persist = true) {
+                                            it.copy(hue = presetHue, saturation = max(it.saturation, 0.45f))
+                                        }
+                                    },
+                            )
+                        }
+                    }
+
+                    GradientPreciseStepperRow(
+                        label = config.id.hueLabel,
+                        valueText = "${config.hue.roundToInt()}°",
+                        value = config.hue,
+                        valueRange = 0f..359f,
+                        step = degStep,
+                        wrapAround = true,
+                        accentColor = swatch,
+                        trackBg = subtle,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        customTrackBrush = rainbowBrush,
+                        onInteractionStart = { controller.beginInteraction() },
+                        onInteractionEnd = {
+                            controller.persistSection(config.id)
+                            controller.endInteraction()
+                        },
+                        onStepChange = { next ->
+                            controller.updateParameters(config.id, persist = true) { it.copy(hue = next) }
+                        },
+                        onValueChange = { v ->
+                            controller.updateParameters(config.id) { it.copy(hue = v) }
+                        },
+                    )
+
+                    GradientPreciseStepperRow(
+                        label = config.id.saturationLabel,
+                        valueText = formatPct(config.saturation),
+                        value = config.saturation,
+                        valueRange = 0f..1f,
+                        step = stepAmount,
+                        accentColor = swatch,
+                        trackBg = subtle,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        customTrackBrush = satBrush,
+                        onInteractionStart = { controller.beginInteraction() },
+                        onInteractionEnd = {
+                            controller.persistSection(config.id)
+                            controller.endInteraction()
+                        },
+                        onStepChange = { next ->
+                            controller.updateParameters(config.id, persist = true) { it.copy(saturation = next) }
+                        },
+                        onValueChange = { v ->
+                            controller.updateParameters(config.id) { it.copy(saturation = v) }
+                        },
+                    )
+
                     GradientPreciseStepperRow(
                         label = "Angle",
                         valueText = "${config.angleDeg.roundToInt()}°",
@@ -2085,9 +2532,7 @@ private fun GradientExpandedPanel(
                             controller.updateParameters(config.id) { it.copy(angleDeg = v) }
                         },
                     )
-                }
 
-                if (config.id.hasPosition) {
                     GradientPreciseStepperRow(
                         label = "Focal X",
                         valueText = formatPct(config.centerX),
@@ -2264,7 +2709,7 @@ private fun GradientPreciseStepperRow(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                 ),
-                modifier = Modifier.widthIn(min = 42.dp),
+                modifier = Modifier.widthIn(min = 44.dp),
             )
             // Precise plus button
             Box(

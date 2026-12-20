@@ -1,5 +1,6 @@
 package com.spike.glass.app.ui
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,7 +61,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -70,7 +73,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -86,6 +92,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -118,6 +125,7 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -176,13 +184,325 @@ private fun scaledHaloBassLift(rawBassLift: Float, cfg: GradientSectionConfig?):
     return (rawBassLift * (cfg.spread / baseSpread)).coerceAtLeast(0f)
 }
 
+/** Applies realtime RenderEffect blur when `blurAmount > 0`; returns `this` unchanged when off. */
+private fun Modifier.gradientBlur(blurAmount: Float, maxBlurDp: Float = 36f): Modifier {
+    val b = blurAmount.coerceIn(0f, 1f)
+    return if (b > 0.004f) {
+        this.blur((b * maxBlurDp).dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+    } else {
+        this
+    }
+}
+
+private fun pixelCellSizeDp(pixelAmount: Float, maxCellDp: Float = 44f): Float {
+    val p = pixelAmount.coerceIn(0f, 1f)
+    if (p <= 0.004f) return 0f
+    return (3f + p * p * (maxCellDp - 3f)).coerceAtLeast(3f)
+}
+
+private fun haloMaxBufferPxForPixel(pixelAmount: Float): Int {
+    val p = pixelAmount.coerceIn(0f, 1f)
+    return if (p > 0.004f) {
+        (128f * (1f - p * 0.85f)).toInt().coerceIn(16, 128)
+    } else {
+        128
+    }
+}
+
+private fun sampleColorStops(stops: Array<Pair<Float, Color>>, t: Float): Color {
+    if (stops.isEmpty()) return Color.Transparent
+    val clamped = t.coerceIn(0f, 1f)
+    if (clamped <= stops.first().first) return stops.first().second
+    if (clamped >= stops.last().first) return stops.last().second
+    for (i in 0 until stops.lastIndex) {
+        val (p0, c0) = stops[i]
+        val (p1, c1) = stops[i + 1]
+        if (clamped <= p1) {
+            val span = (p1 - p0).coerceAtLeast(0.0001f)
+            return lerp(c0, c1, ((clamped - p0) / span).coerceIn(0f, 1f))
+        }
+    }
+    return stops.last().second
+}
+
+private fun cellDither(col: Int, row: Int): Float {
+    val h = (col * 374761393 + row * 668265263) xor (col * row * 1274126177)
+    return (((h ushr 8) and 0xFF) / 255f) - 0.5f
+}
+
+private class PixelBitmapCache {
+    var cols: Int = 0
+    var rows: Int = 0
+    var pixels: IntArray = IntArray(0)
+    var bitmap: Bitmap? = null
+    var imageBitmap: ImageBitmap? = null
+
+    fun ensure(targetCols: Int, targetRows: Int): Pair<IntArray, ImageBitmap> {
+        val c = targetCols.coerceIn(1, 128)
+        val r = targetRows.coerceIn(1, 192)
+        if (bitmap == null || c != cols || r != rows) {
+            cols = c
+            rows = r
+            pixels = IntArray(c * r)
+            val bmp = Bitmap.createBitmap(c, r, Bitmap.Config.ARGB_8888)
+            bitmap = bmp
+            imageBitmap = bmp.asImageBitmap()
+        }
+        return pixels to imageBitmap!!
+    }
+
+    fun commit() {
+        bitmap?.setPixels(pixels, 0, cols, 0, 0, cols, rows)
+    }
+}
+
+/**
+ * Smoothly integrates [basePhase] deltas scaled by live [speed] so adjusting speed in Chrome
+ * immediately speeds up, slows down, or freezes (`speed == 0f`) the Halo with no phase jump.
+ */
+@Composable
+private fun rememberSpeedAdjustedPhase(
+    basePhase: Float,
+    speed: Float,
+    active: Boolean,
+    reduceMotion: Boolean,
+): Float {
+    val safeSpeed = speed.coerceAtLeast(0f)
+    var accumulatedPhase by remember { mutableFloatStateOf(basePhase) }
+    val currentBasePhase by rememberUpdatedState(basePhase)
+    val currentSpeed by rememberUpdatedState(safeSpeed)
+
+    LaunchedEffect(active, reduceMotion) {
+        var lastBase = currentBasePhase
+        if (!active || reduceMotion) return@LaunchedEffect
+        while (true) {
+            withFrameNanos {
+                val now = currentBasePhase
+                val delta = now - lastBase
+                lastBase = now
+                if (delta in 0f..10f && delta > 0f && currentSpeed > 0f) {
+                    accumulatedPhase += delta * currentSpeed
+                }
+            }
+        }
+    }
+    return accumulatedPhase
+}
+
+/**
+ * Continuous phase driver for analytic gradients (`NP_COVER_BG`, scrims, capsule).
+ * Exits immediately when `speed <= 0.004f`, paused, offscreen, or `reduceMotion` is on.
+ */
+@Composable
+private fun rememberSpeedPhase(
+    speed: Float,
+    active: Boolean,
+    reduceMotion: Boolean,
+    onFrameTick: (() -> Unit)? = null,
+): Float {
+    val safeSpeed = speed.coerceAtLeast(0f)
+    var phase by remember { mutableFloatStateOf(0f) }
+    val currentSpeed by rememberUpdatedState(safeSpeed)
+    val currentOnFrameTick by rememberUpdatedState(onFrameTick)
+
+    LaunchedEffect(active, reduceMotion, safeSpeed > 0.004f) {
+        if (!active || reduceMotion || safeSpeed <= 0.004f) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                lastNs = ns
+                if (dt > 0f) {
+                    phase = (phase + dt * currentSpeed * 0.9f) % (2.0 * PI).toFloat()
+                    currentOnFrameTick?.invoke()
+                }
+            }
+        }
+    }
+    return phase
+}
+
+@Composable
+private fun VerticalGradientSurface(
+    colorStops: Array<Pair<Float, Color>>,
+    blurAmount: Float,
+    pixelAmount: Float,
+    modifier: Modifier = Modifier,
+    maxBlurDp: Float = 36f,
+    maxCellDp: Float = 44f,
+) {
+    val density = LocalDensity.current
+    val pixelCache = remember { PixelBitmapCache() }
+    val clampedPixel = pixelAmount.coerceIn(0f, 1f)
+
+    Box(modifier = modifier.gradientBlur(blurAmount, maxBlurDp)) {
+        if (clampedPixel > 0.004f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                if (w <= 1f || h <= 1f) return@Canvas
+                val cellPx = (pixelCellSizeDp(clampedPixel, maxCellDp) * density.density).coerceAtLeast(2f)
+                val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
+                val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
+                val (pixels, image) = pixelCache.ensure(cols, rows)
+                val ditherAmt = 0.04f + 0.09f * clampedPixel
+                for (r in 0 until pixelCache.rows) {
+                    val baseT = (r + 0.5f) / pixelCache.rows.toFloat()
+                    val rowOffset = r * pixelCache.cols
+                    for (c in 0 until pixelCache.cols) {
+                        val t = (baseT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                        pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                    }
+                }
+                pixelCache.commit()
+                drawImage(
+                    image = image,
+                    dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
+                    filterQuality = FilterQuality.None,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(colorStops = colorStops)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinearGradientSurface(
+    colorStops: Array<Pair<Float, Color>>,
+    angleDeg: Float,
+    spread: Float,
+    blurAmount: Float,
+    pixelAmount: Float,
+    modifier: Modifier = Modifier,
+    maxBlurDp: Float = 28f,
+    maxCellDp: Float = 28f,
+) {
+    val density = LocalDensity.current
+    val pixelCache = remember { PixelBitmapCache() }
+    val clampedPixel = pixelAmount.coerceIn(0f, 1f)
+
+    Box(modifier = modifier.gradientBlur(blurAmount, maxBlurDp)) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 1f || h <= 1f) return@Canvas
+            val rad = angleDeg.toDouble() * PI / 180.0
+            val dx = cos(rad).toFloat()
+            val dy = sin(rad).toFloat()
+            val halfSpan = (sqrt(w * w + h * h) * 0.5f * spread.coerceIn(0.15f, 1.5f)).coerceAtLeast(1f)
+            if (clampedPixel > 0.004f) {
+                val cellPx = (pixelCellSizeDp(clampedPixel, maxCellDp) * density.density).coerceAtLeast(2f)
+                val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
+                val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
+                val (pixels, image) = pixelCache.ensure(cols, rows)
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val invSpan = 1f / (2f * halfSpan)
+                val ditherAmt = 0.04f + 0.09f * clampedPixel
+                for (r in 0 until pixelCache.rows) {
+                    val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h - cy
+                    val rowOffset = r * pixelCache.cols
+                    for (c in 0 until pixelCache.cols) {
+                        val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w - cx
+                        val rawT = (px * dx + py * dy + halfSpan) * invSpan
+                        val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                        pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                    }
+                }
+                pixelCache.commit()
+                drawImage(
+                    image = image,
+                    dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
+                    filterQuality = FilterQuality.None,
+                )
+            } else {
+                val center = Offset(w * 0.5f, h * 0.5f)
+                val start = Offset(center.x - dx * halfSpan, center.y - dy * halfSpan)
+                val end = Offset(center.x + dx * halfSpan, center.y + dy * halfSpan)
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colorStops = colorStops,
+                        start = start,
+                        end = end,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HaloPixelMosaicOverlay(
+    pixelAmount: Float,
+    modifier: Modifier = Modifier,
+    maxCellDp: Float = 44f,
+) {
+    val clampedPixel = pixelAmount.coerceIn(0f, 1f)
+    if (clampedPixel <= 0.004f) return
+    val density = LocalDensity.current
+    val pixelCache = remember { PixelBitmapCache() }
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+        val cellPx = (pixelCellSizeDp(clampedPixel, maxCellDp) * density.density).coerceAtLeast(2f)
+        val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
+        val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
+        val (pixels, image) = pixelCache.ensure(cols, rows)
+        for (r in 0 until pixelCache.rows) {
+            val rowOffset = r * pixelCache.cols
+            for (c in 0 until pixelCache.cols) {
+                val d = cellDither(c, r)
+                val shadeAlpha = (if (d >= 0f) d * 0.34f else (-d) * 0.40f) * clampedPixel
+                val shadeColor = if (d >= 0f) {
+                    Color.White.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
+                } else {
+                    Color.Black.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
+                }
+                pixels[rowOffset + c] = shadeColor.toArgb()
+            }
+        }
+        pixelCache.commit()
+        drawImage(
+            image = image,
+            dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.None,
+        )
+        if (cellPx >= 8f && clampedPixel > 0.08f && pixelCache.cols <= 72 && pixelCache.rows <= 112) {
+            val gridAlpha = (clampedPixel * 0.22f).coerceIn(0f, 0.24f)
+            val gridColor = Color.Black.copy(alpha = gridAlpha)
+            val stepX = w / pixelCache.cols.toFloat()
+            val stepY = h / pixelCache.rows.toFloat()
+            for (c in 1 until pixelCache.cols) {
+                val x = c * stepX
+                drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+            }
+            for (r in 1 until pixelCache.rows) {
+                val y = r * stepY
+                drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+            }
+        }
+    }
+}
+
 @Composable
 private fun HaloTintOverlay(
     cfg: GradientSectionConfig,
     isDark: Boolean,
     modifier: Modifier = Modifier,
+    maxCellDp: Float = 44f,
 ) {
     if (cfg.saturation <= 0.004f || cfg.intensity <= 0.004f) return
+    val density = LocalDensity.current
+    val pixelCache = remember { PixelBitmapCache() }
+    val clampedPixel = cfg.pixelAmount.coerceIn(0f, 1f)
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -199,17 +519,44 @@ private fun HaloTintOverlay(
             alpha = 1f,
         )
         val midStop = (0.20f + cfg.softness * 0.55f).coerceIn(0.12f, 0.88f)
-        drawRect(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0f to tintBase.copy(alpha = peakAlpha),
-                    midStop to tintBase.copy(alpha = peakAlpha * (0.28f + cfg.softness * 0.28f)),
-                    1f to tintBase.copy(alpha = 0f),
-                ),
-                center = Offset(cx, cy),
-                radius = radius,
-            ),
+        val stops = arrayOf(
+            0f to tintBase.copy(alpha = peakAlpha),
+            midStop to tintBase.copy(alpha = peakAlpha * (0.28f + cfg.softness * 0.28f)),
+            1f to tintBase.copy(alpha = 0f),
         )
+        if (clampedPixel > 0.004f) {
+            val cellPx = (pixelCellSizeDp(clampedPixel, maxCellDp) * density.density).coerceAtLeast(2f)
+            val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
+            val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
+            val (pixels, image) = pixelCache.ensure(cols, rows)
+            val ditherAmt = 0.04f + 0.09f * clampedPixel
+            for (r in 0 until pixelCache.rows) {
+                val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
+                val dy = py - cy
+                val rowOffset = r * pixelCache.cols
+                for (c in 0 until pixelCache.cols) {
+                    val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
+                    val dx = px - cx
+                    val rawT = sqrt(dx * dx + dy * dy) / radius
+                    val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                    pixels[rowOffset + c] = sampleColorStops(stops, t).toArgb()
+                }
+            }
+            pixelCache.commit()
+            drawImage(
+                image = image,
+                dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
+                filterQuality = FilterQuality.None,
+            )
+        } else {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = stops,
+                    center = Offset(cx, cy),
+                    radius = radius,
+                ),
+            )
+        }
     }
 }
 
@@ -230,7 +577,8 @@ enum class NowPlayingSheet {
  * - Coverless or Lyrics open: animated `HALO_AGSL` (`<= 128px` render buffer, pauses when not playing/foreground).
  *
  * All Now Playing gradient sections read live settings from [LocalGradientTuningController]:
- * OFF = gradient actually skipped/not drawn, ON = drawn with live parameter overrides.
+ * OFF = gradient actually skipped/not drawn, ON = drawn with live parameter overrides including
+ * realtime `blurAmount`, `pixelAmount`, and `speed` (off = removed).
  */
 @Composable
 fun NowPlayingBackdropLayer(
@@ -284,9 +632,54 @@ fun NowPlayingBackdropLayer(
         label = "npPauseFade",
     )
 
-    val animateHalo = (bgHaloVisible || cardHaloVisible) && isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
-    DisposableEffect(backdrop, animateHalo) {
-        val endMotion = if (animateHalo) backdrop?.beginAnimationMotion() else null
+    val coverBgEnabled = coverBgCfg?.enabled ?: true
+    val coverBgStrength = coverBgCfg?.intensity ?: 1.0f
+    val coverBgBlur = coverBgCfg?.blurAmount ?: 0f
+    val coverBgPixel = coverBgCfg?.pixelAmount ?: 0f
+    val coverBgSpeed = coverBgCfg?.speed ?: 0f
+
+    val topScrimEnabled = topScrimCfg?.enabled ?: true
+    val topScrimAlpha = topScrimCfg?.intensity ?: (
+        if (isDark) {
+            if (showHaloBackdrop) 0.85f else 0.42f
+        } else {
+            if (showHaloBackdrop) 0.46f else 0.22f
+        }
+    )
+    val topScrimBlur = topScrimCfg?.blurAmount ?: 0f
+    val topScrimPixel = topScrimCfg?.pixelAmount ?: 0f
+    val topScrimSpeed = topScrimCfg?.speed ?: 0f
+
+    val bottomScrimEnabled = bottomScrimCfg?.enabled ?: true
+    val bottomScrimAlpha = bottomScrimCfg?.intensity ?: (
+        if (isDark) {
+            if (showHaloBackdrop) 0.88f else 0.48f
+        } else {
+            if (showHaloBackdrop) 0.52f else 0.26f
+        }
+    )
+    val bottomScrimBlur = bottomScrimCfg?.blurAmount ?: 0f
+    val bottomScrimPixel = bottomScrimCfg?.pixelAmount ?: 0f
+    val bottomScrimSpeed = bottomScrimCfg?.speed ?: 0f
+
+    val activeHaloBlur = activeHaloCfg?.blurAmount ?: 0f
+    val activeHaloPixel = activeHaloCfg?.pixelAmount ?: 0f
+    val activeHaloSpeed = activeHaloCfg?.speed ?: 1f
+
+    val cardHaloBlur = coverlessCardCfg?.blurAmount ?: 0f
+    val cardHaloPixel = coverlessCardCfg?.pixelAmount ?: 0f
+    val cardHaloSpeed = coverlessCardCfg?.speed ?: 1f
+
+    val activeMotionWindow = isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
+    val coverBgSpeedActive = isCoverReady && coverBgEnabled && coverBgStrength > 0.004f && coverBgSpeed > 0.004f
+    val topScrimSpeedActive = topScrimEnabled && topScrimAlpha > 0.004f && topScrimSpeed > 0.004f
+    val bottomScrimSpeedActive = bottomScrimEnabled && bottomScrimAlpha > 0.004f && bottomScrimSpeed > 0.004f
+    val animateHalo = (bgHaloVisible || cardHaloVisible) && activeMotionWindow
+    val animateStaticBackdrop = (coverBgSpeedActive || topScrimSpeedActive || bottomScrimSpeedActive) && activeMotionWindow
+    val animateBackdrop = animateHalo || animateStaticBackdrop
+
+    DisposableEffect(backdrop, animateBackdrop) {
+        val endMotion = if (animateBackdrop) backdrop?.beginAnimationMotion() else null
         onDispose { endMotion?.invoke() }
     }
 
@@ -295,6 +688,38 @@ fun NowPlayingBackdropLayer(
         player = player,
         reduceMotion = reduceMotion,
         onTicked = { backdrop?.invalidateAllGlassViews() },
+    )
+
+    val invalidateTick: (() -> Unit) = { backdrop?.invalidateAllGlassViews() }
+    val coverBgSpeedPhase = rememberSpeedPhase(
+        speed = coverBgSpeed,
+        active = coverBgSpeedActive && activeMotionWindow,
+        reduceMotion = reduceMotion,
+        onFrameTick = if (!animateHalo && coverBgSpeedActive) invalidateTick else null,
+    )
+    val topScrimSpeedPhase = rememberSpeedPhase(
+        speed = topScrimSpeed,
+        active = topScrimSpeedActive && activeMotionWindow,
+        reduceMotion = reduceMotion,
+        onFrameTick = if (!animateHalo && !coverBgSpeedActive && topScrimSpeedActive) invalidateTick else null,
+    )
+    val bottomScrimSpeedPhase = rememberSpeedPhase(
+        speed = bottomScrimSpeed,
+        active = bottomScrimSpeedActive && activeMotionWindow,
+        reduceMotion = reduceMotion,
+        onFrameTick = if (!animateHalo && !coverBgSpeedActive && !topScrimSpeedActive && bottomScrimSpeedActive) invalidateTick else null,
+    )
+    val bgHaloPhase = rememberSpeedAdjustedPhase(
+        basePhase = player.haloPhase,
+        speed = activeHaloSpeed,
+        active = bgHaloVisible && activeMotionWindow,
+        reduceMotion = reduceMotion,
+    )
+    val cardHaloPhase = rememberSpeedAdjustedPhase(
+        basePhase = player.haloPhase,
+        speed = cardHaloSpeed,
+        active = cardHaloVisible && activeMotionWindow,
+        reduceMotion = reduceMotion,
     )
 
     val bgBase = Color(tokens.backgroundArgb)
@@ -313,8 +738,6 @@ fun NowPlayingBackdropLayer(
             .background(bgBase),
     ) {
         if (isCoverReady) {
-            val coverBgEnabled = coverBgCfg?.enabled ?: true
-            val coverBgStrength = coverBgCfg?.intensity ?: 1.0f
             if (coverBgEnabled && coverBgStrength > 0.004f) {
                 val baseTop = if (isDark) {
                     lerp(Color(coverPalette!!.second), bgBase, 0.22f)
@@ -354,7 +777,7 @@ fun NowPlayingBackdropLayer(
                 val bottomColor = (if (tintColor != null) lerp(baseBottom, tintColor, tintMix * 0.65f) else baseBottom)
                     .pauseAdjusted(pauseFactor)
                     .copy(alpha = coverBgStrength)
-                val midStop = if (coverBgCfg != null) {
+                val baseMidStop = if (coverBgCfg != null) {
                     mapSpreadAnchored(
                         spread = coverBgCfg.spread,
                         defaultSpread = GradientSectionId.NP_COVER_BG.defaultSpread,
@@ -365,53 +788,59 @@ fun NowPlayingBackdropLayer(
                 } else {
                     0.50f
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0f to topColor,
-                                    midStop to midColor,
-                                    1f to bottomColor,
-                                ),
-                            ),
-                        ),
+                val midStop = if (coverBgSpeed > 0.004f) {
+                    (baseMidStop + sin(coverBgSpeedPhase) * 0.12f).coerceIn(0.06f, 0.94f)
+                } else {
+                    baseMidStop
+                }
+                VerticalGradientSurface(
+                    colorStops = arrayOf(
+                        0f to topColor,
+                        midStop to midColor,
+                        1f to bottomColor,
+                    ),
+                    blurAmount = coverBgBlur,
+                    pixelAmount = coverBgPixel,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         } else if (bgHaloVisible) {
             val haloBrightness = (player.bassBrightnessMultiplier * (activeHaloCfg?.intensity ?: 1f)).coerceAtLeast(0f)
             val haloBassLift = scaledHaloBassLift(player.bassEnergyNormalized, activeHaloCfg)
             val haloAlpha = (activeHaloCfg?.intensity ?: 1f).coerceIn(0f, 1f)
-            AnimatedHaloSurface(
-                phase = player.haloPhase,
-                brightness = haloBrightness,
-                bassLift = haloBassLift,
-                reduceMotion = reduceMotion,
-                pauseFactor = pauseFactor,
-                maxBufferPx = 128,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(haloAlpha),
-            )
-            if (activeHaloCfg != null) {
-                HaloTintOverlay(
-                    cfg = activeHaloCfg,
-                    isDark = isDark,
-                    modifier = Modifier.fillMaxSize(),
+                    .gradientBlur(activeHaloBlur),
+            ) {
+                AnimatedHaloSurface(
+                    phase = bgHaloPhase,
+                    brightness = haloBrightness,
+                    bassLift = haloBassLift,
+                    reduceMotion = reduceMotion,
+                    pauseFactor = pauseFactor,
+                    maxBufferPx = haloMaxBufferPxForPixel(activeHaloPixel),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(haloAlpha),
                 )
+                if (activeHaloCfg != null) {
+                    HaloTintOverlay(
+                        cfg = activeHaloCfg,
+                        isDark = isDark,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (activeHaloPixel > 0.004f) {
+                    HaloPixelMosaicOverlay(
+                        pixelAmount = activeHaloPixel,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
 
         // Protective contrast scrim for top artist/title (NP_TOP_SCRIM)
-        val topScrimEnabled = topScrimCfg?.enabled ?: true
-        val topScrimAlpha = topScrimCfg?.intensity ?: (
-            if (isDark) {
-                if (showHaloBackdrop) 0.85f else 0.42f
-            } else {
-                if (showHaloBackdrop) 0.46f else 0.22f
-            }
-        )
         if (topScrimEnabled && topScrimAlpha > 0.004f) {
             val baseTopScrim = if (isDark) Color(ArtworkScrimTokens.SCRIM_TOP_ARGB) else bgBase
             val topTintMix = (topScrimCfg?.saturation ?: 0f).coerceIn(0f, 1f)
@@ -441,33 +870,28 @@ fun NowPlayingBackdropLayer(
                 0.50f
             }
             val topSoft = (topScrimCfg?.softness ?: 0.55f).coerceIn(0.10f, 0.95f)
-            val topMid = (topEnd * topSoft).coerceIn(0.02f, (topEnd - 0.02f).coerceAtLeast(0.02f))
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0f to topScrimColor.copy(alpha = topScrimAlpha.coerceIn(0f, 1f)),
-                                topMid to topScrimColor.copy(
-                                    alpha = (topScrimAlpha * (0.25f + 0.35f * topSoft)).coerceIn(0f, 1f),
-                                ),
-                                topEnd to Color.Transparent,
-                            ),
-                        ),
+            val baseTopMid = (topEnd * topSoft).coerceIn(0.02f, (topEnd - 0.02f).coerceAtLeast(0.02f))
+            val topMid = if (topScrimSpeed > 0.004f) {
+                (baseTopMid + sin(topScrimSpeedPhase) * (topEnd * 0.22f))
+                    .coerceIn(0.02f, (topEnd - 0.02f).coerceAtLeast(0.02f))
+            } else {
+                baseTopMid
+            }
+            VerticalGradientSurface(
+                colorStops = arrayOf(
+                    0f to topScrimColor.copy(alpha = topScrimAlpha.coerceIn(0f, 1f)),
+                    topMid to topScrimColor.copy(
+                        alpha = (topScrimAlpha * (0.25f + 0.35f * topSoft)).coerceIn(0f, 1f),
                     ),
+                    topEnd to Color.Transparent,
+                ),
+                blurAmount = topScrimBlur,
+                pixelAmount = topScrimPixel,
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
         // Protective contrast scrim for bottom capsule (NP_BOTTOM_SCRIM)
-        val bottomScrimEnabled = bottomScrimCfg?.enabled ?: true
-        val bottomScrimAlpha = bottomScrimCfg?.intensity ?: (
-            if (isDark) {
-                if (showHaloBackdrop) 0.88f else 0.48f
-            } else {
-                if (showHaloBackdrop) 0.52f else 0.26f
-            }
-        )
         if (bottomScrimEnabled && bottomScrimAlpha > 0.004f) {
             val baseBottomScrim = if (isDark) Color(ArtworkScrimTokens.SCRIM_BOTTOM_ARGB) else bgBase
             val bottomTintMix = (bottomScrimCfg?.saturation ?: 0f).coerceIn(0f, 1f)
@@ -498,24 +922,27 @@ fun NowPlayingBackdropLayer(
             }
             val bottomStart = (1f - bottomHeight).coerceIn(0f, 0.90f)
             val bottomSoft = (bottomScrimCfg?.softness ?: 0.55f).coerceIn(0.10f, 0.95f)
-            val bottomMid = (1f - bottomHeight * bottomSoft).coerceIn(
+            val baseBottomMid = (1f - bottomHeight * bottomSoft).coerceIn(
                 (bottomStart + 0.02f).coerceAtMost(0.98f),
                 0.98f,
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                bottomStart to Color.Transparent,
-                                bottomMid to bottomScrimColor.copy(
-                                    alpha = (bottomScrimAlpha * (0.25f + 0.35f * bottomSoft)).coerceIn(0f, 1f),
-                                ),
-                                1f to bottomScrimColor.copy(alpha = bottomScrimAlpha.coerceIn(0f, 1f)),
-                            ),
-                        ),
+            val bottomMid = if (bottomScrimSpeed > 0.004f) {
+                (baseBottomMid + sin(bottomScrimSpeedPhase) * (bottomHeight * 0.22f))
+                    .coerceIn((bottomStart + 0.02f).coerceAtMost(0.98f), 0.98f)
+            } else {
+                baseBottomMid
+            }
+            VerticalGradientSurface(
+                colorStops = arrayOf(
+                    bottomStart to Color.Transparent,
+                    bottomMid to bottomScrimColor.copy(
+                        alpha = (bottomScrimAlpha * (0.25f + 0.35f * bottomSoft)).coerceIn(0f, 1f),
                     ),
+                    1f to bottomScrimColor.copy(alpha = bottomScrimAlpha.coerceIn(0f, 1f)),
+                ),
+                blurAmount = bottomScrimBlur,
+                pixelAmount = bottomScrimPixel,
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -575,23 +1002,37 @@ fun NowPlayingBackdropLayer(
                         val cardBrightness = (player.bassBrightnessMultiplier * (coverlessCardCfg?.intensity ?: 1f)).coerceAtLeast(0f)
                         val cardBassLift = scaledHaloBassLift(player.bassEnergyNormalized, coverlessCardCfg)
                         val cardAlpha = (coverlessCardCfg?.intensity ?: 1f).coerceIn(0f, 1f)
-                        AnimatedHaloSurface(
-                            phase = player.haloPhase,
-                            brightness = cardBrightness,
-                            bassLift = cardBassLift,
-                            reduceMotion = reduceMotion,
-                            pauseFactor = pauseFactor,
-                            maxBufferPx = 128,
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .alpha(cardAlpha),
-                        )
-                        if (coverlessCardCfg != null) {
-                            HaloTintOverlay(
-                                cfg = coverlessCardCfg,
-                                isDark = isDark,
-                                modifier = Modifier.fillMaxSize(),
+                                .gradientBlur(cardHaloBlur, maxBlurDp = 28f),
+                        ) {
+                            AnimatedHaloSurface(
+                                phase = cardHaloPhase,
+                                brightness = cardBrightness,
+                                bassLift = cardBassLift,
+                                reduceMotion = reduceMotion,
+                                pauseFactor = pauseFactor,
+                                maxBufferPx = haloMaxBufferPxForPixel(cardHaloPixel),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .alpha(cardAlpha),
                             )
+                            if (coverlessCardCfg != null) {
+                                HaloTintOverlay(
+                                    cfg = coverlessCardCfg,
+                                    isDark = isDark,
+                                    maxCellDp = 28f,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            if (cardHaloPixel > 0.004f) {
+                                HaloPixelMosaicOverlay(
+                                    pixelAmount = cardHaloPixel,
+                                    maxCellDp = 28f,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                 }
@@ -632,6 +1073,7 @@ fun NowPlayingGlassOverlay(
     val capsuleCfg = gradCtrl?.configOf(GradientSectionId.NP_CAPSULE)
     val reduceTransparency = themeEnv?.reduceTransparency ?: false
     val isDark = themeEnv?.appearanceSnapshot?.isDark ?: true
+    val isForeground = backdrop?.isForeground != false
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
     val strictInk = strictIconInk(isDark)
@@ -640,6 +1082,21 @@ fun NowPlayingGlassOverlay(
 
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
     var scrubbingProgress by remember { mutableStateOf<Float?>(null) }
+
+    val capsuleBlur = capsuleCfg?.blurAmount ?: 0f
+    val capsulePixel = capsuleCfg?.pixelAmount ?: 0f
+    val capsuleSpeed = capsuleCfg?.speed ?: 0f
+    val capsuleSpeedPhase = rememberSpeedPhase(
+        speed = capsuleSpeed,
+        active = capsuleCfg != null &&
+            capsuleCfg.enabled &&
+            capsuleCfg.intensity > 0.004f &&
+            isPlaying &&
+            !reduceMotion &&
+            isForeground &&
+            transitionProgress > 0.001f,
+        reduceMotion = reduceMotion,
+    )
 
     val lyricsLines = LyricsCatalog.rememberLinesFor(song)
     val activeLyricIndex by remember(lyricsLines) {
@@ -896,6 +1353,46 @@ fun NowPlayingGlassOverlay(
                 modifier = Modifier.matchParentSize(),
             )
 
+            // NP_CAPSULE gradient overlay: OFF = not drawn, ON = live angle/span/sheen/hue/sat/opacity + blur/pixel/speed
+            if (capsuleCfg != null && capsuleCfg.enabled && capsuleCfg.intensity > 0.004f) {
+                val baseCol = gradientSectionColor(capsuleCfg, isDark, capsuleCfg.intensity)
+                val sheenBase = lerp(baseCol, Color.White, (0.28f * capsuleCfg.softness).coerceIn(0f, 0.5f))
+                val baseMidStop = (0.26f + capsuleCfg.softness * 0.44f).coerceIn(0.12f, 0.88f)
+                val midStop = if (capsuleSpeed > 0.004f) {
+                    (baseMidStop + sin(capsuleSpeedPhase) * 0.14f).coerceIn(0.08f, 0.92f)
+                } else {
+                    baseMidStop
+                }
+                LinearGradientSurface(
+                    colorStops = arrayOf(
+                        0f to baseCol,
+                        midStop to sheenBase.copy(
+                            alpha = (capsuleCfg.intensity * (0.34f + capsuleCfg.softness * 0.30f)).coerceIn(0f, 1f),
+                        ),
+                        1f to baseCol.copy(
+                            alpha = (capsuleCfg.intensity * 0.10f * capsuleCfg.softness).coerceIn(0f, 1f),
+                        ),
+                    ),
+                    angleDeg = capsuleCfg.angleDeg,
+                    spread = capsuleCfg.spread,
+                    blurAmount = capsuleBlur,
+                    pixelAmount = capsulePixel,
+                    maxBlurDp = 28f,
+                    maxCellDp = 28f,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            scaleX = pressSx
+                            scaleY = pressSy
+                            translationX = pressDx
+                            translationY = pressDy
+                            shape = RoundedCornerShape(28.dp)
+                            clip = true
+                        },
+                )
+            }
+
+            // Crisp unblurred press halo overlay
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -908,39 +1405,6 @@ fun NowPlayingGlassOverlay(
                         clip = true
                     }
                     .drawBehind {
-                        // NP_CAPSULE gradient overlay: OFF = not drawn, ON = live angle/span/sheen/hue/sat/opacity
-                        if (capsuleCfg != null && capsuleCfg.enabled && capsuleCfg.intensity > 0.004f) {
-                            val w = size.width
-                            val h = size.height
-                            if (w > 1f && h > 1f) {
-                                val rad = capsuleCfg.angleDeg.toDouble() * PI / 180.0
-                                val dx = cos(rad).toFloat()
-                                val dy = sin(rad).toFloat()
-                                val halfSpan = sqrt(w * w + h * h) * 0.5f * capsuleCfg.spread.coerceIn(0.15f, 1.5f)
-                                val center = Offset(w * 0.5f, h * 0.5f)
-                                val start = Offset(center.x - dx * halfSpan, center.y - dy * halfSpan)
-                                val end = Offset(center.x + dx * halfSpan, center.y + dy * halfSpan)
-                                val baseCol = gradientSectionColor(capsuleCfg, isDark, capsuleCfg.intensity)
-                                val sheenBase = lerp(baseCol, Color.White, (0.28f * capsuleCfg.softness).coerceIn(0f, 0.5f))
-                                val midStop = (0.26f + capsuleCfg.softness * 0.44f).coerceIn(0.12f, 0.88f)
-                                drawRect(
-                                    brush = Brush.linearGradient(
-                                        colorStops = arrayOf(
-                                            0f to baseCol,
-                                            midStop to sheenBase.copy(
-                                                alpha = (capsuleCfg.intensity * (0.34f + capsuleCfg.softness * 0.30f)).coerceIn(0f, 1f),
-                                            ),
-                                            1f to baseCol.copy(
-                                                alpha = (capsuleCfg.intensity * 0.10f * capsuleCfg.softness).coerceIn(0f, 1f),
-                                            ),
-                                        ),
-                                        start = start,
-                                        end = end,
-                                    ),
-                                )
-                            }
-                        }
-
                         val p = capsuleHaloProgress.value.coerceIn(0f, 1f)
                         if (p > 0.001f) {
                             capsuleHaloRenderer.draw(
