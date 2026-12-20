@@ -4,9 +4,6 @@ on:
   workflow_dispatch:
   push:
 
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,10 +22,7 @@ jobs:
       - name: Build the app APK
         run: gradle :app:assembleRelease --no-daemon
 
-      - name: Publish APK to release (no zip)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/release/*.apk music-player.apk
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest music-player.apk --title "Latest build" --notes "APK direct download, no zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glass-spike-release
+          path: app/build/outputs/apk/release/*.apk
