@@ -1,6 +1,9 @@
 package com.spike.glass.app.glass
 
 import android.graphics.Color as AndroidColor
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.Shader
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -57,6 +60,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -343,6 +347,13 @@ private class MorphGeomTracker(
  * powered strictly by STABLE e2b422e QWEA0 `REGULAR` glass (`GlassMaterial.REGULAR`, exact §3 optics),
  * `droplet` selection lens (`§6.3`), [CapsulePressHaloRenderer] press light,
  * [TabBarPhysics], [MiniPlayerVisibilityPhysics], and [GlassPressPhysics].
+ *
+ * Gradient bubble tuning:
+ * - Coverless mini-player capsule gradient reads `LocalGradientTuningController.current?.configOf(NP_CAPSULE)`.
+ *   OFF = not composed/drawn; ON = drawn with live blur/pixel/speed/intensity/softness.
+ * - Tab-bar capsule halo gradient (and dock press halos) read `LocalGradientTuningController.current?.configOf(TAB_BAR_HALO)`.
+ *   OFF = not drawn; ON = drawn with live blur/speed/intensity/softness.
+ * - No Ambient FX sections are rendered.
  */
 @Composable
 fun FloatingGlassDock(
@@ -361,8 +372,39 @@ fun FloatingGlassDock(
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
+    val gradientTuning = LocalGradientTuningController.current
     val density = LocalDensity.current
     val appFont = LocalAppFontFamily.current
+
+    val npCapsuleCfg = gradientTuning?.configOf(GradientTuningSection.NP_CAPSULE)
+    val tabBarHaloCfg = gradientTuning?.configOf(GradientTuningSection.TAB_BAR_HALO)
+
+    val npCapsuleGradientEnabled = npCapsuleCfg?.enabled ?: true
+    val tabBarHaloEnabled = tabBarHaloCfg?.enabled ?: true
+    val tabBarHaloBlurDp = (tabBarHaloCfg?.blur ?: 0f).coerceAtLeast(0f)
+    val tabBarHaloSoftness = (tabBarHaloCfg?.softness ?: 0.5f).coerceIn(0f, 1f)
+    val tabBarHaloIntensity = (tabBarHaloCfg?.intensity ?: 1f).coerceAtLeast(0f)
+    val tabBarHaloSpeed = (tabBarHaloCfg?.speed ?: 1f).coerceAtLeast(0f)
+    val currentTabBarHaloEnabled by rememberUpdatedState(tabBarHaloEnabled)
+    val currentTabBarHaloSpeed by rememberUpdatedState(tabBarHaloSpeed)
+
+    val tabBarHaloEffectiveBlurPx = with(density) {
+        (tabBarHaloBlurDp + (tabBarHaloSoftness - 0.5f).coerceAtLeast(0f) * 12f).dp.toPx()
+    }
+    val tabBarHaloBlurEffect = remember(tabBarHaloEffectiveBlurPx) {
+        if (tabBarHaloEffectiveBlurPx > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AndroidRenderEffect
+                .createBlurEffect(
+                    tabBarHaloEffectiveBlurPx,
+                    tabBarHaloEffectiveBlurPx,
+                    Shader.TileMode.CLAMP,
+                )
+                .asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
+    val tabBarHaloAlpha = tabBarHaloIntensity.coerceIn(0f, 1f)
 
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
     val currentOnOpenNowPlaying by rememberUpdatedState(onOpenNowPlaying)
@@ -397,6 +439,32 @@ fun FloatingGlassDock(
     var compactHaloDownPos by remember { mutableStateOf(Offset.Zero) }
     var compactHaloPos by remember { mutableStateOf(Offset.Zero) }
     var compactHaloDragDist by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(tabBarHaloEnabled) {
+        if (!tabBarHaloEnabled) {
+            miniHaloProgress.snapTo(0f)
+            tabHaloProgress.snapTo(0f)
+            gearHaloProgress.snapTo(0f)
+            compactHaloProgress.snapTo(0f)
+        }
+    }
+
+    val haloInSpec = remember(tabBarHaloSpeed) {
+        if (abs(tabBarHaloSpeed - 1f) < 0.02f) {
+            CAPSULE_HALO_IN_SPRING
+        } else {
+            val s = tabBarHaloSpeed.coerceIn(0.15f, 4f)
+            spring(dampingRatio = 0.85f, stiffness = 900f * s * s, visibilityThreshold = 0.001f)
+        }
+    }
+    val haloOutSpec = remember(tabBarHaloSpeed) {
+        if (abs(tabBarHaloSpeed - 1f) < 0.02f) {
+            CAPSULE_HALO_OUT_SPRING
+        } else {
+            val s = tabBarHaloSpeed.coerceIn(0.15f, 4f)
+            spring(dampingRatio = 0.90f, stiffness = 360f * s * s, visibilityThreshold = 0.001f)
+        }
+    }
 
     val fallbackAppearance = remember { GlassAppearance(initialDark = false) }
     val snap = themeEnv?.appearanceSnapshot ?: fallbackAppearance.snapshot()
@@ -776,18 +844,28 @@ fun FloatingGlassDock(
                                 miniHaloDownPos = down.position
                                 miniHaloPos = down.position
                                 miniHaloDragDist = 0f
-                                haloScope.launch {
-                                    if (currentReduceMotion) miniHaloProgress.snapTo(1f)
-                                    else miniHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                if (currentTabBarHaloEnabled) {
+                                    haloScope.launch {
+                                        if (currentReduceMotion || currentTabBarHaloSpeed <= 0.001f) {
+                                            miniHaloProgress.snapTo(1f)
+                                        } else {
+                                            miniHaloProgress.animateTo(1f, haloInSpec)
+                                        }
+                                    }
                                 }
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                     if (change == null || !change.pressed) {
                                         miniPressPhysics.pointerUp()
-                                        haloScope.launch {
-                                            if (currentReduceMotion) miniHaloProgress.snapTo(0f)
-                                            else miniHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                        if (currentTabBarHaloEnabled) {
+                                            haloScope.launch {
+                                                if (currentReduceMotion || currentTabBarHaloSpeed <= 0.001f) {
+                                                    miniHaloProgress.snapTo(0f)
+                                                } else {
+                                                    miniHaloProgress.animateTo(0f, haloOutSpec)
+                                                }
+                                            }
                                         }
                                         val hit = change != null &&
                                             change.position.x in -12f..(size.width + 12f) &&
@@ -868,32 +946,35 @@ fun FloatingGlassDock(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = totalSx
-                                scaleY = totalSy
-                                translationX = pressDx
-                                translationY = pressDy
-                                alpha = miniAlpha
-                                shape = CircleShape
-                                clip = true
-                            }
-                            .drawBehind {
-                                val p = miniHaloProgress.value.coerceIn(0f, 1f)
-                                if (p > 0.001f) {
-                                    miniHaloRenderer.draw(
-                                        scope = this,
-                                        cornerRadiusPx = size.height * 0.5f,
-                                        position = miniHaloPos,
-                                        dragDistancePx = miniHaloDragDist,
-                                        isDark = isDark,
-                                        progress = p,
-                                    )
+                    if (tabBarHaloEnabled && tabBarHaloAlpha > 0.001f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = totalSx
+                                    scaleY = totalSy
+                                    translationX = pressDx
+                                    translationY = pressDy
+                                    alpha = miniAlpha * tabBarHaloAlpha
+                                    renderEffect = tabBarHaloBlurEffect
+                                    shape = CircleShape
+                                    clip = true
                                 }
-                            },
-                    )
+                                .drawBehind {
+                                    val p = (miniHaloProgress.value * tabBarHaloIntensity).coerceIn(0f, 1f)
+                                    if (p > 0.001f) {
+                                        miniHaloRenderer.draw(
+                                            scope = this,
+                                            cornerRadiusPx = size.height * 0.5f,
+                                            position = miniHaloPos,
+                                            dragDistancePx = miniHaloDragDist,
+                                            isDark = isDark,
+                                            progress = p,
+                                        )
+                                    }
+                                },
+                        )
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -921,13 +1002,15 @@ fun FloatingGlassDock(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                            } else {
+                            } else if (npCapsuleGradientEnabled) {
                                 AnimatedHaloSurface(
                                     phase = miniPlayer.haloPhase,
                                     brightness = miniPlayer.haloBrightness,
                                     bassLift = miniPlayer.haloBassLift,
                                     reduceMotion = reduceMotion,
                                     maxBufferPx = 128,
+                                    section = GradientTuningSection.NP_CAPSULE,
+                                    configOverride = npCapsuleCfg,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -1157,31 +1240,35 @@ fun FloatingGlassDock(
                 )
 
                 // Purely visual subtle halo overlay kept outside rootGlass so droplet capture never self-samples it
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = platterSx
-                            scaleY = platterSy
-                            translationX = platterDx
-                            translationY = platterDy
-                            shape = CircleShape
-                            clip = true
-                        }
-                        .drawBehind {
-                            val p = tabHaloProgress.value.coerceIn(0f, 1f)
-                            if (p > 0.001f) {
-                                tabHaloRenderer.draw(
-                                    scope = this,
-                                    cornerRadiusPx = size.height * 0.5f,
-                                    position = tabHaloPos,
-                                    dragDistancePx = tabHaloDragDist,
-                                    isDark = isDark,
-                                    progress = p,
-                                )
+                if (tabBarHaloEnabled && tabBarHaloAlpha > 0.001f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = platterSx
+                                scaleY = platterSy
+                                translationX = platterDx
+                                translationY = platterDy
+                                alpha = tabBarHaloAlpha
+                                renderEffect = tabBarHaloBlurEffect
+                                shape = CircleShape
+                                clip = true
                             }
-                        },
-                )
+                            .drawBehind {
+                                val p = (tabHaloProgress.value * tabBarHaloIntensity).coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    tabHaloRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.height * 0.5f,
+                                        position = tabHaloPos,
+                                        dragDistancePx = tabHaloDragDist,
+                                        isDark = isDark,
+                                        progress = p,
+                                    )
+                                }
+                            },
+                    )
+                }
 
                 if (navBarInteractive) {
                     Row(
@@ -1200,9 +1287,14 @@ fun FloatingGlassDock(
                                     tabHaloDownPos = down.position
                                     tabHaloPos = down.position
                                     tabHaloDragDist = 0f
-                                    haloScope.launch {
-                                        if (currentReduceMotion) tabHaloProgress.snapTo(1f)
-                                        else tabHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                    if (currentTabBarHaloEnabled) {
+                                        haloScope.launch {
+                                            if (currentReduceMotion || currentTabBarHaloSpeed <= 0.001f) {
+                                                tabHaloProgress.snapTo(1f)
+                                            } else {
+                                                tabHaloProgress.animateTo(1f, haloInSpec)
+                                            }
+                                        }
                                     }
                                     while (true) {
                                         val event = awaitPointerEvent()
@@ -1210,9 +1302,14 @@ fun FloatingGlassDock(
                                         if (change == null || !change.pressed) {
                                             val chosenIdx = tabPhysics.pointerUp(clockSec)
                                             val chosenTab = tabs[chosenIdx]
-                                            haloScope.launch {
-                                                if (currentReduceMotion) tabHaloProgress.snapTo(0f)
-                                                else tabHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                            if (currentTabBarHaloEnabled) {
+                                                haloScope.launch {
+                                                    if (currentReduceMotion || currentTabBarHaloSpeed <= 0.001f) {
+                                                        tabHaloProgress.snapTo(0f)
+                                                    } else {
+                                                        tabHaloProgress.animateTo(0f, haloOutSpec)
+                                                    }
+                                                }
                                             }
                                             currentOnTabSelected(chosenTab)
                                             break
@@ -1288,18 +1385,28 @@ fun FloatingGlassDock(
                                             compactHaloDownPos = down.position
                                             compactHaloPos = down.position
                                             compactHaloDragDist = 0f
-                                            haloScope.launch {
-                                                if (currentReduceMotion) compactHaloProgress.snapTo(1f)
-                                                else compactHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                                            if (currentTabBarHaloEnabled) {
+                                                haloScope.launch {
+                                                    if (currentReduceMotion || currentTabBarHaloSpeed <= 0.001f) {
+                                                        compactHaloProgress.snapTo(1f)
+                                                    } else {
+                                                        compactHaloProgress.animateTo(1f, haloInSpec)
+                                                    }
+                                                }
                                             }
                                             while (true) {
                                                 val event = awaitPointerEvent()
                                                 val change = event.changes.firstOrNull { it.id == down.id }
                                                 if (change == null || !change.pressed) {
                                                     compactPressPhysics.pointerUp()
-                                                    haloScope.launch {
-                                                        if (currentReduceMotion) compactHaloProgress.snapTo(0f)
-                                                        else compactHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                                    if (currentTabBarHaloEnabled) {
+                                                        haloScope.launch {
+                                                            if (currentReduceMotion || currentTabBarHaloSpeed <= 0.001f) {
+                                                                compactHaloProgress.snapTo(0f)
+                                                            } else {
+                                                                compactHaloProgress.animateTo(0f, haloOutSpec)
+                                                            }
+                                                        }
                                                     }
                                                     val hit = change != null &&
                                                         change.position.x in -12f..(size.width + 12f) &&
@@ -1386,31 +1493,35 @@ fun FloatingGlassDock(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = compactSx
-                                scaleY = compactSy
-                                translationX = compactDx
-                                translationY = compactDy
-                                shape = CircleShape
-                                clip = true
-                            }
-                            .drawBehind {
-                                val p = compactHaloProgress.value.coerceIn(0f, 1f)
-                                if (p > 0.001f) {
-                                    compactHaloRenderer.draw(
-                                        scope = this,
-                                        cornerRadiusPx = size.height * 0.5f,
-                                        position = compactHaloPos,
-                                        dragDistancePx = compactHaloDragDist,
-                                        isDark = isDark,
-                                        progress = p,
-                                    )
+                    if (tabBarHaloEnabled && tabBarHaloAlpha > 0.001f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = compactSx
+                                    scaleY = compactSy
+                                    translationX = compactDx
+                                    translationY = compactDy
+                                    alpha = tabBarHaloAlpha
+                                    renderEffect = tabBarHaloBlurEffect
+                                    shape = CircleShape
+                                    clip = true
                                 }
-                            },
-                    )
+                                .drawBehind {
+                                    val p = (compactHaloProgress.value * tabBarHaloIntensity).coerceIn(0f, 1f)
+                                    if (p > 0.001f) {
+                                        compactHaloRenderer.draw(
+                                            scope = this,
+                                            cornerRadiusPx = size.height * 0.5f,
+                                            position = compactHaloPos,
+                                            dragDistancePx = compactHaloDragDist,
+                                            isDark = isDark,
+                                            progress = p,
+                                        )
+                                    }
+                                },
+                        )
+                    }
 
                     Image(
                         painter = activePainter,
@@ -1465,18 +1576,28 @@ fun FloatingGlassDock(
                             gearHaloDownPos = down.position
                             gearHaloPos = down.position
                             gearHaloDragDist = 0f
-                            haloScope.launch {
-                                if (currentReduceMotion) gearHaloProgress.snapTo(1f)
-                                else gearHaloProgress.animateTo(1f, CAPSULE_HALO_IN_SPRING)
+                            if (currentTabBarHaloEnabled) {
+                                haloScope.launch {
+                                    if (currentReduceMotion || currentTabBarHaloSpeed <= 0.001f) {
+                                        gearHaloProgress.snapTo(1f)
+                                    } else {
+                                        gearHaloProgress.animateTo(1f, haloInSpec)
+                                    }
+                                }
                             }
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.id == down.id }
                                 if (change == null || !change.pressed) {
                                     gearPressPhysics.pointerUp()
-                                    haloScope.launch {
-                                        if (currentReduceMotion) gearHaloProgress.snapTo(0f)
-                                        else gearHaloProgress.animateTo(0f, CAPSULE_HALO_OUT_SPRING)
+                                    if (currentTabBarHaloEnabled) {
+                                        haloScope.launch {
+                                            if (currentReduceMotion || currentTabBarHaloSpeed <= 0.001f) {
+                                                gearHaloProgress.snapTo(0f)
+                                            } else {
+                                                gearHaloProgress.animateTo(0f, haloOutSpec)
+                                            }
+                                        }
                                     }
                                     val hit = change != null &&
                                         change.position.x in -12f..(size.width + 12f) &&
@@ -1555,31 +1676,35 @@ fun FloatingGlassDock(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = gearSx
-                            scaleY = gearSy
-                            translationX = gearDx
-                            translationY = gearDy
-                            shape = CircleShape
-                            clip = true
-                        }
-                        .drawBehind {
-                            val p = gearHaloProgress.value.coerceIn(0f, 1f)
-                            if (p > 0.001f) {
-                                gearHaloRenderer.draw(
-                                    scope = this,
-                                    cornerRadiusPx = size.height * 0.5f,
-                                    position = gearHaloPos,
-                                    dragDistancePx = gearHaloDragDist,
-                                    isDark = isDark,
-                                    progress = p,
-                                )
+                if (tabBarHaloEnabled && tabBarHaloAlpha > 0.001f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = gearSx
+                                scaleY = gearSy
+                                translationX = gearDx
+                                translationY = gearDy
+                                alpha = tabBarHaloAlpha
+                                renderEffect = tabBarHaloBlurEffect
+                                shape = CircleShape
+                                clip = true
                             }
-                        },
-                )
+                            .drawBehind {
+                                val p = (gearHaloProgress.value * tabBarHaloIntensity).coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    gearHaloRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.height * 0.5f,
+                                        position = gearHaloPos,
+                                        dragDistancePx = gearHaloDragDist,
+                                        isDark = isDark,
+                                        progress = p,
+                                    )
+                                }
+                            },
+                    )
+                }
 
                 SettingsGearIcon(
                     tint = strictInk,
