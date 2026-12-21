@@ -33,6 +33,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -153,10 +154,9 @@ private class MusicPlayerAppState(
     val dockCompactState = DockScrollCompactState(initialCompact = false)
     val npAnimatable = Animatable(0f)
 
-    // Phase 3: the one shared ambient clock (see perf/AmbientClock.kt). The divisor override
-    // is a DEBUG-ONLY flag (0 = auto; 1/2/4 force the vsync divisor) — no release UI for it.
+    // Phase 3/5: the one shared ambient clock (see perf/AmbientClock.kt). Phase 5 replaced
+    // the EMA/divisor + debug override with a fixed 33.333333ms slot gate (AMBIENT_STEP_NANOS).
     val ambientClock = AmbientClock()
-    var ambientDivisorOverride by mutableIntStateOf(0)
 
     val appearance = GlassAppearance(
         initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
@@ -633,7 +633,6 @@ private fun BackdropCoordinatorAndContent(
     }
     AmbientClockRunner(
         clock = state.ambientClock,
-        divisorOverrideProvider = { state.ambientDivisorOverride },
         debugLogging = ambientDebugLogging,
         onTicked = { dtMs -> state.player.stepClock(dtMs) },
     )
@@ -657,7 +656,19 @@ private fun BackdropCoordinatorAndContent(
         CrashCapture.recordPhase(lastScreenPhase)
     }
 
-    val npProgress = state.npAnimatable.value
+    // Phase 5: the NP spring value is consumed via a stable draw-phase provider plus
+    // collected edge booleans. Reading npAnimatable.value in composition here recomposed
+    // the whole library/chrome/layer subtree on every entry frame (entry jank driver);
+    // draw blocks that clip at the sheet edge already read it in draw phase.
+    val npProgressProvider = remember(state) { { state.npAnimatable.value } }
+    var npLayerVisible by remember { mutableStateOf(false) }
+    var npChromeBelow99 by remember { mutableStateOf(true) }
+    LaunchedEffect(state) {
+        snapshotFlow { state.npAnimatable.value }.collect { p ->
+            npLayerVisible = p > 0.001f
+            npChromeBelow99 = p < 0.99f
+        }
+    }
     val gradientRenderVersion = state.gradientController.renderVersion
 
     // Trigger immediate QWEA0 glass invalidation whenever visible scene / theme / route / gradient changes
@@ -670,7 +681,7 @@ private fun BackdropCoordinatorAndContent(
         isDark,
         loadedSong?.id,
         state.nowPlayingShowLyrics,
-        npProgress < 0.99f,
+        npChromeBelow99,
         gradientRenderVersion,
     ) {
         state.backdropState.notifySceneChanged()
@@ -683,7 +694,7 @@ private fun BackdropCoordinatorAndContent(
                 .fillMaxSize()
                 .background(Color(tokens.backgroundArgb)),
         ) {
-            if (npProgress < 0.99f) {
+            if (npChromeBelow99) {
                 // Phase 2.5: outgoing library is clipped in the DRAW phase to the region
                 // above the rising sheet (sheetTop + 28dp overlap), reading npAnimatable
                 // there - content below the sheet edge is not drawn into capture passes
@@ -827,7 +838,7 @@ private fun BackdropCoordinatorAndContent(
                 }
             }
 
-            if (npProgress > 0.001f && loadedSong != null) {
+            if (npLayerVisible && loadedSong != null) {
                 NowPlayingBackdropLayer(
                     song = loadedSong,
                     resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
@@ -836,7 +847,7 @@ private fun BackdropCoordinatorAndContent(
                     settings = state.settings,
                     reduceMotion = state.reduceMotion,
                     tokens = tokens,
-                    transitionProgress = npProgress,
+                    transitionProgressProvider = npProgressProvider,
                     ambientClock = state.ambientClock,
                 )
             }
@@ -848,7 +859,19 @@ private fun BackdropCoordinatorAndContent(
 @Composable
 private fun GlassChromeLayer(state: MusicPlayerAppState) {
     val loadedSong = state.player.currentSong
-    val npProgress = state.npAnimatable.value
+    // Phase 5: same collected-edge-boolean pattern as the coordinator — the raw spring
+    // value is read in composition nowhere in chrome; draw blocks read it in draw phase.
+    var chromeVisible by remember { mutableStateOf(true) }
+    var npCovering by remember { mutableStateOf(false) }
+    var npOverlayVisible by remember { mutableStateOf(false) }
+    val npProgressProvider = remember(state) { { state.npAnimatable.value } }
+    LaunchedEffect(state) {
+        snapshotFlow { state.npAnimatable.value }.collect { p ->
+            chromeVisible = p < 0.99f
+            npCovering = p >= 0.05f
+            npOverlayVisible = p > 0.001f
+        }
+    }
     val tokens = state.tokens
     // Phase 2.5 draw-phase measurements (written from layout callbacks, read only inside
     // drawWithContent): root height + dock top in window coords for the covered gate.
@@ -862,7 +885,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
     val miniCoverBitmap = CoverLoader.rememberCoverBitmap(miniCoverSource, 160)
     val miniCoverlessActive = loadedSong != null &&
         miniCoverBitmap == null &&
-        npProgress < 0.05f &&
+        !npCovering &&
         state.backdropState.isForeground
 
     // Phase 3: mini coverless halo rides the shared tick; NP covering (npProgress >= 0.05
@@ -886,7 +909,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
             .fillMaxSize()
             .onSizeChanged { rootHeightPx.intValue = it.height },
     ) {
-        if (npProgress < 0.99f) {
+        if (chromeVisible) {
             // Phase 2.5: the 0.65 scrim is DELETED (it lived in glassOverlayView, above
             // backdropContentView, so it darkened the rising NP sheet itself). Chrome is
             // now physically clipped at the sheet edge in the draw phase, exactly like
@@ -987,7 +1010,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
             }
         }
 
-        if (npProgress > 0.001f && loadedSong != null) {
+        if (npOverlayVisible && loadedSong != null) {
             NowPlayingGlassOverlay(
                 song = loadedSong,
                 resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
@@ -1001,7 +1024,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                 player = state.player,
                 reduceMotion = state.reduceMotion,
                 tokens = tokens,
-                transitionProgress = npProgress,
+                transitionProgressProvider = npProgressProvider,
                 ambientClock = state.ambientClock,
                 onCollapse = { state.nowPlayingOpen = false },
                 onToggleFavorite = {

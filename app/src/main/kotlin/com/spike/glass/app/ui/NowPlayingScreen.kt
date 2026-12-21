@@ -423,68 +423,39 @@ private class GradientBrushCache {
 }
 
 /**
- * Smoothly integrates [basePhase] deltas scaled by live [speed] so adjusting speed in Chrome
- * immediately speeds up, slows down, or freezes (`speed == 0f`) the Halo with no phase jump.
- * Phase 3: deltas are collected from shared [AmbientClock] ticks instead of an owned
- * `withFrameNanos` loop; while inactive the coroutine is not even launched.
- */
-@Composable
-private fun rememberSpeedAdjustedPhase(
-    basePhase: Float,
-    speed: Float,
-    active: Boolean,
-    reduceMotion: Boolean,
-    clock: AmbientClock,
-): Float {
-    val safeSpeed = speed.coerceAtLeast(0f)
-    var accumulatedPhase by remember { mutableFloatStateOf(basePhase) }
-    val currentBasePhase by rememberUpdatedState(basePhase)
-    val currentSpeed by rememberUpdatedState(safeSpeed)
-
-    LaunchedEffect(active, reduceMotion, clock) {
-        if (!active || reduceMotion) return@LaunchedEffect
-        var lastBase = currentBasePhase
-        var lastTick = clock.tickNanos
-        while (isActive) {
-            val tick = snapshotFlow { clock.tickNanos }.first { it != lastTick }
-            lastTick = tick
-            val now = currentBasePhase
-            val delta = now - lastBase
-            lastBase = now
-            if (delta in 0f..10f && delta > 0f && currentSpeed > 0f) {
-                accumulatedPhase += delta * currentSpeed
-            }
-        }
-    }
-    return accumulatedPhase
-}
-
-/**
  * Phase 4: same wall-clock phase formula as the angle provider but WITHOUT the trace section.
  * The capsule draw reads the tick twice per frame (traced angle provider + this mid-stop);
  * reusing the identical tick value untraced keeps exactly one `ambient.src.capsule` section
  * per tick (was ~2x tick rate: 718 updates / 4 s at a ~90/s tick, 2026-12-21 19:23 trace).
  * Call ONLY from the capsule draw-phase stops provider, same draw as the traced angle read.
  */
-private fun ambientGradientPhaseRadUntraced(clock: AmbientClock, speed: Float): Float {
-    val tSec = clock.tickNanos / 1_000_000_000.0
+private fun ambientGradientPhaseRadAt(effectiveTickNs: Long, speed: Float): Float {
+    val tSec = effectiveTickNs / 1_000_000_000.0
     return ((tSec * speed * 0.9) % (2.0 * PI)).toFloat()
 }
 
 /**
- * Phase 3 draw-phase ping-pong angle for `NP_INNER_CAPSULE`: 0..360..0 with no wrap snap,
- * as a pure function of wall-clock tick time (initial angle preserved as phase offset).
- * Call ONLY from the draw-phase angle provider, never from composition.
+ * Phase 5 pure ping-pong angle for `NP_INNER_CAPSULE`: 0..360..0 with no wrap snap, as a
+ * function of an EFFECTIVE tick time (real tick minus accumulated entry-freeze duration).
+ * The caller supplies the tick read: traced via `ambientTickNanos` in steady state, or the
+ * stored frozen effective tick during the sheet transition (no clock read, no subscription).
  */
-private fun ambientPingPongAngleDeg(
-    clock: AmbientClock,
-    source: String,
-    initialAngleDeg: Float,
-    speed: Float,
-): Float {
-    val tSec = ambientTickNanos(clock, source) / 1_000_000_000.0
+private fun pingPongAngleDegAt(effectiveTickNs: Long, initialAngleDeg: Float, speed: Float): Float {
+    val tSec = effectiveTickNs / 1_000_000_000.0
     val unfolded = (initialAngleDeg.toDouble() + tSec * speed * NP_CAPSULE_ANGLE_DEG_PER_SEC) % 720.0
     return (if (unfolded <= 360.0) unfolded else 720.0 - unfolded).toFloat()
+}
+
+/**
+ * Phase 5 capsule-entry freeze state (plain vars, NOT snapshot state): written only by the
+ * transition collector coroutine in NowPlayingGlassOverlay, read only in draw-phase
+ * providers. accumulatedFrozenNs is total tick time spent mid-transition; subtracting it
+ * from tickNanos resumes the angle exactly where it froze (no jump on settle).
+ */
+private class CapsuleFreezeState {
+    var transitioning: Boolean = false
+    var accumulatedFrozenNs: Long = 0L
+    var frozenEffectiveTickNs: Long = 0L
 }
 
 /**
@@ -824,11 +795,15 @@ enum class NowPlayingSheet {
  * entry/exit forced captures (must fire repeatedly even while paused, when the ambient tick
  * is frozen at 0) and cover-arrival recapture. The interval bound is identical either way.
  */
-private class BackdropInvalidationGate {
+private const val ENTRY_CAPTURE_INTERVAL_NS = 100_000_000L // Phase 5: <= ~5 captures / 500ms entry
+
+private class BackdropInvalidationGate(
+    private val minIntervalNs: Long = MIN_INTERVAL_NS,
+) {
     private var lastInvalidatedNs = -1L
 
     fun shouldInvalidate(timestampNs: Long): Boolean {
-        if (lastInvalidatedNs < 0L || timestampNs - lastInvalidatedNs >= MIN_INTERVAL_NS) {
+        if (lastInvalidatedNs < 0L || timestampNs - lastInvalidatedNs >= minIntervalNs) {
             lastInvalidatedNs = timestampNs
             return true
         }
@@ -849,7 +824,7 @@ fun NowPlayingBackdropLayer(
     settings: AppSettingsState,
     reduceMotion: Boolean,
     tokens: AppColorTokens,
-    transitionProgress: Float,
+    transitionProgressProvider: () -> Float,
     ambientClock: AmbientClock,
 ) {
     val backdrop = LocalGlassBackdrop.current
@@ -917,12 +892,10 @@ fun NowPlayingBackdropLayer(
 
     val activeHaloBlur = activeHaloCfg?.blurAmount ?: 0f
     val activeHaloPixel = activeHaloCfg?.pixelSize ?: 0f
-    val activeHaloSpeed = activeHaloCfg?.speed ?: 1f
 
 
-    // Phase 4: coverBg/top/bottomScrim `speed` settings are intentionally inert for the
+    // Phase 4/5: coverBg/top/bottomScrim `speed` settings are intentionally inert for the
     // NP background surfaces (static by design; config defaults unchanged).
-    val activeMotionWindow = isPlaying && !reduceMotion && isForeground && transitionProgress > 0.05f
 
     // Phase 4: background gradients (cover-bg, scrims, coverless halo) are STATIC by design —
     // the rotating gradient exists only on the big NP capsule. They draw once per song/state
@@ -936,17 +909,21 @@ fun NowPlayingBackdropLayer(
     // (forced captures, including while paused) and when the cover bitmap arrives. Steady
     // state emits zero backdrop.invalidateAll.
     val backdropInvalidationGate = remember { BackdropInvalidationGate() }
-    val currentTransitionProgress by rememberUpdatedState(transitionProgress)
-    LaunchedEffect(backdropInvalidationGate) {
+    val entryCaptureGate = remember { BackdropInvalidationGate(ENTRY_CAPTURE_INTERVAL_NS) }
+    val currentTransitionProgress by rememberUpdatedState(transitionProgressProvider)
+    var entrySettled by remember { mutableStateOf(false) }
+    LaunchedEffect(backdropInvalidationGate, entryCaptureGate) {
         // snapshotFlow emits the current progress immediately on collect (first capture within
         // a frame of entry start), then once per transition frame; settled progress stays
         // constant and emits nothing. Fed with WALL-CLOCK nanos: while paused the ambient
         // clock emits no ticks (the entry-starvation case this fixes), so a tick-time gate
-        // would never re-fire. The 33.3 ms bound is identical either way.
-        snapshotFlow { currentTransitionProgress }.collect { p ->
-            if (p > 0.001f && p < 0.999f &&
-                backdropInvalidationGate.shouldInvalidate(System.nanoTime())
-            ) {
+        // would never re-fire. Phase 5: entry captures use the 100 ms entry gate (at most
+        // ~5 per 500 ms entry, was ~12 at the 33.3 ms cadence) — the first capture stays
+        // immediate. entrySettled (flips once, at settle) is collected here too so the root
+        // transform below never reads progress in composition.
+        snapshotFlow { currentTransitionProgress() }.collect { p ->
+            entrySettled = p >= 0.999f
+            if (p > 0.001f && p < 0.999f && entryCaptureGate.shouldInvalidate(System.nanoTime())) {
                 backdrop?.invalidateAllGlassViews()
             }
         }
@@ -959,13 +936,10 @@ fun NowPlayingBackdropLayer(
         }
     }
 
-    val bgHaloPhase = rememberSpeedAdjustedPhase(
-        basePhase = player.haloPhase,
-        speed = activeHaloSpeed,
-        active = bgHaloVisible && activeMotionWindow,
-        reduceMotion = reduceMotion,
-        clock = ambientClock,
-    )
+    // Phase 5: haloPhase cannot advance while NP is open (only the library mini stepper
+    // steps it, inactive under the sheet), so the coverless halo phase is frozen at the
+    // value it had when this song entered NP — no tick collector, no snapshot writes.
+    val bgHaloPhase = remember(song.id) { player.haloPhase }
 
     val bgBase = Color(tokens.backgroundArgb)
     val strictInk = strictIconInk(isDark)
@@ -981,11 +955,13 @@ fun NowPlayingBackdropLayer(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (transitionProgress >= 0.999f) {
+                if (entrySettled) {
                     Modifier
                 } else {
                     Modifier.graphicsLayer {
-                        val p = transitionProgress.coerceIn(0f, 1f)
+                        // Phase 5: progress read in draw/record phase only — spring writes
+                        // move the sheet without recomposing this layer.
+                        val p = transitionProgressProvider().coerceIn(0f, 1f)
                         translationY = (1f - p) * size.height
                         shape = RoundedCornerShape((28f * (1f - p)).dp)
                         clip = true
@@ -1307,7 +1283,7 @@ fun NowPlayingGlassOverlay(
     player: AudioPlaybackController,
     reduceMotion: Boolean,
     tokens: AppColorTokens,
-    transitionProgress: Float,
+    transitionProgressProvider: () -> Float,
     onCollapse: () -> Unit,
     onToggleFavorite: () -> Unit,
     ambientClock: AmbientClock,
@@ -1351,9 +1327,38 @@ fun NowPlayingGlassOverlay(
             capsuleSpeed > 0.004f &&
             isPlaying &&
             !reduceMotion &&
-            isForeground &&
-            transitionProgress > 0.001f,
+            isForeground,
     )
+    // (Overlay presence itself is gated on progress > 0.001 in MainActivity composition —
+    // no composition read of the raw progress value here.)
+
+    // Phase 5 entry handling, collected off-composition from the spring value:
+    // (1) capsule gradient freezes during the sheet transition and resumes with the frozen
+    //     duration subtracted, so its angle continues with no jump;
+    // (2) edge booleans for the settle/quarter gates (each flips once per transition),
+    //     replacing composition reads of the raw progress value.
+    val capsuleFreeze = remember { CapsuleFreezeState() }
+    val currentTransition by rememberUpdatedState(transitionProgressProvider)
+    var entrySettled by remember { mutableStateOf(false) }
+    var clearButtonsPastQuarter by remember { mutableStateOf(false) }
+    LaunchedEffect(ambientClock, capsuleFreeze) {
+        var wasTransitioning = false
+        var freezeStartRawNs = 0L
+        snapshotFlow { currentTransition() }.collect { p ->
+            entrySettled = p >= 0.999f
+            clearButtonsPastQuarter = p > 0.25f
+            val transitioning = p > 0.001f && p < 0.999f
+            val nowTick = ambientClock.tickNanos
+            if (transitioning && !wasTransitioning) {
+                freezeStartRawNs = nowTick
+                capsuleFreeze.frozenEffectiveTickNs = nowTick - capsuleFreeze.accumulatedFrozenNs
+            } else if (!transitioning && wasTransitioning) {
+                capsuleFreeze.accumulatedFrozenNs += (nowTick - freezeStartRawNs).coerceAtLeast(0L)
+            }
+            capsuleFreeze.transitioning = transitioning
+            wasTransitioning = transitioning
+        }
+    }
 
     val coverSrc = remember(song.id, resolvedCoverIndex, songCoverOverrides) {
         CoverLoader.resolvedCoverSource(song, songCoverOverrides).let { src ->
@@ -1452,7 +1457,7 @@ fun NowPlayingGlassOverlay(
 
     // Liquidum `_BarMotion` emerge spring for the 3 CLEAR glass buttons (top-left Exit, bottom-left Lyrics, bottom-right Music Settings)
     val clearButtonsScale by animateFloatAsState(
-        targetValue = if (transitionProgress > 0.25f) 1f else 0.2f,
+        targetValue = if (clearButtonsPastQuarter) 1f else 0.2f,
         animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.7f, stiffness = 400f),
         label = "npClearScale",
     )
@@ -1509,11 +1514,13 @@ fun NowPlayingGlassOverlay(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (transitionProgress >= 0.999f) {
+                if (entrySettled) {
                     Modifier
                 } else {
                     Modifier.graphicsLayer {
-                        val p = transitionProgress.coerceIn(0f, 1f)
+                        // Phase 5: progress read in draw/record phase only — spring writes
+                        // move the sheet without recomposing this layer.
+                        val p = transitionProgressProvider().coerceIn(0f, 1f)
                         translationY = (1f - p) * size.height
                         shape = RoundedCornerShape((28f * (1f - p)).dp)
                         clip = true
@@ -1531,7 +1538,7 @@ fun NowPlayingGlassOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 4.dp),
         ) {
-            if (transitionProgress > 0.25f) {
+            if (clearButtonsPastQuarter) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -1722,7 +1729,14 @@ fun NowPlayingGlassOverlay(
                     ),
                     colorStopsProvider = if (capsuleSpeed > 0.004f) {
                         {
-                            val m = (baseMidStop + sin(ambientGradientPhaseRadUntraced(ambientClock, capsuleSpeed)) * 0.14f)
+                            // Phase 5: untraced effective-tick read (the angle provider owns
+                            // the one traced read); frozen effective tick during transition.
+                            val effTick = if (capsuleFreeze.transitioning) {
+                                capsuleFreeze.frozenEffectiveTickNs
+                            } else {
+                                ambientClock.tickNanos - capsuleFreeze.accumulatedFrozenNs
+                            }
+                            val m = (baseMidStop + sin(ambientGradientPhaseRadAt(effTick, capsuleSpeed)) * 0.14f)
                                 .coerceIn(0.08f, 0.92f)
                             arrayOf(0f to baseCol, m to sheenColor, 1f to tailColor)
                         }
@@ -1740,7 +1754,16 @@ fun NowPlayingGlassOverlay(
                     maxBlurDp = 28f,
                     maxCellDp = 28f,
                     angleDegProvider = if (capsuleSpeed > 0.004f) {
-                        { ambientPingPongAngleDeg(ambientClock, "capsule", capsuleCfg.angleDeg, capsuleSpeed) }
+                        {
+                            // Phase 5: frozen during sheet transition (no tick read at all),
+                            // resumes with frozen duration subtracted — angle never jumps.
+                            val effTick = if (capsuleFreeze.transitioning) {
+                                capsuleFreeze.frozenEffectiveTickNs
+                            } else {
+                                ambientTickNanos(ambientClock, "capsule") - capsuleFreeze.accumulatedFrozenNs
+                            }
+                            pingPongAngleDegAt(effTick, capsuleCfg.angleDeg, capsuleSpeed)
+                        }
                     } else {
                         null
                     },
@@ -1988,7 +2011,7 @@ fun NowPlayingGlassOverlay(
         }
 
         // 3. Bottom Corner CLEAR Glass Buttons: Green circle (Lyrics) & Pink circle (Music Settings)
-        if (transitionProgress > 0.25f) {
+        if (clearButtonsPastQuarter) {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,

@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -13,57 +12,56 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.tracing.trace
 import kotlinx.coroutines.isActive
-import kotlin.math.roundToInt
 
 /**
- * Phase 3 — the ONE shared ambient clock for every continuous ambient animation.
+ * Phase 5 tick step: one ambient tick every 33.333333 ms of frame time (clean 30 Hz at
+ * 120 Hz = every 4th vsync; still 30 Hz if the display drops to 60 Hz, since slots are
+ * time-based, not frame-counted). The user-confirmed 40 Hz fallback is a one-line change
+ * to 25_000_000 — decided on the phone, never by auto logic.
+ */
+const val AMBIENT_STEP_NANOS: Long = 33_333_333L
+
+/**
+ * Phase 3/5 — the ONE shared ambient clock for every continuous ambient animation.
  *
  * Why: before this clock each ambient source owned its own `withFrameNanos` loop, all
  * waking at the display rate while playing (2026-12-21 Perfetto: full-screen Drawing
- * 110–118/s in Now Playing and 115/s in Library, buffer stuffing dominant). The loops
- * now collapse into a single deterministic loop here.
+ * 110-118/s in Now Playing and 115/s in Library, buffer stuffing dominant). The loops
+ * collapse into a single deterministic loop here.
  *
  * Contract:
  * - The loop runs ONLY while at least one consumer is registered (see
  *   [rememberAmbientConsumer]); at zero consumers it is fully cancelled (0 ticks/s,
  *   proved paused / in Recents where no surface registers).
- * - Emitted phase advances in vsync buckets: the divisor is
- *   `round(16.7 / measuredVsyncPeriodMs).coerceAtLeast(1)` — at 120 Hz (8.33 ms) the
- *   divisor is 2, i.e. a 60 Hz ambient tick. On skipped vsyncs nothing is written:
- *   no snapshot write, no layout, no draw. No `delay()` scheduling anywhere.
- * - [tickNanos] is a pure function of wall-clock frame time, so every consumer phase
- *   derived from it keeps identical speed/look and cannot jump on pause/resume or on
- *   a divisor change (a divisor change only shifts bucket boundaries by < 1 bucket).
- * - Consumers read [tickNanos] ONLY inside draw lambdas (Canvas / drawBehind /
- *   drawWithContent via [ambientTickNanos]); never in composition or layout. A paused
- *   or covered surface registers no consumer, reads nothing, and keeps drawing its
- *   last phase frozen.
- * - Springs/Animatables for touch, entry and press are NOT driven by this clock and
- *   are untouched.
+ * - Phase 5: stepping is a FIXED time-slot gate on frameTimeNanos — slot =
+ *   `(frameTime - origin) / AMBIENT_STEP_NANOS` on a fixed grid. The Phase 3 EMA/divisor
+ *   logic is GONE: it oscillated ~90/s (Phase 4) and then stuck at divisor 1 (~120/s)
+ *   because missed vsyncs polluted the measured period past the round(16.7/ema)=1
+ *   threshold in a self-sustaining basin. On non-emit frames NOTHING is written: no
+ *   snapshot write, no invalidation, no Drawing frame is produced. A missed slot emits
+ *   once on the next vsync and returns to grid. No `delay()` anywhere.
+ * - [tickNanos] is the slot's grid time (pure function of wall-clock frame time), so
+ *   every consumer phase derived from it keeps identical speed/look (angle = f(elapsed
+ *   time)) and cannot jump on pause/resume.
+ * - Consumers read [tickNanos] ONLY inside draw lambdas (Canvas / drawWithContent via
+ *   [ambientTickNanos]) or in tick-collector coroutines — never in composition/layout.
+ *   Touch/press/drag/seek interactions never pass through this clock (full-rate springs).
+ * - Springs/Animatables for touch, entry and press are NOT driven by this clock.
  *
- * Diagnostics (debug builds): [measuredVsyncPeriodMs], [activeDivisor],
- * [activeConsumers], [ticksPerSecond], plus trace sections `ambient.tick` (per emit)
- * and `ambient.src.<name>` (per source read in draw).
+ * Diagnostics (debug builds): [activeConsumers], [ticksPerSecond], plus trace sections
+ * `ambient.tick` (per emit) and `ambient.src.<name>` (per source read in draw).
  */
 class AmbientClock {
-    /** Last emitted bucket time (absolute frame nanos). Written ONLY when a bucket advances. */
+    /** Last emitted slot grid time (absolute frame nanos). Written ONLY when a slot advances. */
     var tickNanos by mutableLongStateOf(0L)
         private set
 
-    /** Monotonic emitted-bucket index corresponding to [tickNanos]. */
+    /** Monotonic emitted-slot index corresponding to [tickNanos]. */
     var tickIndex by mutableLongStateOf(0L)
         private set
 
     /** Registered consumer count; the runner loop exists only while this is > 0. */
     var activeConsumers by mutableIntStateOf(0)
-        private set
-
-    /** EMA of measured consecutive frame deltas, ms. 8.33 ms on this 120 Hz-only display. */
-    var measuredVsyncPeriodMs by mutableFloatStateOf(0f)
-        private set
-
-    /** Currently applied vsync divisor (60 Hz ambient at 120 Hz display => 2). */
-    var activeDivisor by mutableIntStateOf(1)
         private set
 
     /** Emitted ticks in the last completed 1 s window (diagnostics). */
@@ -75,14 +73,6 @@ class AmbientClock {
         private set
 
     internal val consumers = mutableSetOf<String>()
-
-    internal fun setMeasuredVsync(ms: Float) {
-        if (measuredVsyncPeriodMs != ms) measuredVsyncPeriodMs = ms
-    }
-
-    internal fun setDivisor(divisor: Int) {
-        if (activeDivisor != divisor) activeDivisor = divisor
-    }
 
     internal fun publishTick(tickNanosValue: Long, tickIndexValue: Long) {
         tickNanos = tickNanosValue
@@ -138,19 +128,16 @@ fun ambientTickNanos(clock: AmbientClock, source: String): Long {
 
 /**
  * The single deterministic frame loop behind [AmbientClock]. Runs while
- * `clock.activeConsumers > 0`; fully cancelled at zero. [divisorOverrideProvider]
- * is a DEBUG-ONLY override (1/2/4; anything else = auto), never user-facing.
- * [onTicked] fires once per emitted bucket with the bucket duration in ms (the
- * player position sampler rides the same tick instead of its own 120 Hz loop).
+ * `clock.activeConsumers > 0`; fully cancelled at zero. Fixed [AMBIENT_STEP_NANOS] slot
+ * gate (40 Hz fallback = one-line constant change). [onTicked] fires once per emitted
+ * slot with the step duration in ms (the player position sampler rides the same tick).
  */
 @Composable
 fun AmbientClockRunner(
     clock: AmbientClock,
-    divisorOverrideProvider: () -> Int = { 0 },
     debugLogging: Boolean = false,
     onTicked: ((dtMs: Long) -> Unit)? = null,
 ) {
-    val currentOverride by rememberUpdatedState(divisorOverrideProvider)
     val currentOnTicked by rememberUpdatedState(onTicked)
     LaunchedEffect(clock.activeConsumers) {
         if (clock.activeConsumers <= 0) {
@@ -159,60 +146,25 @@ fun AmbientClockRunner(
             return@LaunchedEffect
         }
         clock.setRunning(true)
-        var emaVsyncMs = 8.33f
-        var samples = 0
-        var prevFrameNs = 0L
-        var prevBucket = -1L
+        var originNs = 0L
+        var prevSlot = -1L
         var emitCount = 0
         var windowStartNs = 0L
-        var lastDivisor = -1
         try {
             while (isActive) {
                 withFrameNanos { frameNs ->
-                    if (windowStartNs == 0L) windowStartNs = frameNs
-                    if (prevFrameNs != 0L) {
-                        val deltaMs = (frameNs - prevFrameNs) / 1_000_000f
-                        if (deltaMs in 1f..40f) {
-                            // Phase 4 tick-rate fix: normalize missed vsyncs before the EMA.
-                            // A 16.7ms delta on this 120Hz display is TWO periods, not one slow
-                            // period; feeding raw deltas let load bursts push the EMA past
-                            // ~11.2ms, flipping the divisor to 1 (16.7/ema rounds to 1) and the
-                            // tick rate between 60/120Hz (~90/s measured 2026-12-21 19:23 instead
-                            // of clean 60/s). Dividing out the missed-frame multiple keeps the
-                            // measured period at the true 8.33ms and the divisor stable at 2.
-                            val multiples = (deltaMs / emaVsyncMs).roundToInt().coerceAtLeast(1)
-                            val periodMs = deltaMs / multiples
-                            emaVsyncMs = if (samples == 0) periodMs else emaVsyncMs * 0.9f + periodMs * 0.1f
-                            samples++
-                        }
+                    if (originNs == 0L) {
+                        originNs = frameNs
+                        windowStartNs = frameNs
                     }
-                    prevFrameNs = frameNs
-                    val vsyncNs = (emaVsyncMs * 1_000_000f).toLong().coerceAtLeast(1_000_000L)
-                    val overrideRaw = currentOverride()
-                    val override = if (overrideRaw == 1 || overrideRaw == 2 || overrideRaw == 4) overrideRaw else 0
-                    val divisor = if (override > 0) {
-                        override
-                    } else {
-                        (16.7f / emaVsyncMs).roundToInt().coerceAtLeast(1)
-                    }
-                    clock.setMeasuredVsync(emaVsyncMs)
-                    clock.setDivisor(divisor)
-                    if (debugLogging && divisor != lastDivisor) {
-                        lastDivisor = divisor
-                        Log.d(
-                            TAG,
-                            "divisor=$divisor measuredVsyncMs=$emaVsyncMs consumers=${clock.activeConsumers}",
-                        )
-                    }
-                    val bucketNs = divisor.toLong() * vsyncNs
-                    val bucket = frameNs / bucketNs
-                    if (bucket != prevBucket) {
-                        prevBucket = bucket
-                        clock.publishTick(bucket * bucketNs, bucket)
+                    val slot = (frameNs - originNs) / AMBIENT_STEP_NANOS
+                    if (slot != prevSlot) {
+                        prevSlot = slot
+                        clock.publishTick(originNs + slot * AMBIENT_STEP_NANOS, slot)
                         trace("ambient.tick") {}
                         emitCount++
                         val tickCallback = currentOnTicked
-                        tickCallback?.invoke(bucketNs / 1_000_000L)
+                        tickCallback?.invoke(AMBIENT_STEP_NANOS / 1_000_000L)
                         if (frameNs - windowStartNs >= 1_000_000_000L) {
                             clock.setTicksPerSecond(emitCount)
                             emitCount = 0
@@ -220,8 +172,8 @@ fun AmbientClockRunner(
                             if (debugLogging) {
                                 Log.d(
                                     TAG,
-                                    "measuredVsyncMs=$emaVsyncMs divisor=$divisor " +
-                                        "consumers=${clock.activeConsumers} ticks/s=${clock.ticksPerSecond}",
+                                    "stepNs=$AMBIENT_STEP_NANOS consumers=${clock.activeConsumers} " +
+                                        "ticks/s=${clock.ticksPerSecond}",
                                 )
                             }
                         }

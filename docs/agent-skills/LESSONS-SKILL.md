@@ -226,3 +226,24 @@ phases are never rolled back.
   ambient.src.capsule <= 60/s, backdrop.invalidateAll 0/s steady playing,
   lens.button.draw ~0/s steady, paused-entry first capture within one frame. Phone
   verdict pending at time of writing.
+
+## 2026-12-21 — EMA divisor logic oscillated ~90/s then stuck at 120/s; fixed slot gate is deterministic
+- Evidence (Perfetto 2026-12-21 22:24, build `e1e2ab1`, user phone-verified): steady NP
+  playing ambient.tick / ambient.src.capsule / Drawing ~118-120/s instead of clean 60 Hz —
+  the Phase 4 missed-vsync normalization still left the divisor effectively 1: the EMA
+  decision `round(16.7/ema)` has a self-sustaining basin at divisor 1 (once ema > ~11.13 ms,
+  a 16.7 ms delta rounds to ONE missed period, feeding 16.7 ms back into the EMA). Any
+  measured-period feedback loop whose output feeds its own measurement will find such a
+  basin under load. Same trace: NP entry still jumped (43-49 Drawing frames/500 ms, entry
+  Drawing avg 8-9.9 ms, 11-13 forced captures/500 ms, recompose every transition frame)
+  because the spring value was read in composition across coordinator, chrome and both NP
+  layers. Paused-entry black glass stayed fixed (Phase 4 win, kept).
+- Rule (Phase 5): never derive a tick divisor from a measured-period EMA. Use a fixed
+  time-slot grid on frameTimeNanos (33_333_333 ns = clean 30 Hz at 120 Hz, still 30 Hz at
+  60 Hz display; 40 Hz fallback is a one-line constant change, user-decided only). Entry
+  progress belongs in draw-phase providers + collected edge booleans, never composition
+  reads. Freeze animated gradients during sheet transitions and resume on effective time
+  (real tick minus accumulated frozen duration) so the angle cannot jump.
+- Guard: next trace must show ambient.tick 29-31/s clean, Drawing ~30/s steady, entry
+  frames/500ms up toward 55-60 with captures <= 4-5/500ms and first capture on frame one.
+  Phone verdict (30 vs 40 Hz stepping) pending at time of writing.
