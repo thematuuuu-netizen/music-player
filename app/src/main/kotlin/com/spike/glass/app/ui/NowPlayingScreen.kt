@@ -1008,13 +1008,25 @@ fun NowPlayingBackdropLayer(
     val subtextInk = strictInk.copy(alpha = 0.72f)
     val accent = Color(tokens.accentArgb)
 
+    // Phase 2: entry animates with clip (expanding rounded shape) + translationY only.
+    // The previous layer-alpha fade made every LiquidGlassLens backdrop-capture pass
+    // allocate a full-screen saveLayer (26/frame during entry); at steady state the
+    // layer is omitted entirely.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                translationY = if (transitionProgress >= 0.999f) 0f else (1f - transitionProgress.coerceIn(0f, 1f)) * size.height
-                alpha = if (transitionProgress >= 0.999f) 1f else transitionProgress.coerceIn(0f, 1f)
-            }
+            .then(
+                if (transitionProgress >= 0.999f) {
+                    Modifier
+                } else {
+                    Modifier.graphicsLayer {
+                        val p = transitionProgress.coerceIn(0f, 1f)
+                        translationY = (1f - p) * size.height
+                        shape = RoundedCornerShape((28f * (1f - p)).dp)
+                        clip = true
+                    }
+                }
+            )
             .background(bgBase),
     ) {
         if (isCoverReady) {
@@ -1495,11 +1507,6 @@ fun NowPlayingGlassOverlay(
         animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.7f, stiffness = 400f),
         label = "npClearScale",
     )
-    val clearButtonsAlpha by animateFloatAsState(
-        targetValue = if (transitionProgress > 0.25f) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.91f, stiffness = 182f),
-        label = "npClearAlpha",
-    )
 
     // Liquidum `GlassPressPhysics` on the Now Playing REGULAR capsule
     val capsulePress = remember { GlassPressPhysics(360.0, 210.0) }
@@ -1552,10 +1559,18 @@ fun NowPlayingGlassOverlay(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                translationY = if (transitionProgress >= 0.999f) 0f else (1f - transitionProgress.coerceIn(0f, 1f)) * size.height
-                alpha = if (transitionProgress >= 0.999f) 1f else transitionProgress.coerceIn(0f, 1f)
-            }
+            .then(
+                if (transitionProgress >= 0.999f) {
+                    Modifier
+                } else {
+                    Modifier.graphicsLayer {
+                        val p = transitionProgress.coerceIn(0f, 1f)
+                        translationY = (1f - p) * size.height
+                        shape = RoundedCornerShape((28f * (1f - p)).dp)
+                        clip = true
+                    }
+                }
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(vertical = 8.dp),
@@ -1567,13 +1582,13 @@ fun NowPlayingGlassOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 4.dp),
         ) {
+            if (transitionProgress > 0.25f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .graphicsLayer {
                         scaleX = clearButtonsScale
                         scaleY = clearButtonsScale
-                        alpha = clearButtonsAlpha.coerceIn(0f, 1f)
                     },
             ) {
                 LiquidumGlassButton(
@@ -1586,6 +1601,7 @@ fun NowPlayingGlassOverlay(
                     tintOverride = strictInk,
                     onClick = onCollapse,
                 )
+            }
             }
 
             Column(
@@ -2012,6 +2028,7 @@ fun NowPlayingGlassOverlay(
         }
 
         // 3. Bottom Corner CLEAR Glass Buttons: Green circle (Lyrics) & Pink circle (Music Settings)
+        if (transitionProgress > 0.25f) {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -2021,7 +2038,6 @@ fun NowPlayingGlassOverlay(
                 .graphicsLayer {
                     scaleX = clearButtonsScale
                     scaleY = clearButtonsScale
-                    alpha = clearButtonsAlpha.coerceIn(0f, 1f)
                 },
         ) {
             LiquidumGlassButton(
@@ -2044,6 +2060,7 @@ fun NowPlayingGlassOverlay(
                 tintOverride = strictInk,
                 onClick = { onOpenSheet(NowPlayingSheet.AUDIO_SETTINGS) },
             )
+        }
         }
     }
 }

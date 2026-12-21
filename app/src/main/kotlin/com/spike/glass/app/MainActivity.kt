@@ -39,7 +39,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -666,13 +665,13 @@ private fun BackdropCoordinatorAndContent(
                 .background(Color(tokens.backgroundArgb)),
         ) {
             if (npProgress < 0.99f) {
+                // Phase 2: no layer alpha on this full-size outgoing container (it made
+                // every LiquidGlassLens capture pass during NP entry allocate a
+                // full-screen saveLayer). The dim is now a flat scrim rect whose alpha
+                // lives in the colour; NP entry itself is clip + translationY only.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            val p = npProgress.coerceIn(0f, 1f)
-                            alpha = if (p <= 0.002f) 1f else (1f - p * 0.45f).coerceIn(0f, 1f)
-                        }
                         .nestedScroll(state.dockCompactState.nestedScrollConnection)
                         .nestedScroll(state.backdropState.scrollInvalidator),
                 ) {
@@ -796,6 +795,13 @@ private fun BackdropCoordinatorAndContent(
                         },
                         onOpenSongMore = { state.actionSheetSong = it },
                     )
+                    if (npProgress > 0.002f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = npProgress.coerceIn(0f, 1f) * 0.45f)),
+                        )
+                    }
                 }
             }
 
@@ -840,13 +846,10 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (npProgress < 0.99f) {
+            // Phase 2: same rule as the library container - dim via a flat scrim rect
+            // (colour alpha), never a full-size layer alpha.
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val p = npProgress.coerceIn(0f, 1f)
-                        alpha = if (p <= 0.002f) 1f else (1f - p * 0.65f).coerceIn(0f, 1f)
-                    },
+                modifier = Modifier.fillMaxSize(),
             ) {
                 TopRightPersistentChrome(
                     visible = !state.searchOpen,
@@ -908,6 +911,14 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                     onBottomInsetDpChanged = { state.bottomInsetDp = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
+
+                if (npProgress > 0.002f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = npProgress.coerceIn(0f, 1f) * 0.65f)),
+                    )
+                }
             }
         }
 
