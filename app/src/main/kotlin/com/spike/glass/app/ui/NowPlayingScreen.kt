@@ -866,14 +866,14 @@ fun NowPlayingBackdropLayer(
                         isDark = isDark,
                     )
                 }
-                val richTop = lerp(Color(richBgColors.first), bgBase, if (isDark) 0.06f else 0.08f)
-                val richMid = lerp(Color(richBgColors.second), bgBase, if (isDark) 0.10f else 0.12f)
+                val richTop = lerp(Color(richBgColors.first), bgBase, if (isDark) 0.04f else 0.05f)
+                val richMid = lerp(Color(richBgColors.second), bgBase, if (isDark) 0.07f else 0.09f)
                 val bottomFade = if (coverBgCfg != null) {
                     val softnessDelta = (coverBgCfg.softness - 0.74f) * 0.65f
-                    if (isDark) (0.28f + softnessDelta).coerceIn(0.05f, 0.90f)
-                    else (0.22f + softnessDelta).coerceIn(0.05f, 0.85f)
+                    if (isDark) (0.25f + softnessDelta).coerceIn(0.05f, 0.90f)
+                    else (0.18f + softnessDelta).coerceIn(0.05f, 0.85f)
                 } else {
-                    if (isDark) 0.28f else 0.22f
+                    if (isDark) 0.25f else 0.18f
                 }
                 val richBottom = lerp(Color(richBgColors.third), bgBase, bottomFade)
 

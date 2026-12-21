@@ -74,15 +74,15 @@ object PaletteColorMath {
         val hueDegrees: Float,
     )
 
-    private const val OKLCH_ACHROMATIC_CHROMA = 0.035f
+    private const val OKLCH_ACHROMATIC_CHROMA = 0.030f
     // OKLCH blue band (~HSL 190..260) and perceptual blue center for anti-blue-bias rule.
     private const val OKLCH_BLUE_BAND_MIN = 215f
     private const val OKLCH_BLUE_BAND_MAX = 280f
     private const val OKLCH_BLUE_CENTER = 250f
-    // OKLCH low-chroma skin/beige zone (high-chroma orange/coral/gold are NOT penalized).
-    private const val OKLCH_SKIN_MIN = 35f
-    private const val OKLCH_SKIN_MAX = 72f
-    private const val OKLCH_SKIN_LOW_CHROMA_MAX = 0.115f
+    // OKLCH low-to-mid-chroma skin/hair/beige zone (high-chroma orange/coral/gold are NOT penalized).
+    private const val OKLCH_SKIN_MIN = 32f
+    private const val OKLCH_SKIN_MAX = 82f
+    private const val OKLCH_SKIN_LOW_CHROMA_MAX = 0.135f
     // OKLCH muddy olive/brown zone (~HSL 52..102).
     private const val OKLCH_MUDDY_MIN = 82f
     private const val OKLCH_MUDDY_MAX = 128f
@@ -144,6 +144,24 @@ object PaletteColorMath {
 
     private fun lerpHueDegrees(from: Float, to: Float, t: Float): Float =
         normalizedHue(from.toDouble() + signedHueDelta(from, to).toDouble() * t.toDouble())
+
+    private fun smoothstep(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+
+    /** Keeps black ink readable (~5.8:1+) on darker moody light-mode cover backgrounds. */
+    private fun ensureLightBgContrast(lightness: Float, chroma: Float, hueDegrees: Float): Float {
+        var l = lightness.coerceIn(0f, 1f)
+        var guard = 0
+        while (relativeLuminance(oklchToRgbGamutMapped(l, chroma, hueDegrees)) < 0.24f &&
+            l < 0.85f && guard < 16
+        ) {
+            l += 0.015f
+            guard++
+        }
+        return l
+    }
 
     private fun linearToSrgbUnit(value: Double): Double {
         val c = value.coerceIn(0.0, 1.0)
@@ -258,10 +276,16 @@ object PaletteColorMath {
             }
         }
 
+        val totalChromaticWeight = chromatic.fold(0f) { acc, item -> acc + item.weight }
+        val nonSkinWeight = chromatic.fold(0f) { acc, item ->
+            acc + if (!isSkinLike(item.oklch)) item.weight else 0f
+        }
+        val hasMeaningfulNonSkin = nonSkinWeight >= totalChromaticWeight * 0.22f
+
         fun bgScore(item: WeightedOklchFamily): Float {
-            val c = item.oklch.chroma.coerceAtLeast(0f).toDouble()
-            var s = item.weight * (0.04f + Math.pow(c, 1.15).toFloat())
-            if (isSkinLike(item.oklch)) s *= 0.55f
+            val c = item.oklch.chroma.coerceAtLeast(0f)
+            var s = item.weight * (0.070f + c * 0.65f)
+            if (isSkinLike(item.oklch) && hasMeaningfulNonSkin) s *= 0.38f
             val isMuddyLowC = item.oklch.hueDegrees in OKLCH_MUDDY_MIN..OKLCH_MUDDY_MAX &&
                 item.oklch.chroma < 0.10f
             if (isMuddyLowC) s *= 0.60f
@@ -270,10 +294,21 @@ object PaletteColorMath {
 
         val ranked = chromatic.sortedByDescending { bgScore(it) }
         val primary = ranked[0]
-        val secondary = ranked.drop(1).firstOrNull {
-            hueDistanceDegrees(it.oklch.hueDegrees, primary.oklch.hueDegrees) >= 12f
-        }
         val primaryHue = primary.oklch.hueDegrees
+        val secondary = ranked.drop(1).firstOrNull {
+            hueDistanceDegrees(it.oklch.hueDegrees, primaryHue) >= 12f &&
+                (!hasMeaningfulNonSkin || !isSkinLike(it.oklch))
+        }
+        // Preserve compact warm lamp/wood accents on dark blue covers without leaking skin on bright photos.
+        val warmDarkAccent = if (isBlueHue(primaryHue) && meanL < 0.44f) {
+            ranked.drop(1).firstOrNull {
+                isWarmHue(it.oklch.hueDegrees) &&
+                    it.oklch.chroma >= 0.065f &&
+                    it.weight >= primary.weight * 0.06f
+            }
+        } else {
+            null
+        }
         val isWarm = primaryHue in 10f..85f
         val midHue = if (secondary != null) {
             val delta = signedHueDelta(primaryHue, secondary.oklch.hueDegrees)
@@ -286,7 +321,9 @@ object PaletteColorMath {
                 distanceToBand(minus, OKLCH_MUDDY_MIN, OKLCH_MUDDY_MAX)
             ) plus else minus
         }
-        val bottomHue = if (secondary != null) {
+        val bottomHue = if (warmDarkAccent != null) {
+            warmDarkAccent.oklch.hueDegrees
+        } else if (secondary != null) {
             lerpHueDegrees(primaryHue, midHue, 0.35f)
         } else {
             val shift = if (isWarm) -10.0 else -14.0
@@ -294,27 +331,35 @@ object PaletteColorMath {
         }
 
         val coverBrightT = ((meanL - 0.25f) / 0.50f).coerceIn(0f, 1f)
-        val chromaT = ((primary.oklch.chroma - OKLCH_ACHROMATIC_CHROMA) / 0.16f).coerceIn(0f, 1f)
+        val chromaT = smoothstep((primary.oklch.chroma - OKLCH_ACHROMATIC_CHROMA) / 0.15f)
 
         return if (isDark) {
-            val topL = lerpFloat(0.34f, 0.44f, coverBrightT)
-            val midL = lerpFloat(0.28f, 0.37f, coverBrightT)
-            val botL = lerpFloat(0.20f, 0.28f, coverBrightT)
-            val topC = lerpFloat(0.120f, 0.175f, chromaT)
-            val midC = lerpFloat(0.105f, 0.155f, chromaT)
-            val botC = lerpFloat(0.080f, 0.120f, chromaT)
+            val topL = lerpFloat(0.28f, 0.43f, coverBrightT)
+            val midL = lerpFloat(0.23f, 0.36f, coverBrightT)
+            val botL = lerpFloat(0.17f, 0.28f, coverBrightT)
+            val topC = lerpFloat(0.068f, 0.182f, chromaT)
+            val midC = lerpFloat(0.062f, 0.163f, chromaT)
+            val botC = if (warmDarkAccent != null) {
+                warmDarkAccent.oklch.chroma.coerceIn(0.052f, 0.075f)
+            } else {
+                lerpFloat(0.052f, 0.126f, chromaT)
+            }
             Triple(
                 oklchToArgbGamutMapped(topL, topC, primaryHue),
                 oklchToArgbGamutMapped(midL, midC, midHue),
                 oklchToArgbGamutMapped(botL, botC, bottomHue),
             )
         } else {
-            val topL = lerpFloat(0.68f, 0.75f, coverBrightT)
-            val midL = lerpFloat(0.72f, 0.79f, coverBrightT)
-            val botL = lerpFloat(0.78f, 0.84f, coverBrightT)
-            val topC = lerpFloat(0.125f, 0.165f, chromaT)
-            val midC = lerpFloat(0.115f, 0.150f, chromaT)
-            val botC = lerpFloat(0.095f, 0.125f, chromaT)
+            val topC = lerpFloat(0.068f, 0.172f, chromaT)
+            val midC = lerpFloat(0.062f, 0.158f, chromaT)
+            val botC = if (warmDarkAccent != null) {
+                warmDarkAccent.oklch.chroma.coerceIn(0.055f, 0.078f)
+            } else {
+                lerpFloat(0.052f, 0.130f, chromaT)
+            }
+            val topL = ensureLightBgContrast(lerpFloat(0.58f, 0.74f, coverBrightT), topC, primaryHue)
+            val midL = ensureLightBgContrast(lerpFloat(0.62f, 0.78f, coverBrightT), midC, midHue)
+            val botL = ensureLightBgContrast(lerpFloat(0.66f, 0.83f, coverBrightT), botC, bottomHue)
             Triple(
                 oklchToArgbGamutMapped(topL, topC, primaryHue),
                 oklchToArgbGamutMapped(midL, midC, midHue),
@@ -341,7 +386,7 @@ object PaletteColorMath {
         backgroundDominantArgb: Long?,
         isDark: Boolean,
     ): HslComponents {
-        val chromatic = families
+        val rawChromatic = families
             .asSequence()
             .filter { it.weight.isFinite() && it.weight > 0f }
             .map { WeightedOklchFamily(argbToOklch(it.representativeArgb), it.weight) }
@@ -350,20 +395,29 @@ object PaletteColorMath {
                     it.oklch.lightness > 0.08f &&
                     it.oklch.lightness < 0.96f
             }
-            .sortedByDescending {
-                it.weight * (0.35f + (it.oklch.chroma / 0.16f).coerceIn(0f, 1.5f))
-            }
             .toList()
 
-        if (chromatic.isEmpty()) {
+        if (rawChromatic.isEmpty()) {
             return capsuleAchromaticFallbackHsl(isDark)
+        }
+
+        val totalChromaticWeight = rawChromatic.fold(0f) { acc, item -> acc + item.weight }
+        val nonSkinWeight = rawChromatic.fold(0f) { acc, item ->
+            acc + if (!isSkinLike(item.oklch)) item.weight else 0f
+        }
+        val hasMeaningfulNonSkin = nonSkinWeight >= totalChromaticWeight * 0.22f
+        val chromatic = rawChromatic.sortedByDescending {
+            val base = it.weight * (0.50f + (it.oklch.chroma / 0.16f).coerceIn(0f, 1.3f) * 0.75f)
+            if (isSkinLike(it.oklch) && hasMeaningfulNonSkin) base * 0.42f else base
         }
 
         val top = chromatic[0]
         var chosen = top
         if (isBlueHue(top.oklch.hueDegrees)) {
             val warmerAlt = chromatic.drop(1).firstOrNull {
-                it.weight >= top.weight * 0.55f && isFartherFromBlueOrWarmer(it.oklch, top.oklch)
+                !isSkinLike(it.oklch) &&
+                    it.weight >= top.weight * 0.55f &&
+                    isFartherFromBlueOrWarmer(it.oklch, top.oklch)
             }
             if (warmerAlt != null) {
                 chosen = warmerAlt
@@ -419,9 +473,9 @@ object PaletteColorMath {
 
         val chromaT = ((chosen.oklch.chroma - OKLCH_ACHROMATIC_CHROMA).coerceIn(0f, 0.22f) / 0.22f)
         var targetChroma = if (isDark) {
-            0.15f + chromaT * 0.10f
+            0.115f + chromaT * 0.155f
         } else {
-            0.14f + chromaT * 0.09f
+            0.105f + chromaT * 0.145f
         }
 
         // Adaptive muddy olive/brown avoidance: keep vivid greens/yellows, gently shift low-mid chroma mud.
@@ -566,7 +620,9 @@ object PaletteColorMath {
             hueDistanceDegrees(reference.hueDegrees, OKLCH_BLUE_CENTER) + 5f
 
     private fun isSkinLike(oklch: OklchComponents): Boolean =
-        oklch.hueDegrees in OKLCH_SKIN_MIN..OKLCH_SKIN_MAX && oklch.chroma < OKLCH_SKIN_LOW_CHROMA_MAX
+        oklch.hueDegrees in OKLCH_SKIN_MIN..OKLCH_SKIN_MAX &&
+            oklch.chroma < OKLCH_SKIN_LOW_CHROMA_MAX &&
+            oklch.lightness in 0.28f..0.86f
 
     private fun distanceToBand(hue: Float, minH: Float, maxH: Float): Float {
         val h = normalizedHue(hue.toDouble())

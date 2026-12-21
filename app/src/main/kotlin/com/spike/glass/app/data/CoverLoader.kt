@@ -387,20 +387,53 @@ object CoverLoader {
         val h = bmp.height
         val stepX = max(1, w / 24)
         val stepY = max(1, h / 24)
+        val invHalfW = 2f / max(1, w).toFloat()
+        val invHalfH = 2f / max(1, h).toFloat()
         var y = 0
         while (y < h) {
+            val ny = (y + stepY * 0.5f) * invHalfH - 1f
+            val ny2 = ny * ny
+            val absNy = if (ny < 0f) -ny else ny
             var x = 0
             while (x < w) {
                 val p = bmp.getPixel(x, y)
-                val argb = 0xFF000000L or (p.toLong() and 0xFFFFFFL)
-                val oklch = PaletteColorMath.argbToOklch(argb)
-                if (oklch.lightness in 0.14f..0.92f && oklch.chroma >= 0.04f) {
-                    val bin = (oklch.hueDegrees / 15f).toInt().coerceIn(0, binCount - 1)
-                    val pxWeight = oklch.chroma
-                    binWeight[bin] += pxWeight
-                    binR[bin] += ((p shr 16) and 0xFF) * pxWeight.toDouble()
-                    binG[bin] += ((p shr 8) and 0xFF) * pxWeight.toDouble()
-                    binB[bin] += (p and 0xFF) * pxWeight.toDouble()
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val maxC = if (r >= g) (if (r >= b) r else b) else (if (g >= b) g else b)
+                val minC = if (r <= g) (if (r <= b) r else b) else (if (g <= b) g else b)
+                val isTypographyExtreme = maxC < 26 || (minC > 228 && (maxC - minC) < 18)
+                if (!isTypographyExtreme) {
+                    val argb = 0xFF000000L or (p.toLong() and 0xFFFFFFL)
+                    val oklch = PaletteColorMath.argbToOklch(argb)
+                    val hue = oklch.hueDegrees
+                    val isCool = hue in 180f..305f
+                    val minChroma = if (isCool) 0.02f else 0.035f
+                    if (oklch.lightness in 0.16f..0.88f && oklch.chroma >= minChroma) {
+                        val nx = (x + stepX * 0.5f) * invHalfW - 1f
+                        val absNx = if (nx < 0f) -nx else nx
+                        val r2 = nx * nx + ny2
+                        val inCenterBox = absNx <= 0.45f && absNy <= 0.50f
+                        val spatialWeight = when {
+                            inCenterBox -> 0.30f
+                            r2 >= 0.90f -> 1.80f
+                            r2 >= 0.55f -> 1.45f
+                            else -> 0.85f
+                        }
+                        val isVividWarm = (hue <= 68f || hue >= 325f) && oklch.chroma >= 0.09f
+                        val chromaWeight = when {
+                            isVividWarm -> oklch.chroma * 1.25f
+                            isCool -> oklch.chroma * 1.15f + 0.015f
+                            else -> oklch.chroma
+                        }
+                        val bin = (hue / 15f).toInt().coerceIn(0, binCount - 1)
+                        val pxWeight = chromaWeight * spatialWeight
+                        val pxWeightD = pxWeight.toDouble()
+                        binWeight[bin] += pxWeight
+                        binR[bin] += r * pxWeightD
+                        binG[bin] += g * pxWeightD
+                        binB[bin] += b * pxWeightD
+                    }
                 }
                 x += stepX
             }
