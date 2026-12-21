@@ -1349,7 +1349,7 @@ fun NowPlayingGlassOverlay(
         Color.hsl(
             hue = PaletteColorMath.wrapHueDegrees((baseHsl.hueDegrees + hueOffset).toDouble()),
 
-++ b/app/src/main/kotlin/com/spike/glass/app/MainActivity.kt            saturation = (baseHsl.saturation * satGain).coerceIn(0f, 1f),
+            saturation = (baseHsl.saturation * satGain).coerceIn(0f, 1f),
             lightness = baseHsl.lightness.coerceIn(0f, 1f),
             alpha = 1f,
         )

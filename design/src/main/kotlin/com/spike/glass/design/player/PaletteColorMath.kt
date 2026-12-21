@@ -424,7 +424,6 @@ object PaletteColorMath {
         }
     }
 
-++ b/app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt
     /**
      * OKLCH-based harmony v2 for the inner Now Playing capsule.
      * - Population-weighted hue families (never single-pixel max-HSL or average RGB).

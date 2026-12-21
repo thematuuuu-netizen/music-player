@@ -4327,7 +4327,6 @@ fun DrawerAndSettingsPanel(
                                     if (config.saturation < 0.05f) gradAccent else it
                                 }
 
-++ b/app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
