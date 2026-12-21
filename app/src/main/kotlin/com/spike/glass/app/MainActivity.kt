@@ -158,6 +158,11 @@ private class MusicPlayerAppState(
             nowPlayingOpenState = value
             if (value && !was) {
                 npTransitioning = true
+                // Phase 7: point NP lenses at the prepared resting-coordinate background
+                // BEFORE they compose (they are created fresh at p>0.001, off-screen —
+                // capturing the live backdrop then yields empty/transparent frames).
+                npPreparedSong = player.currentSong
+                backdropState.entryLensSource = preparedBackdropView
                 backdropState.invalidateAllGlassViews()
                 backdropState.beginLensFreeze()
             }
@@ -168,6 +173,16 @@ private class MusicPlayerAppState(
      *  library-root draw skip + touch block and the persistent-chrome hide. Exit from a
      *  settled NP never sets it, so exit behaves exactly as before. */
     var npTransitioning by mutableStateOf(false)
+
+    /** Phase 7: song whose static NP background the offscreen prepared-source view currently
+     *  hosts (set in the nowPlayingOpen setter, cleared at settle). Null outside entries. */
+    var npPreparedSong by mutableStateOf<Song?>(null)
+
+    /** Phase 7 offscreen ComposeView (child of the root frame, translated one screen below
+     *  the window) hosting [npPreparedSong]'s background in resting sheet coordinates;
+     *  NP lenses use it as their QWEA0 backdropSource during the entry freeze. Wired in
+     *  onCreate right after state creation, before any tap can fire. */
+    var preparedBackdropView: View? = null
     var nowPlayingShowLyrics by mutableStateOf(false)
     var nowPlayingSheet by mutableStateOf(NowPlayingSheet.NONE)
 
@@ -309,6 +324,15 @@ class MainActivity : ComponentActivity() {
         val backdropContentView = ComposeView(this).apply { id = View.generateViewId() }
         val glassOverlayView = ComposeView(this).apply { id = View.generateViewId() }
         val modalOverlayView = ComposeView(this).apply { id = View.generateViewId() }
+        // Phase 7: offscreen prepared-background source for NP entry lenses. Full-window
+        // layout (lens capture math needs a full-size source) translated exactly one
+        // screen below the window so it never rasterizes visibly; its content is the
+        // static NP background in resting coordinates, composed only while an entry is
+        // prepared (npPreparedSong != null). One static record per entry, zero per-frame.
+        val npPreparedBackdropView = ComposeView(this).apply {
+            id = View.generateViewId()
+            translationY = resources.displayMetrics.heightPixels.toFloat()
+        }
 
         // Strictly ordered 3-layer sibling hierarchy:
         // Child 0: backdropContentView (opaque library/search/NowPlaying backdrop; 0 glass views)
@@ -324,6 +348,10 @@ class MainActivity : ComponentActivity() {
         )
         rootFrame.addView(
             modalOverlayView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        rootFrame.addView(
+            npPreparedBackdropView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
@@ -380,6 +408,7 @@ class MainActivity : ComponentActivity() {
             onSystemBarsChanged = { dark -> applySystemBarsTheme(dark) }
         }
         appState = state
+        state.preparedBackdropView = npPreparedBackdropView
         if (intent?.action == PlaybackSessionService.ACTION_OPEN_NOW_PLAYING) {
             state.nowPlayingOpen = true
         }
@@ -475,6 +504,31 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+
+        // Phase 7 prepared lens source: the SAME NowPlayingBackdropLayer the live sheet
+        // draws, with progress pinned at 1 (resting coordinates, no graphicsLayer), so
+        // pixels captured from it during entry are identical to the settled live backdrop.
+        npPreparedBackdropView.setContent {
+            ProvideAppLocals(state) {
+                val preparedSong = state.npPreparedSong
+                if (preparedSong != null) {
+                    NowPlayingBackdropLayer(
+                        song = preparedSong,
+                        resolvedCoverIndex = CoverLoader.resolvedCoverIndex(
+                            preparedSong,
+                            state.settings.songCoverOverrides,
+                        ),
+                        showLyrics = state.nowPlayingShowLyrics,
+                        player = state.player,
+                        settings = state.settings,
+                        reduceMotion = state.reduceMotion,
+                        tokens = state.tokens,
+                        transitionProgressProvider = { 1f },
+                        ambientClock = state.ambientClock,
+                    )
+                }
+            }
+        }
 
         setContentView(rootFrame)
 
@@ -698,13 +752,28 @@ private fun BackdropCoordinatorAndContent(
         snapshotFlow { state.npAnimatable.value }.collect { p ->
             npLayerVisible = p > 0.001f
             npChromeBelow99 = p < 0.99f
-            // Phase 6: settle edges lift the tap-time lens freeze with one refresh and
-            // clear the transitioning flag (library/chrome restore). p<=0.001 lifts only
-            // when NP is closing (entry aborted mid-flight) — the !nowPlayingOpen guard
-            // keeps a cold start via notification (open=true before composition, initial
-            // p=0 emission) from lifting the freeze before the spring even moves.
-            if (state.npTransitioning && (p >= 0.999f || (p <= 0.001f && !state.nowPlayingOpen))) {
+            // Phase 6+7: settle edges lift the freeze and clear the transitioning flag
+            // (library/chrome restore). p<=0.001 lifts only when NP is closing (entry
+            // aborted mid-flight) — the !nowPlayingOpen guard keeps a cold start via
+            // notification (open=true before composition, initial p=0 emission) from
+            // lifting the freeze before the spring even moves.
+            // Phase 7 at entry settle: NO global recapture. Clearing entryLensSource makes
+            // NP lenses switch back to the live backdrop on their next update (config-key
+            // change -> apply + invalidate, only those ~7 lenses); the live backdrop at
+            // p=1 is pixel-identical to the prepared resting background (same composable,
+            // same coordinates), so there is no colour pop — and library lenses stay on
+            // their tap-time image unseen (dock covered, chrome removed; exit captures
+            // refresh them during exit). Aborted-entry lift (NP closing) refreshes all:
+            // the library is about to be fully visible again.
+            if (state.npTransitioning && p >= 0.999f) {
                 state.npTransitioning = false
+                state.backdropState.entryLensSource = null
+                state.npPreparedSong = null
+                state.backdropState.endLensFreeze(refresh = false)
+            } else if (state.npTransitioning && p <= 0.001f && !state.nowPlayingOpen) {
+                state.npTransitioning = false
+                state.backdropState.entryLensSource = null
+                state.npPreparedSong = null
                 state.backdropState.endLensFreeze(refresh = true)
             }
         }

@@ -53,6 +53,17 @@ class GlassBackdropState(
     var lensFreezeActive: Boolean = false
         private set
 
+    /**
+     * Phase 7: while non-null (entry transition), NP overlay lenses capture from this
+     * prepared source — an offscreen view holding the static NP background recorded in
+     * RESTING sheet coordinates — instead of the live backdropContentView. QWEA0 accepts
+     * any backdrop source view (LiquidGlassView.backdropSource; GlassLensRenderer draws
+     * it live via BackdropCapture with screen-offset math, cross-hierarchy safe).
+     * Set in the nowPlayingOpen setter before the lenses compose; cleared at settle.
+     * Plain field (main thread only), read by NP lens hosts in their AndroidView updates.
+     */
+    var entryLensSource: View? = null
+
     /** Phase 6 debug proof (dark-band correlation): debuggable-only invalidateAll timestamps. */
     var debugLogging: Boolean = false
     private var motionStartNs: Long = 0L

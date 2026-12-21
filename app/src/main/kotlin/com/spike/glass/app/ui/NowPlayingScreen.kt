@@ -1554,6 +1554,7 @@ fun NowPlayingGlassOverlay(
             ) {
                 LiquidumGlassButton(
                     pressLight = true,
+                    backdropSourceOverride = backdrop?.entryLensSource,
                     icon = AppIcons.ChevronDown,
                     contentDescription = "Exit Now Playing",
                     buttonWidth = 48.dp,
@@ -1690,7 +1691,7 @@ fun NowPlayingGlassOverlay(
                         reduceTransparency = reduceTransparency,
                         isForeground = backdrop?.isForeground ?: true,
                         isDynamic = backdrop?.isDynamicActive ?: false,
-                        backdropSource = backdrop?.backdropView,
+                        backdropSource = backdrop?.entryLensSource ?: backdrop?.backdropView,
                     )
                     if (glassView.appliedConfigKey != cfg) {
                         glassView.appliedConfigKey = cfg
@@ -1701,7 +1702,7 @@ fun NowPlayingGlassOverlay(
                             reduceTransparency = reduceTransparency,
                             isForeground = backdrop?.isForeground ?: true,
                             isDynamic = backdrop?.isDynamicActive ?: false,
-                            backdropSource = backdrop?.backdropView,
+                            backdropSource = backdrop?.entryLensSource ?: backdrop?.backdropView,
                         )
                         glassView.cornerRadius = 28f * pxPerDp
                         glassView.invalidate()
@@ -1851,6 +1852,7 @@ fun NowPlayingGlassOverlay(
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
                         LiquidumGlassButton(
                             pressLight = true,
+                            backdropSourceOverride = backdrop?.entryLensSource,
                             icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
                             contentDescription = if (isFavorite) "Unlike" else "Like",
                             buttonWidth = 48.dp,
@@ -1955,6 +1957,7 @@ fun NowPlayingGlassOverlay(
                     TransportStateDotSlot(active = player.shuffleEnabled, dotColor = strictInk) {
                         LiquidumGlassButton(
                             pressLight = true,
+                            backdropSourceOverride = backdrop?.entryLensSource,
                             icon = AppIcons.Shuffle,
                             contentDescription = if (player.shuffleEnabled) "Shuffle on" else "Shuffle off",
                             buttonWidth = 48.dp,
@@ -1998,6 +2001,7 @@ fun NowPlayingGlassOverlay(
                     ) {
                         LiquidumGlassButton(
                             pressLight = true,
+                            backdropSourceOverride = backdrop?.entryLensSource,
                             icon = AppIcons.Repeat,
                             contentDescription = when (player.repeatMode) {
                                 RepeatMode.OFF -> "Repeat off"
@@ -2030,6 +2034,7 @@ fun NowPlayingGlassOverlay(
         ) {
             LiquidumGlassButton(
                 pressLight = true,
+                backdropSourceOverride = backdrop?.entryLensSource,
                 icon = AppIcons.Lyrics,
                 contentDescription = if (showLyrics) "Hide lyrics" else "Show lyrics",
                 buttonWidth = 50.dp,
@@ -2040,6 +2045,7 @@ fun NowPlayingGlassOverlay(
             )
             LiquidumGlassButton(
                 pressLight = true,
+                backdropSourceOverride = backdrop?.entryLensSource,
                 icon = AppIcons.Settings,
                 contentDescription = "Music Settings",
                 buttonWidth = 50.dp,

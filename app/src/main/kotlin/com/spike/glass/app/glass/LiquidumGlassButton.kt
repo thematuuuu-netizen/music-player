@@ -2,6 +2,7 @@ package com.spike.glass.app.glass
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -80,6 +81,8 @@ fun LiquidumGlassButton(
     tintOverride: Color? = null,
     enabled: Boolean = true,
     pressLight: Boolean = false,
+    // Phase 7: NP-entry prepared background source (resting coordinates); null = live backdrop.
+    backdropSourceOverride: View? = null,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -265,13 +268,14 @@ fun LiquidumGlassButton(
                 },
                 update = { glassView ->
                     glassViewRef = glassView
+                    val resolvedBackdropSource = backdropSourceOverride ?: backdrop?.backdropView
                     val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = shortSidePx,
                         isDark = isDark,
                         reduceTransparency = reduceTransparency,
                         isForeground = backdrop?.isForeground ?: true,
                         isDynamic = backdrop?.isDynamicActive ?: false,
-                        backdropSource = backdrop?.backdropView,
+                        backdropSource = resolvedBackdropSource,
                     )
                     if (glassView.appliedConfigKey != cfg) {
                         glassView.appliedConfigKey = cfg
@@ -282,7 +286,7 @@ fun LiquidumGlassButton(
                             reduceTransparency = reduceTransparency,
                             isForeground = backdrop?.isForeground ?: true,
                             isDynamic = backdrop?.isDynamicActive ?: false,
-                            backdropSource = backdrop?.backdropView,
+                            backdropSource = resolvedBackdropSource,
                         )
                         glassView.invalidate()
                     }

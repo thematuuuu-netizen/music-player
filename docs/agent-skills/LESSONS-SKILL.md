@@ -286,3 +286,35 @@ phases are never rolled back.
   np.spring.to1 + settle refresh only, lens.button.draw ~0 during motion, entry frames/
   500 ms up toward 55-60 with Drawing avg <= 6.5-7.0 ms. Phone: band gone, no search leak,
   library blink-out at tap acceptable or vetoed.
+
+## 2026-12-22 — a freeze is only as good as its source: tap-time pre-capture froze empty lenses
+- Evidence (Perfetto 2026-12-22 00:14, build `b088abe`, user video every entry): Phase 6
+  entry perf improved (43-57 frames/500 ms, Drawing avg 6.2-8.7 ms, backdrop 4-5/window,
+  lens.button.draw 18/500 ms) but every entry showed the big capsule + buttons FULLY dark
+  grey/black during the whole rise, bottom circles black, white blank band at top, exit
+  button a small orange dot growing into a grey circle; at settle one refresh popped the
+  capsule to correct peach and shifted bottom buttons slightly.
+- Proven root cause (code order + geometry): NP lenses do not exist at the tap — the
+  overlay composes only at p>0.001 (fresh AndroidViews per entry). Their first draw happens
+  at screen rect = layout + (1-p)*H translation; the capsule (layout ~0.72H) at p~0.01 sits
+  at ~1.7H, entirely BELOW the full-screen capture source, so GlassLensRenderer's recording
+  samples outside the source = transparent -> dark, then the freeze replayed that empty
+  recording for the whole rise. The exit button (composes at p>0.25, top area) captured the
+  sheet-edge artwork at clearButtonsScale~0.2 (the designed Liquidum emerge spring) —
+  orange dot -> grey at settle refresh. Layout bounds are p-independent (fixed dp; sheet
+  motion is translationY only, scale=1), so the settle "shift" was the lens texture
+  (ring + refraction) re-recording at correct geometry — capture-rect, not layout.
+- Rule (Phase 7): a frozen lens must freeze the FINAL image. During entry NP lenses capture
+  from a prepared source: the same NowPlayingBackdropLayer recorded once in an offscreen
+  full-size view translated one screen down, progress pinned at 1 (resting coordinates).
+  QWEA0 backdropSource accepts any view (screen-offset capture math is position-invariant),
+  so retiring the source at settle (config-key change -> targeted recapture only) is
+  pixel-identical to the live settled backdrop — no pop, no shift, zero live captures
+  during the spring. Never let a lens's first (and, under freeze, only) capture happen
+  off-screen or pre-composition.
+- Guard: next trace+video must show capsule/buttons correct-colour from frame 1, no dark
+  phase, no settle pop/shift, entry backdrop <=4-5/window, Drawing avg <=7.0 ms typical.
+  Known residuals: spring endMotion still does one global invalidateAll round at settle
+  (identical pixels, outside the 500 ms window); emerge-scale (clearButtonsScale<=300 ms)
+  capture offset for bottom-row buttons is approximate (ancestor scale is not in
+  getLocationOnScreen) — blurred backdrop, corrected at settle switch.
