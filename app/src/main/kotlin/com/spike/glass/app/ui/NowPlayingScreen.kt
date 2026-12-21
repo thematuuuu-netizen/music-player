@@ -801,13 +801,24 @@ fun NowPlayingBackdropLayer(
                 } else {
                     lerp(Color(coverPalette.first), bgBase, 0.58f)
                 }
-                val bottomFade = if (coverBgCfg != null) {
-                    if (isDark) coverBgCfg.softness.coerceIn(0.10f, 1.0f)
-                    else (coverBgCfg.softness + 0.04f).coerceIn(0.10f, 1.0f)
-                } else {
-                    if (isDark) 0.74f else 0.78f
+                val bgFamilies = CoverLoader.rememberCapsulePalette(coverSrc, isCoverReady)
+                val richBgColors = remember(bgFamilies, coverPalette, isDark) {
+                    PaletteColorMath.computeCoverBackgroundGradientArgb(
+                        families = bgFamilies,
+                        fallbackPalette = coverPalette,
+                        isDark = isDark,
+                    )
                 }
-                val baseBottom = lerp(Color(coverPalette.third), bgBase, bottomFade)
+                val richTop = lerp(Color(richBgColors.first), bgBase, if (isDark) 0.06f else 0.08f)
+                val richMid = lerp(Color(richBgColors.second), bgBase, if (isDark) 0.10f else 0.12f)
+                val bottomFade = if (coverBgCfg != null) {
+                    val softnessDelta = (coverBgCfg.softness - 0.74f) * 0.65f
+                    if (isDark) (0.28f + softnessDelta).coerceIn(0.05f, 0.90f)
+                    else (0.22f + softnessDelta).coerceIn(0.05f, 0.85f)
+                } else {
+                    if (isDark) 0.28f else 0.22f
+                }
+                val richBottom = lerp(Color(richBgColors.third), bgBase, bottomFade)
 
                 val tintMix = (coverBgCfg?.saturation ?: 0f).coerceIn(0f, 1f)
                 val tintColor = if (tintMix > 0.004f && coverBgCfg != null) {
@@ -820,13 +831,13 @@ fun NowPlayingBackdropLayer(
                 } else {
                     null
                 }
-                val topColor = (if (tintColor != null) lerp(baseTop, tintColor, tintMix) else baseTop)
+                val topColor = (if (tintColor != null) lerp(richTop, tintColor, tintMix) else richTop)
                     .pauseAdjusted(pauseFactor)
                     .copy(alpha = coverBgStrength)
-                val midColor = (if (tintColor != null) lerp(baseMid, tintColor, tintMix) else baseMid)
+                val midColor = (if (tintColor != null) lerp(richMid, tintColor, tintMix) else richMid)
                     .pauseAdjusted(pauseFactor)
                     .copy(alpha = coverBgStrength)
-                val bottomColor = (if (tintColor != null) lerp(baseBottom, tintColor, tintMix * 0.65f) else baseBottom)
+                val bottomColor = (if (tintColor != null) lerp(richBottom, tintColor, tintMix * 0.65f) else richBottom)
                     .pauseAdjusted(pauseFactor)
                     .copy(alpha = coverBgStrength)
                 val baseMidStop = if (coverBgCfg != null) {
@@ -1151,7 +1162,18 @@ fun NowPlayingGlassOverlay(
     val coverCapsuleFamilies = CoverLoader.rememberCapsulePalette(coverSrc, coverSrc.hasArt && !showLyrics)
     val isHaloBg = showLyrics || !coverSrc.hasArt
     val targetCapsuleFamilies = if (isHaloBg) haloCapsuleFamilies else coverCapsuleFamilies
-    val targetBgDominantArgb = if (isHaloBg) 0xFFDBBA95L else coverPalette?.first
+    val coverBgPrimaryArgb = remember(coverCapsuleFamilies, coverPalette, isDark) {
+        if (coverCapsuleFamilies != null || coverPalette != null) {
+            PaletteColorMath.computeCoverBackgroundGradientArgb(
+                families = coverCapsuleFamilies,
+                fallbackPalette = coverPalette,
+                isDark = isDark,
+            ).first
+        } else {
+            null
+        }
+    }
+    val targetBgDominantArgb = if (isHaloBg) 0xFFDBBA95L else coverBgPrimaryArgb
     var heldCapsuleFamilies by remember { mutableStateOf(targetCapsuleFamilies) }
     var heldBgDominantArgb by remember { mutableStateOf(targetBgDominantArgb) }
     LaunchedEffect(targetCapsuleFamilies, targetBgDominantArgb) {

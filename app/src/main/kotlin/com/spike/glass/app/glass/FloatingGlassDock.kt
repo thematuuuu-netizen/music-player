@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import com.spike.glass.app.data.CoverLoader
 import com.spike.glass.app.data.Song
@@ -825,6 +826,7 @@ fun FloatingGlassDock(
 
                 Box(
                     modifier = Modifier
+                        .zIndex(1f)
                         .align(Alignment.TopStart)
                         .offset {
                             IntOffset(
@@ -1366,6 +1368,7 @@ fun FloatingGlassDock(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .zIndex(2f)
                         .align(Alignment.BottomStart)
                         .size(MINIMIZED_HEIGHT_DP.dp)
                         .graphicsLayer { alpha = compactCircleAlpha }
