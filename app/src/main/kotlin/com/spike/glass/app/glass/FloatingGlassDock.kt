@@ -918,7 +918,7 @@ fun FloatingGlassDock(
 
                     AndroidView(
                         factory = { ctx ->
-                            BatterySafeLiquidGlassView(ctx).also { miniGlassRef = it }
+                            BatterySafeLiquidGlassView(ctx).also { it.lensTraceGroup = "dock"; miniGlassRef = it }
                         },
                         update = { glassView ->
                             miniGlassRef = glassView
@@ -1162,6 +1162,7 @@ fun FloatingGlassDock(
                     factory = { ctx ->
                         val initialVis = if (navBarAlpha > 0.005f) View.VISIBLE else View.INVISIBLE
                         val rootGlass = BatterySafeLiquidGlassView(ctx).apply {
+                            lensTraceGroup = "dock"
                             isClickable = false
                             isLongClickable = false
                             isFocusable = false
@@ -1182,6 +1183,7 @@ fun FloatingGlassDock(
                             }
                         }
                         val droplet = BatterySafeLiquidGlassView(ctx).apply {
+                            lensTraceGroup = "dock"
                             isClickable = false
                             isLongClickable = false
                             isFocusable = false
@@ -1560,7 +1562,7 @@ fun FloatingGlassDock(
 
                     AndroidView(
                         factory = { ctx ->
-                            BatterySafeLiquidGlassView(ctx).also { compactGlassRef = it }
+                            BatterySafeLiquidGlassView(ctx).also { it.lensTraceGroup = "dock"; compactGlassRef = it }
                         },
                         update = { glassView ->
                             compactGlassRef = glassView
@@ -1747,7 +1749,7 @@ fun FloatingGlassDock(
 
                 AndroidView(
                     factory = { ctx ->
-                        BatterySafeLiquidGlassView(ctx).also { gearGlassRef = it }
+                        BatterySafeLiquidGlassView(ctx).also { it.lensTraceGroup = "dock"; gearGlassRef = it }
                     },
                     update = { glassView ->
                         gearGlassRef = glassView

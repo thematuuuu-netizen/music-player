@@ -1719,7 +1719,7 @@ fun NowPlayingGlassOverlay(
 
             AndroidView(
                 factory = { ctx ->
-                    BatterySafeLiquidGlassView(ctx).also { npCapsuleGlassRef = it }
+                    BatterySafeLiquidGlassView(ctx).also { it.lensTraceGroup = "np"; npCapsuleGlassRef = it }
                 },
                 update = { glassView ->
                     npCapsuleGlassRef = glassView

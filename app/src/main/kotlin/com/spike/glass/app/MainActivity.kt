@@ -39,6 +39,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.dp
+import androidx.tracing.trace
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -592,14 +599,17 @@ private fun BackdropCoordinatorAndContent(
         val endMotion = state.backdropState.beginAnimationMotion()
         try {
             if (state.reduceMotion) {
-                state.npAnimatable.snapTo(npTarget)
+                trace("np.spring.snap") { state.npAnimatable.snapTo(npTarget) }
             } else {
                 // Liquidum sheet show/dismiss spring (`glass_sheet.dart`: omega 18.1 / dismiss)
                 val stiffness = (if (npTarget > 0.5f) 327.6f else 560f) / motionStyle.durationScale.coerceAtLeast(0.5f)
-                state.npAnimatable.animateTo(
-                    targetValue = npTarget,
-                    animationSpec = spring(dampingRatio = 0.96f, stiffness = stiffness),
-                )
+                // Phase 2.5: section spans the whole spring so p(t) settle time is in the trace.
+                trace(lazyLabel = { "np.spring.to${npTarget.toInt()}" }) {
+                    state.npAnimatable.animateTo(
+                        targetValue = npTarget,
+                        animationSpec = spring(dampingRatio = 0.96f, stiffness = stiffness),
+                    )
+                }
             }
         } finally {
             endMotion()
@@ -665,15 +675,25 @@ private fun BackdropCoordinatorAndContent(
                 .background(Color(tokens.backgroundArgb)),
         ) {
             if (npProgress < 0.99f) {
-                // Phase 2: no layer alpha on this full-size outgoing container (it made
-                // every LiquidGlassLens capture pass during NP entry allocate a
-                // full-screen saveLayer). The dim is now a flat scrim rect whose alpha
-                // lives in the colour; NP entry itself is clip + translationY only.
+                // Phase 2.5: outgoing library is clipped in the DRAW phase to the region
+                // above the rising sheet (sheetTop + 28dp overlap), reading npAnimatable
+                // there - content below the sheet edge is not drawn into capture passes
+                // and the library subtree does not recompose from npProgress changes.
+                // No dimming in this phase (chrome scrim removal proved the darkness bug).
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(state.dockCompactState.nestedScrollConnection)
-                        .nestedScroll(state.backdropState.scrollInvalidator),
+                        .nestedScroll(state.backdropState.scrollInvalidator)
+                        .drawWithContent {
+                            trace("np.lib.draw") {
+                                val p = state.npAnimatable.value.coerceIn(0f, 1f)
+                                val bottom = (1f - p) * size.height + 28.dp.toPx()
+                                if (bottom > 0f) {
+                                    clipRect(bottom = bottom) { this@drawWithContent.drawContent() }
+                                }
+                            }
+                        },
                 ) {
                     LibraryScreenHost(
                         selectedTab = state.selectedTab,
@@ -795,13 +815,6 @@ private fun BackdropCoordinatorAndContent(
                         },
                         onOpenSongMore = { state.actionSheetSong = it },
                     )
-                    if (npProgress > 0.002f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = npProgress.coerceIn(0f, 1f) * 0.45f)),
-                        )
-                    }
                 }
             }
 
@@ -827,6 +840,10 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
     val loadedSong = state.player.currentSong
     val npProgress = state.npAnimatable.value
     val tokens = state.tokens
+    // Phase 2.5 draw-phase measurements (written from layout callbacks, read only inside
+    // drawWithContent): root height + dock top in window coords for the covered gate.
+    val rootHeightPx = remember { mutableIntStateOf(0) }
+    val dockTopPx = remember { mutableIntStateOf(0) }
 
     val miniCoverSource = remember(loadedSong?.id, state.settings.songCoverOverrides) {
         loadedSong?.let { CoverLoader.resolvedCoverSource(it, state.settings.songCoverOverrides) }
@@ -844,12 +861,29 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
         reduceMotion = state.reduceMotion,
     )
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { rootHeightPx.intValue = it.height },
+    ) {
         if (npProgress < 0.99f) {
-            // Phase 2: same rule as the library container - dim via a flat scrim rect
-            // (colour alpha), never a full-size layer alpha.
+            // Phase 2.5: the 0.65 scrim is DELETED (it lived in glassOverlayView, above
+            // backdropContentView, so it darkened the rising NP sheet itself). Chrome is
+            // now physically clipped at the sheet edge in the draw phase, exactly like
+            // the library; the dock additionally stops drawing (and its lenses stop
+            // capturing) once covered - see the dock wrapper below.
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        trace("np.chrome.draw") {
+                            val p = state.npAnimatable.value.coerceIn(0f, 1f)
+                            val bottom = (1f - p) * size.height + 28.dp.toPx()
+                            if (bottom > 0f) {
+                                clipRect(bottom = bottom) { this@drawWithContent.drawContent() }
+                            }
+                        }
+                    },
             ) {
                 TopRightPersistentChrome(
                     visible = !state.searchOpen,
@@ -866,6 +900,25 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                     modifier = Modifier.align(Alignment.TopEnd),
                 )
 
+                // Phase 2.5 covered gate: dock stays mounted/composed, but once the sheet
+                // edge (sheetTop + 28dp) reaches the dock top, its drawContent is skipped
+                // entirely - dock pixels AND dock lens backdrop captures stop. On exit the
+                // same comparison resumes drawing in the first frame the sheet uncovers
+                // the dock top, so no stale-glass frame can appear. No alpha tricks.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .onGloballyPositioned { dockTopPx.intValue = it.positionInWindow().y.toInt() }
+                        .drawWithContent {
+                            val p = state.npAnimatable.value.coerceIn(0f, 1f)
+                            val sheetBottom = (1f - p) * rootHeightPx.intValue + 28.dp.toPx()
+                            if (sheetBottom <= dockTopPx.intValue && rootHeightPx.intValue > 0) {
+                                trace("np.dock.covered") { }
+                            } else {
+                                drawContent()
+                            }
+                        },
+                ) {
                 FloatingGlassDock(
                     selectedTab = state.selectedTab,
                     onTabSelected = { tab ->
@@ -909,15 +962,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                     },
                     compactState = state.dockCompactState,
                     onBottomInsetDpChanged = { state.bottomInsetDp = it },
-                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
-
-                if (npProgress > 0.002f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = npProgress.coerceIn(0f, 1f) * 0.65f)),
-                    )
                 }
             }
         }

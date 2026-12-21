@@ -259,6 +259,7 @@ fun LiquidumGlassButton(
             AndroidView(
                 factory = { ctx ->
                     BatterySafeLiquidGlassView(ctx).also { glassView ->
+                        glassView.lensTraceGroup = "button"
                         glassViewRef = glassView
                     }
                 },

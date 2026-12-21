@@ -1,6 +1,7 @@
 package com.spike.glass.app.glass
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.MotionEvent
@@ -9,6 +10,7 @@ import com.example.liquidglass.BlurMethod
 import com.example.liquidglass.GlassAccessibilityMode
 import com.example.liquidglass.GlassMaterial
 import com.example.liquidglass.LiquidGlassView
+import androidx.tracing.trace
 
 /**
  * [LiquidGlassView] wrapper configured for zero background battery drain and Compose gesture
@@ -22,6 +24,19 @@ import com.example.liquidglass.LiquidGlassView
 class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
 
     var suppressIdleLuminancePolling: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    /**
+     * Phase 2.5 measurement group ("dock" / "np" / "button" / "other"), assigned at factory
+     * time. [onDraw] emits a `lens.<group>.draw` trace section so the next Perfetto trace can
+     * prove dock lens captures stop while the NP sheet covers the dock, separately from NP
+     * capsule/button lens draws. Labelling only; the label is lazy and tracing is a no-cost
+     * check when no trace session is recording.
+     */
+    var lensTraceGroup: String = "other"
+
+    override fun onDraw(canvas: Canvas) {
+        trace(lazyLabel = { "lens.$lensTraceGroup.draw" }) { super.onDraw(canvas) }
+    }
 
     /**
      * `KNOWN-BUGS.md` §24: Compose `update` blocks run on every recomposition; re-applying an
