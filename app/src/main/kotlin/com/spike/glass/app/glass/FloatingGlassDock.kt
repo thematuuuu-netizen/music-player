@@ -1152,60 +1152,94 @@ fun FloatingGlassDock(
                                 spotColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.22f),
                             ),
                     )
+                }
 
-                    AndroidView(
-                        factory = { ctx ->
-                            val rootGlass = BatterySafeLiquidGlassView(ctx).apply {
-                                isClickable = false
-                                isFocusable = false
+                // Keep glass host mounted across compact/expand morphs so backdrop registration,
+                // glass config, and contentCompose stay warm (eliminates tap-expand remount glitch).
+                AndroidView(
+                    factory = { ctx ->
+                        val initialVis = if (navBarAlpha > 0.005f) View.VISIBLE else View.INVISIBLE
+                        val rootGlass = BatterySafeLiquidGlassView(ctx).apply {
+                            isClickable = false
+                            isLongClickable = false
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            isEnabled = navBarInteractive
+                            visibility = initialVis
+                        }
+                        val contentCompose = ComposeView(ctx).apply {
+                            isClickable = false
+                            isLongClickable = false
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            isEnabled = navBarInteractive
+                            visibility = initialVis
+                            setBackgroundColor(AndroidColor.TRANSPARENT)
+                            setContent {
+                                TabBarCrispContent(tabContentState.value)
                             }
-                            val contentCompose = ComposeView(ctx).apply {
-                                isClickable = false
-                                isFocusable = false
-                                setBackgroundColor(AndroidColor.TRANSPARENT)
-                                setContent {
-                                    TabBarCrispContent(tabContentState.value)
-                                }
-                            }
-                            val droplet = BatterySafeLiquidGlassView(ctx).apply {
-                                isClickable = false
-                                isFocusable = false
-                                visibility = View.GONE
-                            }
-                            rootGlass.addView(
-                                contentCompose,
-                                FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                ),
-                            )
-                            rootGlass.addView(
-                                droplet,
-                                FrameLayout.LayoutParams(1, 1),
-                            )
-                            TabBarHostViews(rootGlass, contentCompose, droplet).also {
-                                tabHostViews = it
-                            }
-                            rootGlass
-                        },
-                        update = { rootGlass ->
-                            val hosts = tabHostViews ?: return@AndroidView
-                            val targetVis = if (navBarAlpha > 0.005f) View.VISIBLE else View.GONE
-                            if (rootGlass.visibility != targetVis) {
-                                rootGlass.visibility = targetVis
-                            }
-                            val targetA11y = if (navBarInteractive) {
-                                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                            } else {
-                                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                            }
-                            if (rootGlass.importantForAccessibility != targetA11y) {
-                                rootGlass.importantForAccessibility = targetA11y
-                            }
-                            if (hosts.contentView.importantForAccessibility != targetA11y) {
-                                hosts.contentView.importantForAccessibility = targetA11y
-                            }
-                            val cfg = Qwea0GlassConfigs.configKey(
+                        }
+                        val droplet = BatterySafeLiquidGlassView(ctx).apply {
+                            isClickable = false
+                            isLongClickable = false
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            isEnabled = navBarInteractive
+                            visibility = View.GONE
+                        }
+                        rootGlass.addView(
+                            contentCompose,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                        rootGlass.addView(
+                            droplet,
+                            FrameLayout.LayoutParams(1, 1),
+                        )
+                        TabBarHostViews(rootGlass, contentCompose, droplet).also {
+                            tabHostViews = it
+                        }
+                        rootGlass
+                    },
+                    update = { rootGlass ->
+                        val hosts = tabHostViews ?: return@AndroidView
+                        val targetVis = if (navBarAlpha > 0.005f) View.VISIBLE else View.INVISIBLE
+                        val wasHidden = rootGlass.visibility != View.VISIBLE
+                        val targetA11y = if (navBarInteractive) {
+                            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                        } else {
+                            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        }
+                        if (rootGlass.importantForAccessibility != targetA11y) {
+                            rootGlass.importantForAccessibility = targetA11y
+                        }
+                        if (hosts.contentView.importantForAccessibility != targetA11y) {
+                            hosts.contentView.importantForAccessibility = targetA11y
+                        }
+                        if (rootGlass.isEnabled != navBarInteractive) {
+                            rootGlass.isEnabled = navBarInteractive
+                        }
+                        if (hosts.contentView.isEnabled != navBarInteractive) {
+                            hosts.contentView.isEnabled = navBarInteractive
+                        }
+                        if (hosts.dropletGlass.isEnabled != navBarInteractive) {
+                            hosts.dropletGlass.isEnabled = navBarInteractive
+                        }
+                        val cfg = Qwea0GlassConfigs.configKey(
+                            shortSidePx = expandedBarHeightPx,
+                            isDark = isDark,
+                            reduceTransparency = reduceTransparency,
+                            isForeground = isForeground,
+                            isDynamic = isDynamic,
+                            backdropSource = backdrop?.backdropView,
+                        )
+                        val configChanged = rootGlass.appliedConfigKey != cfg
+                        if (configChanged) {
+                            rootGlass.appliedConfigKey = cfg
+                            Qwea0GlassConfigs.applyRegularCapsule(
+                                view = rootGlass,
                                 shortSidePx = expandedBarHeightPx,
                                 isDark = isDark,
                                 reduceTransparency = reduceTransparency,
@@ -1213,90 +1247,92 @@ fun FloatingGlassDock(
                                 isDynamic = isDynamic,
                                 backdropSource = backdrop?.backdropView,
                             )
-                            if (rootGlass.appliedConfigKey != cfg) {
-                                rootGlass.appliedConfigKey = cfg
-                                Qwea0GlassConfigs.applyRegularCapsule(
-                                    view = rootGlass,
-                                    shortSidePx = expandedBarHeightPx,
-                                    isDark = isDark,
-                                    reduceTransparency = reduceTransparency,
-                                    isForeground = isForeground,
-                                    isDynamic = isDynamic,
-                                    backdropSource = backdrop?.backdropView,
-                                )
-                                rootGlass.invalidate()
-                            }
-                            rootGlass.scaleX = platterSx
-                            rootGlass.scaleY = platterSy
-                            rootGlass.translationX = platterDx
-                            rootGlass.translationY = platterDy
+                        }
+                        // Apply morph transforms before revealing or invalidating so first visible frame matches spring geometry.
+                        rootGlass.scaleX = platterSx
+                        rootGlass.scaleY = platterSy
+                        rootGlass.translationX = platterDx
+                        rootGlass.translationY = platterDy
+                        if (hosts.contentView.visibility != targetVis) {
+                            hosts.contentView.visibility = targetVis
+                        }
+                        if (rootGlass.visibility != targetVis) {
+                            rootGlass.visibility = targetVis
+                        }
+                        val becameVisible = wasHidden && targetVis == View.VISIBLE
+                        if (configChanged || becameVisible) {
+                            rootGlass.invalidate()
+                        }
+                        if (becameVisible) {
+                            hosts.contentView.invalidate()
+                            miniGlassRef?.invalidate()
+                        }
 
-                            val droplet = hosts.dropletGlass
-                            if (lift > 0.001f && barWidthPx > 0 && navBarAlpha > 0.005f) {
-                                val wPx = (lensRectDp.width * pxPerDp).roundToInt().coerceAtLeast(2)
-                                val hPx = (lensRectDp.height * pxPerDp).roundToInt().coerceAtLeast(2)
-                                val lp = droplet.layoutParams as FrameLayout.LayoutParams
-                                if (lp.width != wPx || lp.height != hPx) {
-                                    lp.width = wPx
-                                    lp.height = hPx
-                                    droplet.layoutParams = lp
+                        val droplet = hosts.dropletGlass
+                        if (lift > 0.001f && barWidthPx > 0 && navBarAlpha > 0.005f) {
+                            val wPx = (lensRectDp.width * pxPerDp).roundToInt().coerceAtLeast(2)
+                            val hPx = (lensRectDp.height * pxPerDp).roundToInt().coerceAtLeast(2)
+                            val lp = droplet.layoutParams as FrameLayout.LayoutParams
+                            if (lp.width != wPx || lp.height != hPx) {
+                                lp.width = wPx
+                                lp.height = hPx
+                                droplet.layoutParams = lp
+                            }
+                            Qwea0GlassConfigs.applySelectionLens(
+                                view = droplet,
+                                shortSidePx = hPx.toFloat(),
+                                isDark = isDark,
+                                reduceTransparency = reduceTransparency,
+                                isForeground = isForeground,
+                                backdropSource = hosts.rootGlass,
+                            )
+                            droplet.visibility = View.VISIBLE
+                            droplet.translationX = lensRectDp.left * pxPerDp
+                            droplet.translationY = lensRectDp.top * pxPerDp
+                            droplet.alpha = (lift * 4f).coerceIn(0f, 1f)
+                            hosts.contentView.invalidate()
+                            droplet.invalidate()
+                        } else if (droplet.visibility != View.GONE) {
+                            droplet.visibility = View.GONE
+                        }
+                    },
+                    onRelease = { view ->
+                        if (tabHostViews?.rootGlass === view) {
+                            tabHostViews = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // Purely visual subtle halo overlay kept outside rootGlass so droplet capture never self-samples it
+                if (navBarMounted && tabBarHaloEnabled && tabBarHaloAlpha > 0.001f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = platterSx
+                                scaleY = platterSy
+                                translationX = platterDx
+                                translationY = platterDy
+                                alpha = tabBarHaloAlpha
+                                renderEffect = tabBarHaloBlurEffect
+                                shape = CircleShape
+                                clip = true
+                            }
+                            .drawBehind {
+                                val p = (tabHaloProgress.value * tabBarHaloIntensity).coerceIn(0f, 1f)
+                                if (p > 0.001f) {
+                                    tabHaloRenderer.draw(
+                                        scope = this,
+                                        cornerRadiusPx = size.height * 0.5f,
+                                        position = tabHaloPos,
+                                        dragDistancePx = tabHaloDragDist,
+                                        isDark = isDark,
+                                        progress = p,
+                                    )
                                 }
-                                Qwea0GlassConfigs.applySelectionLens(
-                                    view = droplet,
-                                    shortSidePx = hPx.toFloat(),
-                                    isDark = isDark,
-                                    reduceTransparency = reduceTransparency,
-                                    isForeground = isForeground,
-                                    backdropSource = hosts.rootGlass,
-                                )
-                                droplet.visibility = View.VISIBLE
-                                droplet.translationX = lensRectDp.left * pxPerDp
-                                droplet.translationY = lensRectDp.top * pxPerDp
-                                droplet.alpha = (lift * 4f).coerceIn(0f, 1f)
-                                hosts.contentView.invalidate()
-                                droplet.invalidate()
-                            } else if (droplet.visibility != View.GONE) {
-                                droplet.visibility = View.GONE
-                            }
-                        },
-                        onRelease = { view ->
-                            if (tabHostViews?.rootGlass === view) {
-                                tabHostViews = null
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
+                            },
                     )
-
-                    // Purely visual subtle halo overlay kept outside rootGlass so droplet capture never self-samples it
-                    if (tabBarHaloEnabled && tabBarHaloAlpha > 0.001f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = platterSx
-                                    scaleY = platterSy
-                                    translationX = platterDx
-                                    translationY = platterDy
-                                    alpha = tabBarHaloAlpha
-                                    renderEffect = tabBarHaloBlurEffect
-                                    shape = CircleShape
-                                    clip = true
-                                }
-                                .drawBehind {
-                                    val p = (tabHaloProgress.value * tabBarHaloIntensity).coerceIn(0f, 1f)
-                                    if (p > 0.001f) {
-                                        tabHaloRenderer.draw(
-                                            scope = this,
-                                            cornerRadiusPx = size.height * 0.5f,
-                                            position = tabHaloPos,
-                                            dragDistancePx = tabHaloDragDist,
-                                            isDark = isDark,
-                                            progress = p,
-                                        )
-                                    }
-                                },
-                        )
-                    }
                 }
 
                 if (navBarInteractive) {
