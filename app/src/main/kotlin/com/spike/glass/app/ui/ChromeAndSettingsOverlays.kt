@@ -747,7 +747,7 @@ class GradientTuningController(context: Context) {
         prefs.edit().putInt(KEY_HUB_PAGE, clamped).apply()
     }
 
-    fun setAutoColorDetect(enabled: Boolean) {
+    fun updateAutoColorDetect(enabled: Boolean) {
         if (autoColorDetect == enabled) return
         autoColorDetect = enabled
         renderVersion++
@@ -4217,7 +4217,7 @@ fun DrawerAndSettingsPanel(
                                             "Enable auto color detect"
                                         },
                                         onClick = {
-                                            gradientController.setAutoColorDetect(!gradientController.autoColorDetect)
+                                            gradientController.updateAutoColorDetect(!gradientController.autoColorDetect)
                                         },
                                     )
                                 }
