@@ -470,12 +470,13 @@ internal fun gradientSectionColor(
     cfg: GradientSectionConfig,
     isDark: Boolean,
     alphaOverride: Float? = null,
+    richness: Float = 1.0f,
 ): Color {
     val value = if (isDark) 0.90f else 0.78f
     val a = (alphaOverride ?: cfg.intensity).coerceIn(0f, 1f)
     return Color.hsv(
         hue = normalizeHue(cfg.hue),
-        saturation = cfg.saturation.coerceIn(0f, 1f),
+        saturation = (cfg.saturation * richness.coerceIn(0.5f, 1.5f)).coerceIn(0f, 1f),
         value = value,
         alpha = a,
     )
@@ -620,6 +621,12 @@ private val GRADIENT_PRESET_HUES = listOf(
 
 private val GRADIENT_STEP_OPTIONS = listOf(0.005f, 0.01f, 0.05f)
 
+private const val KEY_AUTO_COLOR_DETECT = "auto_color_detect"
+private const val KEY_COLOR_RICHNESS = "color_richness"
+private const val MIN_COLOR_RICHNESS = 0.50f
+private const val MAX_COLOR_RICHNESS = 1.50f
+private const val DEFAULT_COLOR_RICHNESS = 1.00f
+
 @Stable
 class GradientTuningController(context: Context) {
     private val prefs: SharedPreferences =
@@ -647,6 +654,16 @@ class GradientTuningController(context: Context) {
 
     var hubYFraction by mutableFloatStateOf(
         prefs.getFloat(KEY_HUB_Y, DEFAULT_HUB_Y).coerceIn(0f, 1f),
+    )
+        private set
+
+    var autoColorDetect by mutableStateOf(
+        prefs.getBoolean(KEY_AUTO_COLOR_DETECT, true),
+    )
+        private set
+
+    var colorRichness by mutableFloatStateOf(
+        prefs.getFloat(KEY_COLOR_RICHNESS, DEFAULT_COLOR_RICHNESS).coerceIn(MIN_COLOR_RICHNESS, MAX_COLOR_RICHNESS),
     )
         private set
 
@@ -728,6 +745,28 @@ class GradientTuningController(context: Context) {
         if (clamped == hubPageIndex) return
         hubPageIndex = clamped
         prefs.edit().putInt(KEY_HUB_PAGE, clamped).apply()
+    }
+
+    fun setAutoColorDetect(enabled: Boolean) {
+        if (autoColorDetect == enabled) return
+        autoColorDetect = enabled
+        renderVersion++
+        prefs.edit().putBoolean(KEY_AUTO_COLOR_DETECT, enabled).apply()
+    }
+
+    fun setColorRichness(value: Float, persist: Boolean = true) {
+        val clamped = value.coerceIn(MIN_COLOR_RICHNESS, MAX_COLOR_RICHNESS)
+        if (colorRichness != clamped) {
+            colorRichness = clamped
+            renderVersion++
+        }
+        if (persist) {
+            prefs.edit().putFloat(KEY_COLOR_RICHNESS, clamped).apply()
+        }
+    }
+
+    fun persistColorRichness() {
+        prefs.edit().putFloat(KEY_COLOR_RICHNESS, colorRichness).apply()
     }
 
     fun beginInteraction() {
@@ -1356,7 +1395,7 @@ private fun GradientHubStripCard(
         // Gradient rows for the active page
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             pageConfigs.forEach { cfg ->
-                val swatch = gradientSectionColor(cfg, isDark, 1f).let {
+                val swatch = gradientSectionColor(cfg, isDark, 1f, controller.colorRichness).let {
                     if (cfg.saturation < 0.05f) accent else it
                 }
                 Row(
@@ -1548,7 +1587,10 @@ private fun GradientCollapsedBubble(
     val textSecondary = Color(tokens.textSecondaryArgb)
     val divider = Color(tokens.dividerArgb)
     val accent = Color(tokens.accentArgb)
-    val swatch = gradientSectionColor(config, isDark, 1f).let {
+    val swatch = gradientSectionColor(
+        config, isDark, 1f,
+        LocalGradientTuningController.current?.colorRichness ?: 1f,
+    ).let {
         if (config.saturation < 0.05f) accent else it
     }
 
@@ -1672,7 +1714,7 @@ private fun GradientExpandedPanel(
     val divider = Color(tokens.dividerArgb)
     val accent = Color(tokens.accentArgb)
     val onAccent = Color(tokens.onAccentArgb)
-    val swatch = gradientSectionColor(config, isDark, 1f).let {
+    val swatch = gradientSectionColor(config, isDark, 1f, controller.colorRichness).let {
         if (config.saturation < 0.05f) accent else it
     }
 
@@ -4138,12 +4180,154 @@ fun DrawerAndSettingsPanel(
                                 modifier = Modifier.padding(horizontal = 2.dp),
                             )
 
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(gradCardBg)
+                                    .border(1.dp, gradDivider, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    BasicText(
+                                        text = "Auto Color Detect",
+                                        maxLines = 1,
+                                        style = TextStyle(
+                                            fontFamily = gradFont,
+                                            color = gradTextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    GradientPowerButton(
+                                        enabled = gradientController.autoColorDetect,
+                                        swatch = gradAccent,
+                                        isDark = effectiveDark,
+                                        textSecondary = gradTextSecondary,
+                                        subtleBg = gradSubtle,
+                                        contentDescription = if (gradientController.autoColorDetect) {
+                                            "Disable auto color detect"
+                                        } else {
+                                            "Enable auto color detect"
+                                        },
+                                        onClick = {
+                                            gradientController.setAutoColorDetect(!gradientController.autoColorDetect)
+                                        },
+                                    )
+                                }
+
+                                val richness = gradientController.colorRichness
+                                val richnessFraction = ((richness - MIN_COLOR_RICHNESS) /
+                                    (MAX_COLOR_RICHNESS - MIN_COLOR_RICHNESS)).coerceIn(0f, 1f)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    BasicText(
+                                        text = "Richness",
+                                        maxLines = 1,
+                                        style = TextStyle(
+                                            fontFamily = gradFont,
+                                            color = gradTextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(22.dp)
+                                            .pointerInput(Unit) {
+                                                detectTapGestures { offset ->
+                                                    val f = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                    gradientController.setColorRichness(
+                                                        MIN_COLOR_RICHNESS + f * (MAX_COLOR_RICHNESS - MIN_COLOR_RICHNESS),
+                                                        persist = true,
+                                                    )
+                                                }
+                                            }
+                                            .pointerInput(Unit) {
+                                                detectDragGestures(
+                                                    onDragStart = { gradientController.beginInteraction() },
+                                                    onDragEnd = {
+                                                        gradientController.persistColorRichness()
+                                                        gradientController.endInteraction()
+                                                    },
+                                                    onDragCancel = {
+                                                        gradientController.persistColorRichness()
+                                                        gradientController.endInteraction()
+                                                    },
+                                                ) { change, _ ->
+                                                    change.consume()
+                                                    val f = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                    gradientController.setColorRichness(
+                                                        MIN_COLOR_RICHNESS + f * (MAX_COLOR_RICHNESS - MIN_COLOR_RICHNESS),
+                                                        persist = false,
+                                                    )
+                                                }
+                                            },
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(gradSubtle),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(richnessFraction)
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(gradAccent),
+                                        )
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .height(22.dp)
+                                            .widthIn(min = 42.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(gradSubtle)
+                                            .border(1.dp, gradDivider, RoundedCornerShape(7.dp))
+                                            .semantics {
+                                                role = Role.Button
+                                                contentDescription = "Reset richness to 100%"
+                                            }
+                                            .clickable {
+                                                gradientController.setColorRichness(DEFAULT_COLOR_RICHNESS, persist = true)
+                                            }
+                                            .padding(horizontal = 6.dp),
+                                    ) {
+                                        BasicText(
+                                            text = "${(richness * 100f).roundToInt()}%",
+                                            maxLines = 1,
+                                            style = TextStyle(
+                                                fontFamily = gradFont,
+                                                color = gradTextPrimary,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+
                             gradientController.allConfigs().forEach { config ->
                                 val isExpanded = expandedSectionId == config.id
-                                val swatch = gradientSectionColor(config, effectiveDark, 1f).let {
+                                val swatch = gradientSectionColor(config, effectiveDark, 1f, gradientController.colorRichness).let {
                                     if (config.saturation < 0.05f) gradAccent else it
                                 }
 
+++ b/app/src/main/kotlin/com/spike/glass/app/ui/NowPlayingScreen.kt
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),

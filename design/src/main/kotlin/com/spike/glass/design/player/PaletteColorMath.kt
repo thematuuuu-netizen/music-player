@@ -226,6 +226,7 @@ object PaletteColorMath {
         families: List<CapsuleHueFamily>?,
         fallbackPalette: Triple<Long, Long, Long>?,
         isDark: Boolean,
+        richness: Float = 1.0f,
     ): Triple<Long, Long, Long> {
         val sourceFamilies = if (!families.isNullOrEmpty()) {
             families
@@ -256,12 +257,15 @@ object PaletteColorMath {
         var weightSum = 0f
         var weightedL = 0f
         var maxChroma = 0f
+        var darkWeight = 0f
         for (item in parsed) {
             weightSum += item.weight
             weightedL += item.oklch.lightness * item.weight
             if (item.oklch.chroma > maxChroma) maxChroma = item.oklch.chroma
+            if (item.oklch.lightness < 0.25f) darkWeight += item.weight
         }
         val meanL = if (weightSum > 0f) weightedL / weightSum else 0.45f
+        val darkShare = if (weightSum > 0f) (darkWeight / weightSum).coerceIn(0f, 1f) else 0f
         val chromatic = parsed.filter {
             it.oklch.chroma >= OKLCH_ACHROMATIC_CHROMA &&
                 it.oklch.lightness > 0.06f &&
@@ -332,6 +336,7 @@ object PaletteColorMath {
             0f
         }
         val isWarm = primaryHue in 10f..85f
+        val isRedHue = primaryHue <= 42f || primaryHue >= 345f
         val midHue = if (secondary != null) {
             val delta = signedHueDelta(primaryHue, secondary.oklch.hueDegrees)
             if (kotlin.math.abs(delta) > 65f) {
@@ -346,8 +351,10 @@ object PaletteColorMath {
                 normalizedHue(primaryHue.toDouble() + clampedDelta.toDouble() * 0.5)
             }
         } else {
-            val plus = normalizedHue(primaryHue.toDouble() + if (isWarm) 16.0 else 20.0)
-            val minus = normalizedHue(primaryHue.toDouble() - if (isWarm) 16.0 else 20.0)
+            // Keep deep reds from drifting negative into magenta-pink on single-hue covers.
+            val spreadDeg = if (isRedHue) 8.0 else if (isWarm) 16.0 else 20.0
+            val plus = normalizedHue(primaryHue.toDouble() + spreadDeg)
+            val minus = normalizedHue(primaryHue.toDouble() - spreadDeg)
             if (distanceToBand(plus, OKLCH_MUDDY_MIN, OKLCH_MUDDY_MAX) >=
                 distanceToBand(minus, OKLCH_MUDDY_MIN, OKLCH_MUDDY_MAX)
             ) plus else minus
@@ -359,25 +366,30 @@ object PaletteColorMath {
         } else if (secondary != null) {
             lerpHueDegrees(primaryHue, midHue, 0.35f)
         } else {
-            val shift = if (isWarm) -10.0 else -14.0
+            val shift = if (isRedHue) -6.0 else if (isWarm) -10.0 else -14.0
             normalizedHue(primaryHue.toDouble() + shift)
         }
 
+        val rich = richness.coerceIn(0.5f, 1.5f)
+        val richNorm = ((rich - 0.5f) / 1.0f).coerceIn(0f, 1f)
         val coverBrightT = ((meanL - 0.25f) / 0.50f).coerceIn(0f, 1f)
+        val coverDepthT = ((1f - meanL) * 0.65f + darkShare * 0.35f).coerceIn(0f, 1f)
         val chromaT = smoothstep((primary.oklch.chroma - OKLCH_ACHROMATIC_CHROMA) / 0.15f)
+        val coverRichT = smoothstep(((primary.oklch.chroma * 0.72f + maxChroma * 0.28f) - OKLCH_ACHROMATIC_CHROMA) / 0.17f)
+        val richDepthMix = (smoothstep((coverRichT * rich - 0.32f) / 0.68f) * if (isRedHue) 1f else 0.78f).coerceIn(0f, 1f)
 
         return if (isDark) {
-            val topL = lerpFloat(0.22f, 0.41f, coverBrightT)
-            val midL = lerpFloat(0.18f, 0.34f, coverBrightT)
-            val botL = lerpFloat(0.13f, 0.27f, coverBrightT)
-            val topC = lerpFloat(0.068f, 0.195f, chromaT)
-            val midC = lerpFloat(0.062f, 0.175f, chromaT)
+            val topL = (lerpFloat(0.22f, 0.41f, coverBrightT) * lerpFloat(1.06f, 0.90f, richNorm * coverRichT)).coerceIn(0.16f, 0.46f)
+            val midL = (lerpFloat(0.18f, 0.34f, coverBrightT) * lerpFloat(1.06f, 0.88f, richNorm * coverRichT)).coerceIn(0.13f, 0.40f)
+            val botL = (lerpFloat(0.13f, 0.27f, coverBrightT) * lerpFloat(1.05f, 0.86f, richNorm * coverRichT)).coerceIn(0.10f, 0.32f)
+            val topC = (lerpFloat(0.064f, 0.225f, coverRichT) * rich).coerceIn(0.020f, 0.300f)
+            val midC = (lerpFloat(0.058f, 0.205f, coverRichT) * rich).coerceIn(0.018f, 0.280f)
             val botC = if (warmDarkAccent != null) {
-                warmDarkAccent.oklch.chroma.coerceIn(0.052f, 0.075f)
+                (warmDarkAccent.oklch.chroma.coerceIn(0.052f, 0.095f) * rich).coerceIn(0.020f, 0.145f)
             } else if (secondaryDarkAccent != null) {
-                lerpFloat(0.052f, secondaryDarkAccent.oklch.chroma.coerceIn(0.068f, 0.135f), secondaryAccentStrength)
+                (lerpFloat(0.052f, secondaryDarkAccent.oklch.chroma.coerceIn(0.068f, 0.155f), secondaryAccentStrength) * rich).coerceIn(0.020f, 0.220f)
             } else {
-                lerpFloat(0.052f, 0.126f, chromaT)
+                (lerpFloat(0.050f, 0.155f, chromaT) * rich).coerceIn(0.018f, 0.230f)
             }
             Triple(
                 oklchToArgbGamutMapped(topL, topC, primaryHue),
@@ -385,18 +397,25 @@ object PaletteColorMath {
                 oklchToArgbGamutMapped(botL, botC, bottomHue),
             )
         } else {
-            val topC = lerpFloat(0.072f, 0.184f, chromaT)
-            val midC = lerpFloat(0.066f, 0.168f, chromaT)
+            val topC = (lerpFloat(0.062f, 0.225f, coverRichT) * rich).coerceIn(0.015f, 0.300f)
+            val midC = (lerpFloat(0.056f, 0.210f, coverRichT) * rich).coerceIn(0.015f, 0.280f)
             val botC = if (warmDarkAccent != null) {
-                warmDarkAccent.oklch.chroma.coerceIn(0.055f, 0.078f)
+                (warmDarkAccent.oklch.chroma.coerceIn(0.055f, 0.095f) * rich).coerceIn(0.015f, 0.145f)
             } else if (secondaryDarkAccent != null) {
-                lerpFloat(0.055f, secondaryDarkAccent.oklch.chroma.coerceIn(0.072f, 0.128f), secondaryAccentStrength)
+                (lerpFloat(0.055f, secondaryDarkAccent.oklch.chroma.coerceIn(0.072f, 0.155f), secondaryAccentStrength) * rich).coerceIn(0.015f, 0.220f)
             } else {
-                lerpFloat(0.052f, 0.130f, chromaT)
+                (lerpFloat(0.050f, 0.165f, chromaT) * rich).coerceIn(0.015f, 0.240f)
             }
-            val topL = ensureLightBgContrast(lerpFloat(0.52f, 0.74f, coverBrightT), topC, primaryHue)
-            val midL = ensureLightBgContrast(lerpFloat(0.62f, 0.78f, coverBrightT), midC, midHue)
-            val botL = ensureLightBgContrast(lerpFloat(0.66f, 0.83f, coverBrightT), botC, bottomHue)
+            val baseTopL = ensureLightBgContrast(lerpFloat(0.52f, 0.74f, coverBrightT), topC, primaryHue)
+            val baseMidL = ensureLightBgContrast(lerpFloat(0.62f, 0.78f, coverBrightT), midC, midHue)
+            val baseBotL = ensureLightBgContrast(lerpFloat(0.66f, 0.83f, coverBrightT), botC, bottomHue)
+            // Keep saturated/deep covers near their vivid OKLCH lightness cusp instead of bleaching to pink.
+            val deepTopTarget = lerpFloat(0.58f, 0.49f, coverDepthT) * lerpFloat(1.06f, 0.90f, richNorm)
+            val deepMidTarget = lerpFloat(0.54f, 0.45f, coverDepthT) * lerpFloat(1.06f, 0.89f, richNorm)
+            val deepBotTarget = lerpFloat(0.50f, 0.41f, coverDepthT) * lerpFloat(1.06f, 0.88f, richNorm)
+            val topL = lerpFloat(baseTopL, deepTopTarget.coerceIn(0.44f, 0.66f), richDepthMix)
+            val midL = lerpFloat(baseMidL, deepMidTarget.coerceIn(0.40f, 0.64f), richDepthMix)
+            val botL = lerpFloat(baseBotL, deepBotTarget.coerceIn(0.36f, 0.62f), richDepthMix)
             Triple(
                 oklchToArgbGamutMapped(topL, topC, primaryHue),
                 oklchToArgbGamutMapped(midL, midC, midHue),
@@ -405,6 +424,7 @@ object PaletteColorMath {
         }
     }
 
+++ b/app/src/main/kotlin/com/spike/glass/app/ui/ChromeAndSettingsOverlays.kt
     /**
      * OKLCH-based harmony v2 for the inner Now Playing capsule.
      * - Population-weighted hue families (never single-pixel max-HSL or average RGB).

@@ -79,7 +79,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -164,6 +167,54 @@ private fun Color.pauseAdjusted(factor: Float): Color =
         // toArgb() is Int; the math is Long ARGB — normalize and come back via Color(Int).
         Color(PauseColorMath.monoDarkenArgb(toArgb().toLong() and 0xFFFFFFFFL, factor).toInt())
     }
+
+/** Pause mist alpha: reverse-synced to the same pauseFactor as [pauseAdjusted]. 0 while playing. */
+private fun computePauseMistAlpha(pauseFactor: Float, dimmedBgTopColor: Color, textInk: Color): Float {
+    val pf = pauseFactor.coerceIn(0f, 1f)
+    if (pf <= 0.004f) return 0f
+    if (textInk.luminance() >= 0.20f) return 0f
+    val contrastShortfall = ((0.38f - dimmedBgTopColor.luminance()) / 0.32f).coerceIn(0f, 1f)
+    return (pf * contrastShortfall).coerceIn(0f, 1f)
+}
+
+/** Soft diffuse white vapour under text only (no box/scrim/outline); skipped while playing. */
+private fun Modifier.pauseMistUnderText(mistAlpha: Float): Modifier = this.drawBehind {
+    val a = mistAlpha.coerceIn(0f, 1f)
+    if (a <= 0.004f) return@drawBehind
+    val w = size.width
+    val h = size.height
+    if (w <= 1f || h <= 1f) return@drawBehind
+    fun drawVapourPuff(cx: Float, cy: Float, rx: Float, ry: Float, peakAlpha: Float) {
+        withTransform({
+            translate(left = cx, top = cy)
+            scale(scaleX = rx, scaleY = ry, pivot = Offset.Zero)
+        }) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color.White.copy(alpha = peakAlpha),
+                        0.38f to Color.White.copy(alpha = peakAlpha * 0.52f),
+                        0.72f to Color.White.copy(alpha = peakAlpha * 0.16f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = 1f,
+                ),
+                radius = 1f,
+                center = Offset.Zero,
+            )
+        }
+    }
+    drawVapourPuff(cx = w * 0.50f, cy = h * 0.62f, rx = w * 0.68f, ry = h * 0.92f, peakAlpha = a * 0.44f)
+    drawVapourPuff(cx = w * 0.30f, cy = h * 0.56f, rx = w * 0.46f, ry = h * 0.72f, peakAlpha = a * 0.24f)
+    drawVapourPuff(cx = w * 0.70f, cy = h * 0.56f, rx = w * 0.46f, ry = h * 0.72f, peakAlpha = a * 0.24f)
+}
+
+private fun pauseMistTextShadow(mistAlpha: Float): Shadow? {
+    val a = mistAlpha.coerceIn(0f, 1f)
+    if (a <= 0.004f) return null
+    return Shadow(color = Color.White.copy(alpha = a * 0.38f), offset = Offset(0f, 2f), blurRadius = 20f)
+}
 
 /**
  * Piecewise-linear monotonic mapping anchored so [defaultSpread] produces [defaultOut],
@@ -620,6 +671,7 @@ private fun HaloTintOverlay(
     isDark: Boolean,
     modifier: Modifier = Modifier,
     maxCellDp: Float = 44f,
+    richness: Float = 1f,
 ) {
     if (cfg.saturation <= 0.004f || cfg.intensity <= 0.004f) return
     val density = LocalDensity.current
@@ -633,11 +685,11 @@ private fun HaloTintOverlay(
         val cx = w * cfg.centerX
         val cy = h * cfg.centerY
         val radius = (max(w, h) * 0.72f * cfg.spread.coerceIn(0.15f, 1.5f)).coerceAtLeast(1f)
-        val peakAlpha = (cfg.saturation.coerceIn(0f, 1f) * cfg.intensity.coerceIn(0f, 1f) * 0.75f)
+        val peakAlpha = ((cfg.saturation * richness.coerceIn(0.5f, 1.5f)).coerceIn(0f, 1f) * cfg.intensity.coerceIn(0f, 1f) * 0.75f)
             .coerceIn(0f, 1f)
         val tintBase = Color.hsv(
             hue = normalizeHue(cfg.hue),
-            saturation = 0.78f,
+            saturation = (0.78f * richness.coerceIn(0.5f, 1.5f)).coerceIn(0f, 1f),
             value = if (isDark) 0.90f else 0.78f,
             alpha = 1f,
         )
@@ -858,29 +910,40 @@ fun NowPlayingBackdropLayer(
                     lerp(Color(coverPalette.first), bgBase, 0.58f)
                 }
                 val bgFamilies = CoverLoader.rememberCapsulePalette(coverSrc, isCoverReady)
-                val richBgColors = remember(bgFamilies, coverPalette, isDark) {
-                    PaletteColorMath.computeCoverBackgroundGradientArgb(
-                        families = bgFamilies,
-                        fallbackPalette = coverPalette,
-                        isDark = isDark,
-                    )
+                val bgGradController = LocalGradientTuningController.current
+                val autoColorDetect = bgGradController?.autoColorDetect ?: true
+                val colorRichness = (bgGradController?.colorRichness ?: 1.0f).coerceIn(0.5f, 1.5f)
+                val richBgColors = remember(bgFamilies, coverPalette, isDark, autoColorDetect, colorRichness) {
+                    if (autoColorDetect) {
+                        PaletteColorMath.computeCoverBackgroundGradientArgb(
+                            families = bgFamilies,
+                            fallbackPalette = coverPalette,
+                            isDark = isDark,
+                            richness = colorRichness,
+                        )
+                    } else if (isDark) {
+                        Triple(0xFF222226L, 0xFF19191DL, 0xFF111114L)
+                    } else {
+                        Triple(0xFFDDDAD6L, 0xFFCFCBC7L, 0xFFE4E1DDL)
+                    }
                 }
-                val richTop = lerp(Color(richBgColors.first), bgBase, if (isDark) 0.04f else 0.05f)
-                val richMid = lerp(Color(richBgColors.second), bgBase, if (isDark) 0.07f else 0.09f)
+                val richWashScale = if (autoColorDetect) (1.25f - colorRichness * 0.5f).coerceIn(0.35f, 1.15f) else 1f
+                val richTop = lerp(Color(richBgColors.first), bgBase, (if (isDark) 0.04f else 0.05f) * richWashScale)
+                val richMid = lerp(Color(richBgColors.second), bgBase, (if (isDark) 0.07f else 0.09f) * richWashScale)
                 val bottomFade = if (coverBgCfg != null) {
                     val softnessDelta = (coverBgCfg.softness - 0.74f) * 0.65f
-                    if (isDark) (0.25f + softnessDelta).coerceIn(0.05f, 0.90f)
-                    else (0.18f + softnessDelta).coerceIn(0.05f, 0.85f)
+                    if (isDark) ((0.25f + softnessDelta) * richWashScale).coerceIn(0.05f, 0.90f)
+                    else ((0.18f + softnessDelta) * richWashScale).coerceIn(0.05f, 0.85f)
                 } else {
-                    if (isDark) 0.25f else 0.18f
+                    (if (isDark) 0.25f else 0.18f) * richWashScale
                 }
                 val richBottom = lerp(Color(richBgColors.third), bgBase, bottomFade)
 
-                val tintMix = (coverBgCfg?.saturation ?: 0f).coerceIn(0f, 1f)
+                val tintMix = ((coverBgCfg?.saturation ?: 0f) * colorRichness).coerceIn(0f, 1f)
                 val tintColor = if (tintMix > 0.004f && coverBgCfg != null) {
                     Color.hsv(
                         hue = normalizeHue(coverBgCfg.hue),
-                        saturation = 0.74f,
+                        saturation = (0.74f * colorRichness).coerceIn(0f, 1f),
                         value = if (isDark) 0.86f else 0.76f,
                         alpha = 1f,
                     )
@@ -954,6 +1017,7 @@ fun NowPlayingBackdropLayer(
                         cfg = activeHaloCfg,
                         isDark = isDark,
                         modifier = Modifier.fillMaxSize(),
+                        richness = gradCtrl?.colorRichness ?: 1f,
                     )
                 }
                 if (activeHaloPixel > 0.004f) {
@@ -973,7 +1037,7 @@ fun NowPlayingBackdropLayer(
                     baseColor = baseTopScrim,
                     hue = topScrimCfg.hue,
                     defaultHue = GradientSectionId.NP_TOP_SCRIM.defaultHue,
-                    saturation = topScrimCfg.saturation,
+                    saturation = (topScrimCfg.saturation * (gradCtrl?.colorRichness ?: 1f)).coerceIn(0f, 1f),
                     isDark = isDark,
                 )
             } else {
@@ -1026,7 +1090,7 @@ fun NowPlayingBackdropLayer(
                     baseColor = baseBottomScrim,
                     hue = bottomScrimCfg.hue,
                     defaultHue = GradientSectionId.NP_BOTTOM_SCRIM.defaultHue,
-                    saturation = bottomScrimCfg.saturation,
+                    saturation = (bottomScrimCfg.saturation * (gradCtrl?.colorRichness ?: 1f)).coerceIn(0f, 1f),
                     isDark = isDark,
                 )
             } else {
@@ -1178,6 +1242,12 @@ fun NowPlayingGlassOverlay(
 
     val isPlaying = player.playbackState == PlaybackUiState.PLAYING
     var scrubbingProgress by remember { mutableStateOf<Float?>(null) }
+    // Same tween/easing as backdrop pauseFactor so mist crossfades in reverse sync with pause dim.
+    val pauseMistFactor by animateFloatAsState(
+        targetValue = if (isPlaying) 0f else 1f,
+        animationSpec = tween(durationMillis = NP_PAUSE_EASE_MS, easing = FastOutSlowInEasing),
+        label = "npPauseMist",
+    )
 
     val capsuleBlur = capsuleCfg?.blurAmount ?: 0f
     val capsulePixel = capsuleCfg?.pixelSize ?: 0f
@@ -1220,18 +1290,28 @@ fun NowPlayingGlassOverlay(
     val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverSrc.hasArt && !showLyrics)
     val coverCapsuleFamilies = CoverLoader.rememberCapsulePalette(coverSrc, coverSrc.hasArt && !showLyrics)
     val isHaloBg = showLyrics || !coverSrc.hasArt
+    val capsuleGradController = LocalGradientTuningController.current
+    val autoColorDetect = capsuleGradController?.autoColorDetect ?: true
+    val colorRichness = (capsuleGradController?.colorRichness ?: 1.0f).coerceIn(0.5f, 1.5f)
     val targetCapsuleFamilies = if (isHaloBg) haloCapsuleFamilies else coverCapsuleFamilies
-    val coverBgPrimaryArgb = remember(coverCapsuleFamilies, coverPalette, isDark) {
-        if (coverCapsuleFamilies != null || coverPalette != null) {
+    val coverBgPrimaryArgb = remember(coverCapsuleFamilies, coverPalette, isDark, autoColorDetect, colorRichness) {
+        if (autoColorDetect && (coverCapsuleFamilies != null || coverPalette != null)) {
             PaletteColorMath.computeCoverBackgroundGradientArgb(
                 families = coverCapsuleFamilies,
                 fallbackPalette = coverPalette,
                 isDark = isDark,
+                richness = colorRichness,
             ).first
         } else {
             null
         }
     }
+    val pauseMistAlpha = computePauseMistAlpha(
+        pauseFactor = pauseMistFactor,
+        dimmedBgTopColor = (coverBgPrimaryArgb?.let { Color(it) } ?: Color(tokens.backgroundArgb))
+            .pauseAdjusted(pauseMistFactor),
+        textInk = primaryInk,
+    )
     val targetBgDominantArgb = if (isHaloBg) 0xFFDBBA95L else coverBgPrimaryArgb
     var heldCapsuleFamilies by remember { mutableStateOf(targetCapsuleFamilies) }
     var heldBgDominantArgb by remember { mutableStateOf(targetBgDominantArgb) }
@@ -1251,8 +1331,10 @@ fun NowPlayingGlassOverlay(
         capsuleCfg?.hue,
         capsuleCfg?.saturation,
         isDark,
+        autoColorDetect,
+        colorRichness,
     ) {
-        val baseHsl = if (effectiveCapsuleFamilies != null) {
+        val baseHsl = if (autoColorDetect && effectiveCapsuleFamilies != null) {
             PaletteColorMath.computeCapsuleHarmonyHslV2(
                 families = effectiveCapsuleFamilies,
                 backgroundDominantArgb = effectiveBgDominantArgb,
@@ -1262,11 +1344,12 @@ fun NowPlayingGlassOverlay(
             PaletteColorMath.capsuleAchromaticFallbackHsl(isDark)
         }
         val hueOffset = (capsuleCfg?.hue ?: NP_CAPSULE_DEFAULT_HUE) - NP_CAPSULE_DEFAULT_HUE
-        val satGain = ((capsuleCfg?.saturation ?: NP_CAPSULE_DEFAULT_SAT) / NP_CAPSULE_DEFAULT_SAT)
+        val satGain = ((capsuleCfg?.saturation ?: NP_CAPSULE_DEFAULT_SAT) / NP_CAPSULE_DEFAULT_SAT * colorRichness)
             .coerceIn(0f, 1.5f)
         Color.hsl(
             hue = PaletteColorMath.wrapHueDegrees((baseHsl.hueDegrees + hueOffset).toDouble()),
-            saturation = (baseHsl.saturation * satGain).coerceIn(0f, 1f),
+
+++ b/app/src/main/kotlin/com/spike/glass/app/MainActivity.kt            saturation = (baseHsl.saturation * satGain).coerceIn(0f, 1f),
             lightness = baseHsl.lightness.coerceIn(0f, 1f),
             alpha = 1f,
         )
@@ -1390,7 +1473,8 @@ fun NowPlayingGlassOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 58.dp),
+                    .padding(horizontal = 58.dp)
+                    .pauseMistUnderText(pauseMistAlpha),
             ) {
                 BasicText(
                     text = resolvedArtist,
@@ -1402,6 +1486,7 @@ fun NowPlayingGlassOverlay(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
+                        shadow = pauseMistTextShadow(pauseMistAlpha),
                     ),
                 )
                 Spacer(modifier = Modifier.height(2.dp))
@@ -1415,6 +1500,7 @@ fun NowPlayingGlassOverlay(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
+                        shadow = pauseMistTextShadow(pauseMistAlpha),
                     ),
                 )
             }

@@ -386,7 +386,6 @@ class MainActivity : ComponentActivity() {
             LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_START -> {
-                        state.backdropState.updateForeground(true)
                         val grantedNow = LocalMusicRepository.hasAudioPermission(this)
                         if (grantedNow != state.hasAudioPermission) {
                             state.hasAudioPermission = grantedNow
@@ -401,6 +400,12 @@ class MainActivity : ComponentActivity() {
                                 state.rescanNonce++
                             }
                         }
+                    }
+                    Lifecycle.Event.ON_RESUME -> {
+                        state.backdropState.updateForeground(true)
+                    }
+                    Lifecycle.Event.ON_PAUSE -> {
+                        state.backdropState.updateForeground(false)
                     }
                     Lifecycle.Event.ON_STOP -> {
                         state.backdropState.updateForeground(false)
