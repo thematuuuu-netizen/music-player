@@ -152,3 +152,28 @@ phases are never rolled back.
 - Imitation from screenshots fails; give exact source files.
 
 - Main was an incomplete copy of press-light-helium-test 239c5cd (missing PlaybackSessionService, AudioPermissionFlow, Halo files, truncated LiquidumGlassButton/Chrome): main builds red with unresolved imports. Before pushing to main, diff full tree vs phone-approved branch and verify no dropped declarations/imports and overlay call sites.
+
+## 2026-12-21 — every ambient loop ran at display rate; one shared clock now owns them all
+- Evidence (Perfetto 2026-12-21 17:49, same sequence as prior traces): while PLAYING,
+  full-screen Drawing 110–118/s in Now Playing and 115/s in Library; RenderThread
+  Running 58% NP cover / 73% coverless / 80% Library; actual frame avg 17.4ms, 0
+  on-time frames, Buffer Stuffing dominant. PAUSED drops to 24–30 Drawing/s, RT 19%.
+  Backdrop recapture was already throttled (`backdrop.invalidateAll` ~24/s,
+  `lens.np.draw` ~26/s) and dock lens capture was 0 while NP covered the dock, so the
+  remaining 120 Hz work was the ambient frame loops themselves.
+- Proven root cause (code inventory at `e96abf6`): nine independent continuous loops
+  ran while playing — three `rememberSpeedPhase` gradient drivers, the capsule
+  ping-pong angle driver, the speed-adjusted halo integrator, two `HaloFrameStepper`
+  owners of `haloPhase`, and the `stepClock` position sampler — each waking on every
+  vsync even when its publish was throttled to 30/s. No shared rate existed anywhere.
+- Rule (Phase 3, `perf/AmbientClock.kt`): ALL continuous ambient animation rides ONE
+  deterministic `withFrameNanos` loop; divisor `round(16.7/measuredVsyncPeriodMs)`
+  (120 Hz ⇒ 2 ⇒ 60 Hz ambient); phase is a pure function of wall-clock tick time;
+  tick state is read only inside draw lambdas; consumers register only while
+  playing + visible + foreground, and at zero consumers the loop is fully cancelled.
+  Touch/entry/press springs stay off this clock. A new continuous loop that bypasses
+  the shared clock repeats this defect.
+- Guard: trace markers `ambient.tick` + `ambient.src.<name>` (coverBg, topScrim,
+  bottomScrim, capsule, halo, libraryHalo) and debug log of measured vsync/divisor/
+  consumers/ticks-per-second. Phone verdict on gradient smoothness, capsule angle and
+  glass-edge judder at debug divisors 1/2/4 is PENDING at time of writing.

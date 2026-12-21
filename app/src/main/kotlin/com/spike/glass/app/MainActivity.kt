@@ -35,7 +35,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,7 +71,10 @@ import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.MiniPlayerDisplayState
 import com.spike.glass.app.glass.backdropLumaEstimate
+import com.spike.glass.app.perf.AmbientClock
+import com.spike.glass.app.perf.AmbientClockRunner
 import com.spike.glass.app.perf.FrameMetricsLogging
+import com.spike.glass.app.perf.rememberAmbientConsumer
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.app.player.PlaybackSessionService
 import com.spike.glass.app.ui.AddToPlaylistModal
@@ -150,6 +152,11 @@ private class MusicPlayerAppState(
 
     val dockCompactState = DockScrollCompactState(initialCompact = false)
     val npAnimatable = Animatable(0f)
+
+    // Phase 3: the one shared ambient clock (see perf/AmbientClock.kt). The divisor override
+    // is a DEBUG-ONLY flag (0 = auto; 1/2/4 force the vsync divisor) — no release UI for it.
+    val ambientClock = AmbientClock()
+    var ambientDivisorOverride by mutableIntStateOf(0)
 
     val appearance = GlassAppearance(
         initialDark = initialSettings.darkModeOverride ?: initialSystemDark,
@@ -616,18 +623,20 @@ private fun BackdropCoordinatorAndContent(
         }
     }
 
+    // Phase 3: the player position sampler rides the shared ambient tick (60 Hz at 120 Hz
+    // display) instead of owning a 120 Hz frame loop. Registered only while playing +
+    // foreground, so paused/Recents emit zero ticks. stepClock self-guards song/playing.
     val runUiClock = isPlaying && state.backdropState.isForeground
-    LaunchedEffect(runUiClock) {
-        if (!runUiClock) return@LaunchedEffect
-        var lastNs = 0L
-        while (runUiClock) {
-            withFrameNanos { ns ->
-                val dtMs = if (lastNs == 0L) 16L else ((ns - lastNs) / 1_000_000L).coerceIn(0L, 200L)
-                lastNs = ns
-                state.player.stepClock(dtMs)
-            }
-        }
+    rememberAmbientConsumer(state.ambientClock, "playerClock", runUiClock)
+    val ambientDebugLogging = remember {
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
+    AmbientClockRunner(
+        clock = state.ambientClock,
+        divisorOverrideProvider = { state.ambientDivisorOverride },
+        debugLogging = ambientDebugLogging,
+        onTicked = { dtMs -> state.player.stepClock(dtMs) },
+    )
 
     val lastScreenPhase = remember(
         state.selectedTab,
@@ -828,6 +837,7 @@ private fun BackdropCoordinatorAndContent(
                     reduceMotion = state.reduceMotion,
                     tokens = tokens,
                     transitionProgress = npProgress,
+                    ambientClock = state.ambientClock,
                 )
             }
 
@@ -855,10 +865,20 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
         npProgress < 0.05f &&
         state.backdropState.isForeground
 
+    // Phase 3: mini coverless halo rides the shared tick; NP covering (npProgress >= 0.05
+    // inside miniCoverlessActive) unregisters ONLY this library consumer.
+    rememberAmbientConsumer(
+        state.ambientClock,
+        "libraryHalo",
+        miniCoverlessActive &&
+            !state.reduceMotion &&
+            state.player.playbackState == PlaybackUiState.PLAYING,
+    )
     HaloFrameStepper(
         active = miniCoverlessActive,
         player = state.player,
         reduceMotion = state.reduceMotion,
+        clock = state.ambientClock,
     )
 
     Box(
@@ -982,6 +1002,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                 reduceMotion = state.reduceMotion,
                 tokens = tokens,
                 transitionProgress = npProgress,
+                ambientClock = state.ambientClock,
                 onCollapse = { state.nowPlayingOpen = false },
                 onToggleFavorite = {
                     val next = if (loadedSong.id in state.settings.favoriteSongIds) {

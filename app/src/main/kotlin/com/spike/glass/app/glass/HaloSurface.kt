@@ -12,7 +12,9 @@ import androidx.tracing.trace
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -26,6 +28,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.spike.glass.app.perf.AmbientClock
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.design.glass.ShaderRenderMode
 import com.spike.glass.design.physics.PlaybackUiState
@@ -400,49 +403,43 @@ fun AnimatedHaloSurface(
 
 /**
  * Owns the single shared [AudioPlaybackController.haloPhase] clock while a Halo surface is visible.
- * On pause it continues briefly as the controller eases angular velocity to zero, then stops.
+ * Phase 3: stepping is driven by the shared [AmbientClock] ticks (60 Hz at 120 Hz display)
+ * instead of an owned `withFrameNanos` loop. While paused/offscreen no consumer is registered,
+ * the clock emits nothing, and this coroutine parks on the tick flow at zero frame cost; the
+ * halo freezes at its last phase instead of easing out over frames nobody draws.
  */
 @Composable
 fun HaloFrameStepper(
     active: Boolean,
     player: AudioPlaybackController,
     reduceMotion: Boolean,
+    clock: AmbientClock,
     onTicked: (() -> Unit)? = null,
 ) {
     val haloCfg = remember { HaloConfig() }
-    val isPlaying = player.playbackState == PlaybackUiState.PLAYING
     val shouldRun = active && !reduceMotion
 
-    LaunchedEffect(shouldRun, isPlaying) {
+    LaunchedEffect(shouldRun, clock) {
         if (!shouldRun) {
             player.stopHaloMotion()
             return@LaunchedEffect
         }
-        var lastNs = 0L
-        var accumSec = 0.0
-        var keepStepping = true
-        while (keepStepping) {
-            withFrameNanos { ns ->
-                if (lastNs == 0L) {
-                    lastNs = ns
-                } else {
-                    val dt = ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
-                    lastNs = ns
-                    accumSec += dt
-                    if (accumSec >= 1.0 / 30.0) {
-                        val stillMoving = player.stepHaloFrame(
-                            dtSec = accumSec,
-                            uSpeed = haloCfg.uSpeed,
-                            rangeMin = haloCfg.rangeMin,
-                            rangeMax = haloCfg.rangeMax,
-                            reduceMotion = reduceMotion,
-                        )
-                        onTicked?.invoke()
-                        accumSec = 0.0
-                        if (!isPlaying && !stillMoving) keepStepping = false
-                    }
-                }
-            }
+        var lastTickNs = clock.tickNanos
+        while (isActive) {
+            val tickNs = snapshotFlow { clock.tickNanos }.first { it != lastTickNs }
+            val gapNs = tickNs - lastTickNs
+            lastTickNs = tickNs
+            if (gapNs <= 0L || gapNs > 100_000_000L) continue
+            val playingNow = player.playbackState == PlaybackUiState.PLAYING
+            val stillMoving = player.stepHaloFrame(
+                dtSec = gapNs / 1_000_000_000.0,
+                uSpeed = haloCfg.uSpeed,
+                rangeMin = haloCfg.rangeMin,
+                rangeMax = haloCfg.rangeMax,
+                reduceMotion = reduceMotion,
+            )
+            onTicked?.invoke()
+            if (!playingNow && !stillMoving) break
         }
     }
 }
