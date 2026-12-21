@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.tracing.trace
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -139,7 +141,33 @@ private class MusicPlayerAppState(
     var searchOriginDetailRoute by mutableStateOf<DetailRoute?>(null)
     var detailOpenedFromSearch by mutableStateOf(false)
     var drawerSettingsOpen by mutableStateOf(false)
-    var nowPlayingOpen by mutableStateOf(false)
+    private var nowPlayingOpenState by mutableStateOf(false)
+
+    /**
+     * Phase 6: opening NP synchronously pre-captures the backdrop and freezes every lens
+     * BEFORE the spring effect exists — the first capture lands on the tap frame (<= first
+     * spring frame), replacing the Phase 5 collector chain that measured 33-45 ms late
+     * (layer composition + snapshotFlow hops). Order matters: invalidate first (lenses
+     * redraw on the next draw traversal with the tap-time backdrop), then freeze.
+     * Clearing the freeze is owned by the coordinator's settle collector (p edge 0/1).
+     */
+    var nowPlayingOpen: Boolean
+        get() = nowPlayingOpenState
+        set(value) {
+            val was = nowPlayingOpenState
+            nowPlayingOpenState = value
+            if (value && !was) {
+                npTransitioning = true
+                backdropState.invalidateAllGlassViews()
+                backdropState.beginLensFreeze()
+            }
+        }
+
+    /** Phase 6: true from the tap frame until the entry spring settles (set in the setter
+     *  above, cleared by the coordinator collector at p>=0.999 / p<=0.001). Gates the
+     *  library-root draw skip + touch block and the persistent-chrome hide. Exit from a
+     *  settled NP never sets it, so exit behaves exactly as before. */
+    var npTransitioning by mutableStateOf(false)
     var nowPlayingShowLyrics by mutableStateOf(false)
     var nowPlayingSheet by mutableStateOf(NowPlayingSheet.NONE)
 
@@ -331,6 +359,9 @@ class MainActivity : ComponentActivity() {
             hostView = rootFrame,
         ).apply {
             backdropView = backdropContentView
+            // Phase 6 debug proof: invalidateAll timestamps relative to motion start.
+            debugLogging =
+                (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         }
 
         // Single shared instance across backdropContentView, glassOverlayView, and modalOverlayView
@@ -667,6 +698,15 @@ private fun BackdropCoordinatorAndContent(
         snapshotFlow { state.npAnimatable.value }.collect { p ->
             npLayerVisible = p > 0.001f
             npChromeBelow99 = p < 0.99f
+            // Phase 6: settle edges lift the tap-time lens freeze with one refresh and
+            // clear the transitioning flag (library/chrome restore). p<=0.001 lifts only
+            // when NP is closing (entry aborted mid-flight) — the !nowPlayingOpen guard
+            // keeps a cold start via notification (open=true before composition, initial
+            // p=0 emission) from lifting the freeze before the spring even moves.
+            if (state.npTransitioning && (p >= 0.999f || (p <= 0.001f && !state.nowPlayingOpen))) {
+                state.npTransitioning = false
+                state.backdropState.endLensFreeze(refresh = true)
+            }
         }
     }
     val gradientRenderVersion = state.gradientController.renderVersion
@@ -703,14 +743,36 @@ private fun BackdropCoordinatorAndContent(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        // Phase 6: while the entry transition owns the screen, the (not drawn)
+                        // library must not receive touches — consume in the Initial pass by
+                        // reading the flag inside the gesture coroutine (no recomposition).
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (state.npTransitioning) {
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                        }
                         .nestedScroll(state.dockCompactState.nestedScrollConnection)
                         .nestedScroll(state.backdropState.scrollInvalidator)
                         .drawWithContent {
                             trace("np.lib.draw") {
                                 val p = state.npAnimatable.value.coerceIn(0f, 1f)
-                                val bottom = (1f - p) * size.height + 28.dp.toPx()
-                                if (bottom > 0f) {
-                                    clipRect(bottom = bottom) { this@drawWithContent.drawContent() }
+                                // Phase 6: hidden from the tap frame once the sheet moves —
+                                // draw nothing at all (alpha-0 equivalent, but the subtree's
+                                // draw lambdas never execute under the sheet). The p>0.001
+                                // condition keeps the tap frame's pre-capture drawing the
+                                // library (the frozen lens image source) exactly once.
+                                if (state.npTransitioning && p > 0.001f) {
+                                    // intentionally blank
+                                } else {
+                                    val bottom = (1f - p) * size.height + 28.dp.toPx()
+                                    if (bottom > 0f) {
+                                        clipRect(bottom = bottom) { this@drawWithContent.drawContent() }
+                                    }
                                 }
                             }
                         },
@@ -928,20 +990,33 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         }
                     },
             ) {
-                TopRightPersistentChrome(
-                    visible = !state.searchOpen,
-                    reduceMotion = state.reduceMotion,
-                    onSearchClick = {
-                        state.searchOriginDetailRoute = state.detailRoute
-                        state.detailOpenedFromSearch = false
-                        state.searchOpen = true
-                        state.drawerSettingsOpen = false
-                    },
-                    onMenuClick = {
-                        state.drawerSettingsOpen = !state.drawerSettingsOpen
-                    },
-                    modifier = Modifier.align(Alignment.TopEnd),
-                )
+                // Phase 6: persistent chrome (Search/Menu) hides from the TAP frame while
+                // the entry transition runs — the Phase 5 chromeVisible gate (p<0.99) left
+                // the top-right buttons drawn over the risen sheet for p in [~0.94, 0.99)
+                // because this overlay view sits above the backdrop sheet. Draw-phase skip
+                // makes the hide instant on the tap frame; visible=false disables touches
+                // (alpha-0 alone would still receive clicks) and runs the existing fade.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .drawWithContent {
+                            if (!state.npTransitioning) drawContent()
+                        },
+                ) {
+                    TopRightPersistentChrome(
+                        visible = !state.searchOpen && !state.npTransitioning,
+                        reduceMotion = state.reduceMotion,
+                        onSearchClick = {
+                            state.searchOriginDetailRoute = state.detailRoute
+                            state.detailOpenedFromSearch = false
+                            state.searchOpen = true
+                            state.drawerSettingsOpen = false
+                        },
+                        onMenuClick = {
+                            state.drawerSettingsOpen = !state.drawerSettingsOpen
+                        },
+                    )
+                }
 
                 // Phase 2.5 covered gate: dock stays mounted/composed, but once the sheet
                 // edge (sheetTop + 28dp) reaches the dock top, its drawContent is skipped

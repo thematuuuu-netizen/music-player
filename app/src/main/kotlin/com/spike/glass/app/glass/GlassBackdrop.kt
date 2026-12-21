@@ -41,6 +41,22 @@ class GlassBackdropState(
 
     private val registeredGlassViews = ArrayList<WeakReference<BatterySafeLiquidGlassView>>()
 
+    /**
+     * Phase 6 lens freeze: while true, every lens-invalidation entry point is a no-op and
+     * lenses keep showing their last recorded image (QWEA0 v2.0.11 replays the per-lens
+     * RenderNode until its next onDraw; no self-invalidation runs under this app's configs
+     * because enableDynamicBackground=false — LiquidGlassView.kt drawGlassEffect). The app
+     * controls ALL lens invalidations through this class, so gating here freezes every lens
+     * (NP capsule + buttons + dock) for the transition; endLensFreeze refreshes once.
+     * Plain field: written/read on the main thread only (tap handlers, snapshot collectors).
+     */
+    var lensFreezeActive: Boolean = false
+        private set
+
+    /** Phase 6 debug proof (dark-band correlation): debuggable-only invalidateAll timestamps. */
+    var debugLogging: Boolean = false
+    private var motionStartNs: Long = 0L
+
     private val scrollIdleReset = Runnable {
         if (scrollActive) {
             scrollActive = false
@@ -90,6 +106,7 @@ class GlassBackdropState(
     fun beginAnimationMotion(): () -> Unit {
         var active = true
         activeMotionCount++
+        motionStartNs = System.nanoTime()
         invalidateAllGlassViews()
         return {
             if (active) {
@@ -111,7 +128,28 @@ class GlassBackdropState(
         }
     }
 
-    fun invalidateAllGlassViews() = trace("backdrop.invalidateAll") {
+    fun beginLensFreeze() {
+        lensFreezeActive = true
+    }
+
+    /** Lifts the freeze; [refresh] re-invalidates every lens once (the settle capture). */
+    fun endLensFreeze(refresh: Boolean) {
+        if (!lensFreezeActive) return
+        lensFreezeActive = false
+        if (refresh) invalidateAllGlassViews()
+    }
+
+    fun invalidateAllGlassViews() {
+        // Frozen: no trace section either — skipped work must not count as a capture.
+        if (lensFreezeActive) return
+        if (debugLogging) {
+            val relMs = if (motionStartNs > 0L) (System.nanoTime() - motionStartNs) / 1_000_000L else -1L
+            android.util.Log.d(
+                "GlassBackdrop",
+                "invalidateAll relMotionMs=$relMs lenses=${registeredGlassViews.size}",
+            )
+        }
+        trace("backdrop.invalidateAll") {
         val it = registeredGlassViews.iterator()
         while (it.hasNext()) {
             val view = it.next().get()
@@ -121,11 +159,12 @@ class GlassBackdropState(
                 view.invalidate()
             }
         }
+        }
     }
 
     /** Refreshes the shared backdrop and a glass view transitioning from hidden to visible. */
     fun requestRevealRefresh(view: BatterySafeLiquidGlassView) {
-        if (!isForeground) return
+        if (!isForeground || lensFreezeActive) return
         backdropView?.invalidate()
         if (view.isAttachedToWindow && view.visibility == View.VISIBLE) {
             view.invalidate()
@@ -139,6 +178,10 @@ class GlassBackdropState(
 
     fun notifySceneChanged() {
         sceneDrawTick.intValue = sceneDrawTick.intValue + 1
+        // Phase 6: while frozen, backdrop/lens redraws are suppressed (sheet motion still
+        // redraws backdropContentView through Compose's own progress reads). The scene tick
+        // still bumps so glass content re-evaluates without capturing.
+        if (lensFreezeActive) return
         backdropView?.invalidate()
         invalidateAllGlassViews()
     }

@@ -247,3 +247,42 @@ phases are never rolled back.
 - Guard: next trace must show ambient.tick 29-31/s clean, Drawing ~30/s steady, entry
   frames/500ms up toward 55-60 with captures <= 4-5/500ms and first capture on frame one.
   Phone verdict (30 vs 40 Hz stepping) pending at time of writing.
+
+## 2026-12-21 — thinning entry captures did not help; the captures themselves were the cost
+- Evidence (Perfetto 2026-12-21 23:10, build `c3412d4`, 87 s, 11 entries, phone+video
+  verified): steady NP playing PASSES (tick/capsule/Drawing 30/s, backdrop/button-lens 0/s).
+  Entry REGRESSED vs Phase 4: 38-45 Drawing frames/500 ms (was 43-49), Drawing avg
+  8.5-10.15 ms, max 13.2-20.9 ms — despite backdrop thinning 33.3 ms -> 100 ms. Entry
+  backdrop.invalidateAll measured 6-8/500 ms AND the first capture landed 33-45 ms AFTER
+  np.spring.to1 in every entry, disproving the Phase 5 "first capture immediate" claim:
+  the collector lives in NowPlayingBackdropLayer, which composes only after the
+  coordinator collector flips npLayerVisible — spring frame -> snapshot apply -> collector
+  write -> recompose -> layer compose -> effect -> collect -> invalidate = 4-5 frames.
+  lens.button.draw measured 37-44 sections/500 ms during entry ≈ 8 registered CLEAR-button
+  lenses x ~5-6 capture invalidations each (aggregate count, not per-lens rate) — every
+  capture invalidates every visible lens, and each lens onDraw LIVE-DRAWS the entire
+  backdropSource (backdropContentView) into its RenderNode (QWEA0 v2.0.11
+  GlassLensRenderer.recordBackdrop), so 6-8 captures x ~9 lenses = 50+ full-tree draws
+  per entry. Dark band on the capsule's lower half + shuffle/repeat during entry (clears
+  at settle) and the top Search button stuck one frame over NP also traced to this window.
+- Proven from QWEA0 v2.0.11 source: capture geometry is screen-offset based and recomputed
+  every draw (GlassLensRenderer.kt:381-385,431-461) with the full-screen source — the
+  captured region always covers the lens's current rect; transparent-black exists only
+  outside source bounds, so the dark band is NOT an empty-region artifact. The bottom
+  scrim (NP_BOTTOM_SCRIM) is coverless-only and static — also not the band. Remaining
+  code-consistent cause: each capture snapshots backdropContentView at current p
+  (library above the sheet edge, cover-bg below) — lenses straddling the moving edge
+  refract a two-region backdrop with a travelling seam; at settle the backdrop is uniform.
+- Rule (Phase 6): during a sheet transition, do not capture at all — freeze every lens on
+  its tap-time image and refresh once at settle. Freezing needs no library API: with
+  enableDynamicBackground=false the lens RenderNode replays its last recording until the
+  next onDraw, and the app owns every invalidation (GlassBackdropState). The first capture
+  must be synchronous in the opening setter (tap), before the spring effect exists —
+  never behind a snapshotFlow collector chain. Persistent chrome hides from the tap frame
+  via an immediate transitioning flag (draw-phase skip + enabled=false), not a p<0.99 gate
+  that leaves top buttons drawn over the risen sheet. Debug log added (invalidateAll
+  timestamps rel. to motion start, debuggable-only) for band correlation.
+- Guard: next trace must show entry backdrop.invalidateAll = 1 pre-capture at/before
+  np.spring.to1 + settle refresh only, lens.button.draw ~0 during motion, entry frames/
+  500 ms up toward 55-60 with Drawing avg <= 6.5-7.0 ms. Phone: band gone, no search leak,
+  library blink-out at tap acceptable or vetoed.

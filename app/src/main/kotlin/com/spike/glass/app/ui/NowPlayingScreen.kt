@@ -913,14 +913,19 @@ fun NowPlayingBackdropLayer(
     val currentTransitionProgress by rememberUpdatedState(transitionProgressProvider)
     var entrySettled by remember { mutableStateOf(false) }
     LaunchedEffect(backdropInvalidationGate, entryCaptureGate) {
-        // snapshotFlow emits the current progress immediately on collect (first capture within
-        // a frame of entry start), then once per transition frame; settled progress stays
-        // constant and emits nothing. Fed with WALL-CLOCK nanos: while paused the ambient
-        // clock emits no ticks (the entry-starvation case this fixes), so a tick-time gate
-        // would never re-fire. Phase 5: entry captures use the 100 ms entry gate (at most
-        // ~5 per 500 ms entry, was ~12 at the 33.3 ms cadence) — the first capture stays
-        // immediate. entrySettled (flips once, at settle) is collected here too so the root
+        // snapshotFlow emits the current progress immediately on collect, then once per
+        // transition frame. Fed with WALL-CLOCK nanos: while paused the ambient clock emits
+        // no ticks (the entry-starvation case this fixes), so a tick-time gate would never
+        // re-fire. entrySettled (flips once, at settle) is collected here too so the root
         // transform below never reads progress in composition.
+        //
+        // Phase 6 correction of the Phase 5 claim: this collector does NOT deliver the first
+        // capture — the layer composes only after the coordinator's npLayerVisible edge, so
+        // the chain lands 33-45 ms after the spring starts (traced). The first capture is now
+        // the synchronous tap-time pre-capture in the nowPlayingOpen setter. During ENTRY
+        // every call below is a freeze no-op inside GlassBackdropState (lenses hold the
+        // tap-time image; the settle collector refreshes once). The collector still drives
+        // mid-EXIT captures exactly as before (exit is never frozen).
         snapshotFlow { currentTransitionProgress() }.collect { p ->
             entrySettled = p >= 0.999f
             if (p > 0.001f && p < 0.999f && entryCaptureGate.shouldInvalidate(System.nanoTime())) {
