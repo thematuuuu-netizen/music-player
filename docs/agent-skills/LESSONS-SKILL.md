@@ -177,3 +177,21 @@ phases are never rolled back.
   bottomScrim, capsule, halo, libraryHalo) and debug log of measured vsync/divisor/
   consumers/ticks-per-second. Phone verdict on gradient smoothness, capsule angle and
   glass-edge judder at debug divisors 1/2/4 is PENDING at time of writing.
+
+## 2026-12-21 — Phase 3 silently doubled the backdrop invalidation rate (found by diff review)
+- Evidence: pre-Phase-3 Perfetto (2026-12-21 17:49) measured `backdrop.invalidateAll`
+  ~24/s and `lens.np.draw` ~26/s idle playing. The old drivers published at 30 Hz
+  (`rememberSpeedPhase`/`HaloFrameStepper` accumulated >= 1/30 s before invoking
+  `onFrameTick`/`onTicked`). Phase 3 (`a8a9a90`) moved STEPPING to the 60 Hz shared
+  tick and invoked `backdrop.invalidateAllGlassViews()` on EVERY tick on both paths
+  (NP halo `invalidateTick`, static-gradient collector) — `GlassBackdrop` has no
+  internal throttle, so invalidation could double to ~60/s, violating the Phase 3
+  acceptance (<= 30/s) and cancelling part of the win. Found by diff review before
+  phone test; no trace yet confirms the doubling — code-inspected, trace-pending.
+- Rule: when migrating a publish rate, inventory EVERY callback that rode the old
+  rate, not just the visible animation step. Any callback whose rate is an acceptance
+  bound must be re-gated explicitly at its old rate, gated on elapsed tick TIME
+  (33.3 ms), never on tick counts — tick counts break under divisor overrides.
+- Guard: `BackdropInvalidationGate` in `NowPlayingScreen.kt` (one shared gate, both
+  invalidation paths; stepping stays on the full 60 Hz tick). Next trace must show
+  `backdrop.invalidateAll` <= 30/s idle playing. Phone verdict pending.

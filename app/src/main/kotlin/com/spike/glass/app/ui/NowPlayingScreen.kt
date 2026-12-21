@@ -818,6 +818,33 @@ enum class NowPlayingSheet {
  * OFF = gradient actually skipped/not drawn, ON = drawn with live parameter overrides including
  * realtime `blurAmount`, `pixelAmount`, and `speed` (off = removed).
  */
+/**
+ * Phase 3 fix: backdrop-invalidation rate gate. The pre-Phase-3 drivers published at 30 Hz
+ * (>= 1/30 s accumulation before invoking onFrameTick/onTicked), so glass invalidation ran
+ * at <= 30/s (Perfetto: `backdrop.invalidateAll` ~24/s, `lens.np.draw` ~26/s). Phase 3 moved
+ * STEPPING to the 60 Hz shared tick, which silently doubled the invalidation callbacks to
+ * ~60/s — `GlassBackdrop.invalidateAllGlassViews` has no internal throttle. This gate restores
+ * the old rate (at most one invalidation per 33.3 ms of tick time) on both paths without
+ * touching recapture logic. Gated on tick TIMESTAMPS, not tick counts, so debug divisor
+ * overrides stay correct: divisor 1 (120 Hz tick) fires ~every 4th tick, divisor 2 (60 Hz)
+ * ~every 2nd, divisor 4 (30 Hz) every tick.
+ */
+private class BackdropInvalidationGate {
+    private var lastInvalidatedTickNs = -1L
+
+    fun shouldInvalidate(tickNs: Long): Boolean {
+        if (lastInvalidatedTickNs < 0L || tickNs - lastInvalidatedTickNs >= MIN_INTERVAL_NS) {
+            lastInvalidatedTickNs = tickNs
+            return true
+        }
+        return false
+    }
+
+    private companion object {
+        const val MIN_INTERVAL_NS = 33_300_000L // 33.3 ms = old 30 Hz publish period
+    }
+}
+
 @Composable
 fun NowPlayingBackdropLayer(
     song: Song,
@@ -914,7 +941,18 @@ fun NowPlayingBackdropLayer(
         onDispose { endMotion?.invoke() }
     }
 
-    val invalidateTick: (() -> Unit) = remember(backdrop) { { backdrop?.invalidateAllGlassViews() } }
+    // One gate shared by both invalidation paths: combined rate stays <= 30/s even while
+    // the active path switches between halo and static gradients.
+    val backdropInvalidationGate = remember { BackdropInvalidationGate() }
+    val invalidateTick: (() -> Unit) = remember(backdrop, backdropInvalidationGate, ambientClock) {
+        {
+            // Phase 3 fix: halo stepping ticks at 60 Hz, but backdrop invalidation keeps the
+            // pre-Phase-3 rate — at most once per 33.3 ms of tick time.
+            if (backdropInvalidationGate.shouldInvalidate(ambientClock.tickNanos)) {
+                backdrop?.invalidateAllGlassViews()
+            }
+        }
+    }
     HaloFrameStepper(
         active = bgHaloVisible && isForeground && transitionProgress > 0.05f,
         player = player,
@@ -932,13 +970,16 @@ fun NowPlayingBackdropLayer(
 
     // Static-gradient backdrop invalidation rides the shared tick (replaces the per-driver
     // onFrameTick chain); the halo path already invalidates via HaloFrameStepper.onTicked.
-    LaunchedEffect(animateStaticBackdrop, animateHalo, ambientClock) {
+    // Phase 3 fix: this path passes the same 33.3 ms gate, restoring the <= 30/s rate.
+    LaunchedEffect(animateStaticBackdrop, animateHalo, ambientClock, backdropInvalidationGate) {
         if (!animateStaticBackdrop || animateHalo) return@LaunchedEffect
         var lastTick = ambientClock.tickNanos
         while (isActive) {
             val tick = snapshotFlow { ambientClock.tickNanos }.first { it != lastTick }
             lastTick = tick
-            backdrop?.invalidateAllGlassViews()
+            if (backdropInvalidationGate.shouldInvalidate(tick)) {
+                backdrop?.invalidateAllGlassViews()
+            }
         }
     }
 
