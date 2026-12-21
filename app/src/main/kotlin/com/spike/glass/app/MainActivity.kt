@@ -483,20 +483,23 @@ private fun ProvideAppLocals(
     }
 
     val appearance = state.appearance
-    appearance.setSystemDark(isDark)
-    appearance.reduceTransparency = state.settings.reduceTransparency
-    appearance.contrast = state.settings.highContrast
-    appearance.sample(backdropLumaEstimate(tokens), snapImmediately = true)
-    val appearanceSnap = appearance.snapshot()
-
-    val themeEnv = GlassThemeEnv(
-        tokens = tokens,
-        appearance = appearance,
-        appearanceSnapshot = appearanceSnap,
-        reduceMotion = reduceMotion,
-        reduceTransparency = state.settings.reduceTransparency,
-        highContrast = state.settings.highContrast,
-    )
+    val reduceTransparency = state.settings.reduceTransparency
+    val highContrast = state.settings.highContrast
+    val themeEnv = remember(appearance, isDark, tokens, reduceMotion, reduceTransparency, highContrast) {
+        appearance.setSystemDark(isDark)
+        appearance.reduceTransparency = reduceTransparency
+        appearance.contrast = highContrast
+        appearance.sample(backdropLumaEstimate(tokens), snapImmediately = true)
+        val appearanceSnap = appearance.snapshot()
+        GlassThemeEnv(
+            tokens = tokens,
+            appearance = appearance,
+            appearanceSnapshot = appearanceSnap,
+            reduceMotion = reduceMotion,
+            reduceTransparency = reduceTransparency,
+            highContrast = highContrast,
+        )
+    }
 
     CompositionLocalProvider(
         LocalGlassBackdrop provides state.backdropState,

@@ -309,11 +309,42 @@ object PaletteColorMath {
         } else {
             null
         }
+        // Generalize dark secondary accents beyond blue primaries (e.g. deep green + vivid red)
+        // while suppressing muted skin-like families on portraits.
+        val secondaryDarkAccent = if (warmDarkAccent == null && meanL < 0.44f) {
+            ranked.drop(1).firstOrNull {
+                hueDistanceDegrees(it.oklch.hueDegrees, primaryHue) >= 28f &&
+                    it.oklch.chroma >= 0.085f &&
+                    it.weight >= primary.weight * 0.08f &&
+                    (!hasMeaningfulNonSkin || !isSkinLike(it.oklch) || it.oklch.chroma >= 0.145f)
+            }
+        } else {
+            null
+        }
+        val secondaryAccentShare = if (secondaryDarkAccent != null && totalChromaticWeight > 0f) {
+            (secondaryDarkAccent.weight / totalChromaticWeight).coerceIn(0f, 0.45f)
+        } else {
+            0f
+        }
+        val secondaryAccentStrength = if (secondaryDarkAccent != null) {
+            smoothstep(((secondaryAccentShare - 0.05f) / 0.28f).coerceIn(0f, 1f))
+        } else {
+            0f
+        }
         val isWarm = primaryHue in 10f..85f
         val midHue = if (secondary != null) {
             val delta = signedHueDelta(primaryHue, secondary.oklch.hueDegrees)
-            val clampedDelta = delta.coerceIn(-42f, 42f)
-            normalizedHue(primaryHue.toDouble() + clampedDelta.toDouble() * 0.5)
+            if (kotlin.math.abs(delta) > 65f) {
+                // Avoid dragging complementary pairs (e.g. green + red) through muddy yellow/olive.
+                val plus = normalizedHue(primaryHue.toDouble() + if (isWarm) 12.0 else 16.0)
+                val minus = normalizedHue(primaryHue.toDouble() - if (isWarm) 12.0 else 16.0)
+                if (distanceToBand(plus, OKLCH_MUDDY_MIN, OKLCH_MUDDY_MAX) >=
+                    distanceToBand(minus, OKLCH_MUDDY_MIN, OKLCH_MUDDY_MAX)
+                ) plus else minus
+            } else {
+                val clampedDelta = delta.coerceIn(-42f, 42f)
+                normalizedHue(primaryHue.toDouble() + clampedDelta.toDouble() * 0.5)
+            }
         } else {
             val plus = normalizedHue(primaryHue.toDouble() + if (isWarm) 16.0 else 20.0)
             val minus = normalizedHue(primaryHue.toDouble() - if (isWarm) 16.0 else 20.0)
@@ -323,6 +354,8 @@ object PaletteColorMath {
         }
         val bottomHue = if (warmDarkAccent != null) {
             warmDarkAccent.oklch.hueDegrees
+        } else if (secondaryDarkAccent != null) {
+            secondaryDarkAccent.oklch.hueDegrees
         } else if (secondary != null) {
             lerpHueDegrees(primaryHue, midHue, 0.35f)
         } else {
@@ -334,13 +367,15 @@ object PaletteColorMath {
         val chromaT = smoothstep((primary.oklch.chroma - OKLCH_ACHROMATIC_CHROMA) / 0.15f)
 
         return if (isDark) {
-            val topL = lerpFloat(0.28f, 0.43f, coverBrightT)
-            val midL = lerpFloat(0.23f, 0.36f, coverBrightT)
-            val botL = lerpFloat(0.17f, 0.28f, coverBrightT)
-            val topC = lerpFloat(0.068f, 0.182f, chromaT)
-            val midC = lerpFloat(0.062f, 0.163f, chromaT)
+            val topL = lerpFloat(0.22f, 0.41f, coverBrightT)
+            val midL = lerpFloat(0.18f, 0.34f, coverBrightT)
+            val botL = lerpFloat(0.13f, 0.27f, coverBrightT)
+            val topC = lerpFloat(0.068f, 0.195f, chromaT)
+            val midC = lerpFloat(0.062f, 0.175f, chromaT)
             val botC = if (warmDarkAccent != null) {
                 warmDarkAccent.oklch.chroma.coerceIn(0.052f, 0.075f)
+            } else if (secondaryDarkAccent != null) {
+                lerpFloat(0.052f, secondaryDarkAccent.oklch.chroma.coerceIn(0.068f, 0.135f), secondaryAccentStrength)
             } else {
                 lerpFloat(0.052f, 0.126f, chromaT)
             }
@@ -350,14 +385,16 @@ object PaletteColorMath {
                 oklchToArgbGamutMapped(botL, botC, bottomHue),
             )
         } else {
-            val topC = lerpFloat(0.068f, 0.172f, chromaT)
-            val midC = lerpFloat(0.062f, 0.158f, chromaT)
+            val topC = lerpFloat(0.072f, 0.184f, chromaT)
+            val midC = lerpFloat(0.066f, 0.168f, chromaT)
             val botC = if (warmDarkAccent != null) {
                 warmDarkAccent.oklch.chroma.coerceIn(0.055f, 0.078f)
+            } else if (secondaryDarkAccent != null) {
+                lerpFloat(0.055f, secondaryDarkAccent.oklch.chroma.coerceIn(0.072f, 0.128f), secondaryAccentStrength)
             } else {
                 lerpFloat(0.052f, 0.130f, chromaT)
             }
-            val topL = ensureLightBgContrast(lerpFloat(0.58f, 0.74f, coverBrightT), topC, primaryHue)
+            val topL = ensureLightBgContrast(lerpFloat(0.52f, 0.74f, coverBrightT), topC, primaryHue)
             val midL = ensureLightBgContrast(lerpFloat(0.62f, 0.78f, coverBrightT), midC, midHue)
             val botL = ensureLightBgContrast(lerpFloat(0.66f, 0.83f, coverBrightT), botC, bottomHue)
             Triple(

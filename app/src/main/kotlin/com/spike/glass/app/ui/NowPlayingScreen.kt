@@ -785,7 +785,7 @@ fun NowPlayingBackdropLayer(
     val activeHaloSpeed = activeHaloCfg?.speed ?: 1f
 
 
-    val activeMotionWindow = isPlaying && !reduceMotion && isForeground && transitionProgress > 0.001f
+    val activeMotionWindow = isPlaying && !reduceMotion && isForeground && transitionProgress > 0.05f
     val coverBgSpeedActive = isCoverReady && coverBgEnabled && coverBgStrength > 0.004f && coverBgSpeed > 0.004f
     val topScrimSpeedActive = topScrimEnabled && topScrimAlpha > 0.004f && topScrimSpeed > 0.004f
     val bottomScrimSpeedActive = bottomScrimEnabled && bottomScrimAlpha > 0.004f && bottomScrimSpeed > 0.004f
@@ -798,14 +798,13 @@ fun NowPlayingBackdropLayer(
         onDispose { endMotion?.invoke() }
     }
 
+    val invalidateTick: (() -> Unit) = remember(backdrop) { { backdrop?.invalidateAllGlassViews() } }
     HaloFrameStepper(
-        active = bgHaloVisible && isForeground && transitionProgress > 0.001f,
+        active = bgHaloVisible && isForeground && transitionProgress > 0.05f,
         player = player,
         reduceMotion = reduceMotion,
-        onTicked = { backdrop?.invalidateAllGlassViews() },
+        onTicked = invalidateTick,
     )
-
-    val invalidateTick: (() -> Unit) = { backdrop?.invalidateAllGlassViews() }
     val coverBgSpeedPhase = rememberSpeedPhase(
         speed = coverBgSpeed,
         active = coverBgSpeedActive && activeMotionWindow,
