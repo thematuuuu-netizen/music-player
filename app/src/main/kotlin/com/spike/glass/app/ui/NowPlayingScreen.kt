@@ -64,7 +64,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -1013,8 +1012,8 @@ fun NowPlayingBackdropLayer(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = (1f - transitionProgress) * size.height
-                alpha = transitionProgress.coerceIn(0f, 1f)
+                translationY = if (transitionProgress >= 0.999f) 0f else (1f - transitionProgress.coerceIn(0f, 1f)) * size.height
+                alpha = if (transitionProgress >= 0.999f) 1f else transitionProgress.coerceIn(0f, 1f)
             }
             .background(bgBase),
     ) {
@@ -1129,9 +1128,8 @@ fun NowPlayingBackdropLayer(
                     reduceMotion = reduceMotion,
                     pauseFactor = pauseFactor,
                     maxBufferPx = haloMaxBufferPxForPixel(activeHaloPixel),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(haloAlpha),
+                    alphaScale = haloAlpha,
+                    modifier = Modifier.fillMaxSize(),
                 )
                 if (activeHaloCfg != null) {
                     HaloTintOverlay(
@@ -1555,8 +1553,8 @@ fun NowPlayingGlassOverlay(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = (1f - transitionProgress) * size.height
-                alpha = transitionProgress.coerceIn(0f, 1f)
+                translationY = if (transitionProgress >= 0.999f) 0f else (1f - transitionProgress.coerceIn(0f, 1f)) * size.height
+                alpha = if (transitionProgress >= 0.999f) 1f else transitionProgress.coerceIn(0f, 1f)
             }
             .statusBarsPadding()
             .navigationBarsPadding()
@@ -2230,19 +2228,20 @@ private fun SyncedLyricsStage(
                 label = "lyricAlpha",
             )
             val baseSp = if (isActive) 22f * fontScale else 17f * fontScale
+            val baseLineColor = if (isActive) textColor else subtextColor
+            val lineColor = baseLineColor.copy(alpha = (baseLineColor.alpha * animAlpha).coerceIn(0f, 1f))
 
             BasicText(
                 text = line.text,
                 style = TextStyle(
                     fontFamily = font,
-                    color = if (isActive) textColor else subtextColor,
+                    color = lineColor,
                     fontSize = baseSp.sp,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                     lineHeight = (baseSp * 1.3f).sp,
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .alpha(animAlpha)
                     .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
                     .clip(RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
                     .clickable { onSeekTo(line.timeMs) }

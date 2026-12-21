@@ -669,7 +669,10 @@ private fun BackdropCoordinatorAndContent(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = (1f - npProgress * 0.45f).coerceIn(0f, 1f) }
+                        .graphicsLayer {
+                            val p = npProgress.coerceIn(0f, 1f)
+                            alpha = if (p <= 0.002f) 1f else (1f - p * 0.45f).coerceIn(0f, 1f)
+                        }
                         .nestedScroll(state.dockCompactState.nestedScrollConnection)
                         .nestedScroll(state.backdropState.scrollInvalidator),
                 ) {
@@ -840,7 +843,10 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = (1f - npProgress * 0.65f).coerceIn(0f, 1f) },
+                    .graphicsLayer {
+                        val p = npProgress.coerceIn(0f, 1f)
+                        alpha = if (p <= 0.002f) 1f else (1f - p * 0.65f).coerceIn(0f, 1f)
+                    },
             ) {
                 TopRightPersistentChrome(
                     visible = !state.searchOpen,

@@ -24,6 +24,7 @@ object AgslShaders {
         uniform float4 uParams;  // x: uStrength (2.4), y: uDensity (0.5), z: phase (0..20), w: uSpeed (0.2)
         uniform float4 uView;    // x: distance (1.96), y: fovRad (1.5708), z: posX (-1.4), w: rotZRad (0.8727)
         uniform float4 uLight;   // x: brightness (1.3 * bassBoost), y: grainAmt, z: envAmt, w: bassLift
+        uniform float uAlpha;    // premultiplied surface alpha (Phase 1: alpha lives in the shader, never on a layer)
 
         float hash31(float3 p) {
             p = fract(p * 0.1031);
@@ -116,7 +117,6 @@ object AgslShaders {
         }
 
         half4 main(float2 fragCoord) {
-            half4 baseRef = uBase.eval(float2(0.5));
             float2 safeSize = max(uSize, float2(1.0));
             float2 ndc = (fragCoord / safeSize) * 2.0 - 1.0;
             float aspect = safeSize.x / safeSize.y;
@@ -170,7 +170,8 @@ object AgslShaders {
             float grain = (fract(sin(grainSeed) * 43758.5453) - 0.5) * uLight.y;
             outSrgb = clamp(outSrgb + grain, 0.0, 1.0);
 
-            return half4(outSrgb + float3(baseRef.a * 0.0), 1.0);
+            float surfA = clamp(uAlpha, 0.0, 1.0);
+            return half4(outSrgb * surfA, surfA);
         }
     """
 

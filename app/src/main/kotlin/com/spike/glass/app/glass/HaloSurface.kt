@@ -225,6 +225,7 @@ fun AnimatedHaloSurface(
     maxBufferPx: Int = 128,
     section: GradientSectionId? = null,
     configOverride: GradientSectionConfig? = null,
+    alphaScale: Float = 1f,
 ) {
     val tuningController = LocalGradientTuningController.current
     val resolvedCfg = configOverride ?: section?.let { tuningController?.configOf(it) }
@@ -238,6 +239,10 @@ fun AnimatedHaloSurface(
     val intensity = (resolvedCfg?.intensity ?: 1f).coerceAtLeast(0f)
     val softnessNorm = (resolvedCfg?.softness ?: 0.5f).coerceIn(0f, 1f)
     val matteAlpha = intensity.coerceIn(0f, 1f)
+    // Phase 1: surface alpha is applied inside the draw (shader uAlpha / paint alpha),
+    // never as a layer alpha — a persistent alpha<1 on this full-size Canvas made HWUI
+    // allocate a full-screen saveLayer on every pass (window + every glass capture).
+    val effectiveAlpha = (matteAlpha * alphaScale.coerceIn(0f, 1f)).coerceIn(0f, 1f)
 
     val density = LocalDensity.current
     val blurPx = with(density) { blurDp.dp.toPx() }
@@ -263,9 +268,10 @@ fun AnimatedHaloSurface(
     val effectivePhase = phaseTracker.advance(phase, speedFactor)
 
     Canvas(
-        modifier = modifier.graphicsLayer {
-            alpha = matteAlpha
-            renderEffect = composeBlurEffect
+        modifier = if (composeBlurEffect != null) {
+            modifier.graphicsLayer { renderEffect = composeBlurEffect }
+        } else {
+            modifier
         },
     ) {
         @Suppress("UNUSED_VARIABLE")
@@ -314,6 +320,7 @@ fun AnimatedHaloSurface(
             uniforms.grainAmt = 0.032f * grainMul
             uniforms.envAmt = 0.28f
             uniforms.bassLift = baseBassLift * intensity
+            uniforms.uAlpha = effectiveAlpha
 
             val isHardwareCanvas = drawContext.canvas.nativeCanvas.isHardwareAccelerated
             val mustRecord = !haloRecordState.hasRecorded ||
@@ -377,6 +384,7 @@ fun AnimatedHaloSurface(
             // nulling the shared effect here would expose the recorded base content to every
             // already-recorded drawLayer reference from earlier passes (§24).
             drawRect(
+                alpha = effectiveAlpha,
                 brush = brushCache.fullBrush(
                     w = size.width,
                     h = size.height,
