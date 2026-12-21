@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.tracing.trace
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -177,6 +178,7 @@ private fun computePauseMistAlpha(pauseFactor: Float, dimmedBgTopColor: Color, t
 
 /** Soft diffuse white vapour under text only (no box/scrim/outline); skipped while playing. */
 private fun Modifier.pauseMistUnderText(mistAlpha: Float): Modifier = this.drawBehind {
+    trace("np.pauseMist") {
     val a = mistAlpha.coerceIn(0f, 1f)
     if (a <= 0.004f) return@drawBehind
     val w = size.width
@@ -206,6 +208,7 @@ private fun Modifier.pauseMistUnderText(mistAlpha: Float): Modifier = this.drawB
     drawVapourPuff(cx = w * 0.50f, cy = h * 0.62f, rx = w * 0.68f, ry = h * 0.92f, peakAlpha = a * 0.44f)
     drawVapourPuff(cx = w * 0.30f, cy = h * 0.56f, rx = w * 0.46f, ry = h * 0.72f, peakAlpha = a * 0.24f)
     drawVapourPuff(cx = w * 0.70f, cy = h * 0.56f, rx = w * 0.46f, ry = h * 0.72f, peakAlpha = a * 0.24f)
+    }
 }
 
 private fun pauseMistTextShadow(mistAlpha: Float): Shadow? {
@@ -623,7 +626,7 @@ private fun VerticalGradientSurface(
                 val invLenSq = 1f / (vx * vx + vy * vy).coerceAtLeast(1f)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
                 val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, startX, startY, endX, endY, clampedPixel, colorStops)
-                if (pixelKey != pixelCache.lastPixelKey) {
+                if (pixelKey != pixelCache.lastPixelKey) trace("np.gradient.pixel.vertical") {
                     for (r in 0 until pixelCache.rows) {
                         val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
                         val rowOffset = r * pixelCache.cols
@@ -692,7 +695,7 @@ private fun LinearGradientSurface(
                 val invSpan = 1f / (2f * halfSpan)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
                 val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, cx, cy, halfSpan, activeAngleDeg, clampedPixel, colorStops)
-                if (pixelKey != pixelCache.lastPixelKey) {
+                if (pixelKey != pixelCache.lastPixelKey) trace("np.gradient.pixel.linear") {
                     for (r in 0 until pixelCache.rows) {
                         val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h - cy
                         val rowOffset = r * pixelCache.cols
@@ -743,7 +746,7 @@ private fun HaloPixelMosaicOverlay(
         val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
         val (pixels, image) = pixelCache.ensure(cols, rows)
         val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, clampedPixel, 0f, 0f, 0f, 0f, null)
-        if (pixelKey != pixelCache.lastPixelKey) {
+        if (pixelKey != pixelCache.lastPixelKey) trace("np.halo.pixelMosaic") {
             for (r in 0 until pixelCache.rows) {
                 val rowOffset = r * pixelCache.cols
                 for (c in 0 until pixelCache.cols) {
@@ -824,7 +827,7 @@ private fun HaloTintOverlay(
             val (pixels, image) = pixelCache.ensure(cols, rows)
             val ditherAmt = 0.04f + 0.09f * clampedPixel
             val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, cx, cy, radius, clampedPixel, 0f, stops)
-            if (pixelKey != pixelCache.lastPixelKey) {
+            if (pixelKey != pixelCache.lastPixelKey) trace("np.halo.tintPixel") {
                 for (r in 0 until pixelCache.rows) {
                     val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
                     val dy = py - cy

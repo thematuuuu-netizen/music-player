@@ -66,6 +66,7 @@ import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.MiniPlayerDisplayState
 import com.spike.glass.app.glass.backdropLumaEstimate
+import com.spike.glass.app.perf.FrameMetricsLogging
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.app.player.PlaybackSessionService
 import com.spike.glass.app.ui.AddToPlaylistModal
@@ -210,6 +211,7 @@ private class MusicPlayerAppState(
 class MainActivity : ComponentActivity() {
 
     private var appState: MusicPlayerAppState? = null
+    private var frameMetricsLogging: FrameMetricsLogging? = null
     private var unregisterObserver: (() -> Unit)? = null
     private lateinit var audioPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
@@ -248,6 +250,11 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Phase 0 labelling only: debug frame-metrics logging (no-op in release).
+        frameMetricsLogging = FrameMetricsLogging(
+            window = window,
+            enabled = HaloRenderDebug.debuggable,
+        ).also { it.start() }
 
         val rootFrame = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -413,6 +420,8 @@ class MainActivity : ComponentActivity() {
                         unregisterObserver = null
                     }
                     Lifecycle.Event.ON_DESTROY -> {
+                        frameMetricsLogging?.stop()
+                        frameMetricsLogging = null
                         unregisterObserver?.invoke()
                         unregisterObserver = null
                         state.backdropState.dispose()

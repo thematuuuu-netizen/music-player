@@ -8,6 +8,7 @@ import android.graphics.Shader
 import android.os.Build
 import android.util.Log
 import androidx.compose.foundation.Canvas
+import androidx.tracing.trace
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -322,7 +323,7 @@ fun AnimatedHaloSurface(
                 haloRecordState.wasHardwareCanvas != isHardwareCanvas
             if (mustRecord) {
                 haloBaseLayer.clip = false
-                haloBaseLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
+                trace("halo.record.base") { haloBaseLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
                     // Matte gradient base — never a black rect (§24): if this layer is ever drawn
                     // without its RenderEffect, it must show the matte look, not a black frame.
                     drawRect(
@@ -334,7 +335,7 @@ fun AnimatedHaloSurface(
                             softnessNorm = softnessNorm,
                         ),
                     )
-                }
+                } }
                 val (mode, fx) = backdrop.shaderHost.buildHaloEffect(
                     surfaceKey = surfaceKey,
                     nativeCanvas = drawContext.canvas.nativeCanvas,
@@ -344,9 +345,9 @@ fun AnimatedHaloSurface(
                 if (mode == ShaderRenderMode.RUNTIME_SHADER && fx != null) {
                     haloEffectLayer.clip = false
                     haloEffectLayer.renderEffect = fx
-                    haloEffectLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
+                    trace("halo.record.effect") { haloEffectLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
                         drawLayer(haloBaseLayer)
-                    }
+                    } }
                     shaderUsed = true
                 }
                 haloRecordState.uniforms.copyFrom(uniforms)

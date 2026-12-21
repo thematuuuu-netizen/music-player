@@ -1,6 +1,7 @@
 package com.spike.glass.app.glass
 
 import android.view.View
+import androidx.tracing.trace
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.Stable
@@ -53,6 +54,7 @@ class GlassBackdropState(
             available: Offset,
             source: NestedScrollSource,
         ): Offset {
+            trace("scroll.post") {
             if (consumed.x != 0f || consumed.y != 0f) {
                 if (!scrollActive) {
                     scrollActive = true
@@ -60,6 +62,7 @@ class GlassBackdropState(
                 hostView.removeCallbacks(scrollIdleReset)
                 hostView.postDelayed(scrollIdleReset, 140L)
                 notifySceneChanged()
+            }
             }
             return Offset.Zero
         }
@@ -108,7 +111,7 @@ class GlassBackdropState(
         }
     }
 
-    fun invalidateAllGlassViews() {
+    fun invalidateAllGlassViews() = trace("backdrop.invalidateAll") {
         val it = registeredGlassViews.iterator()
         while (it.hasNext()) {
             val view = it.next().get()
