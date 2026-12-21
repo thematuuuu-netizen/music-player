@@ -126,6 +126,20 @@ class GlassBackdropState(
         }
     }
 
+    /** Refreshes the shared backdrop and a glass view transitioning from hidden to visible. */
+    fun requestRevealRefresh(view: BatterySafeLiquidGlassView) {
+        if (!isForeground) return
+        backdropView?.invalidate()
+        if (view.isAttachedToWindow && view.visibility == View.VISIBLE) {
+            view.invalidate()
+            view.postOnAnimation {
+                if (isForeground && view.isAttachedToWindow && view.visibility == View.VISIBLE) {
+                    view.invalidate()
+                }
+            }
+        }
+    }
+
     fun notifySceneChanged() {
         sceneDrawTick.intValue = sceneDrawTick.intValue + 1
         backdropView?.invalidate()

@@ -386,6 +386,34 @@ private fun rememberPingPongAngleState(
     return remember(angleState) { { angleState.floatValue } }
 }
 
+/**
+ * Resolves scrim tint from HSV hue and saturation while preserving exact [baseColor] at
+ * measured defaults (`hue == defaultHue`, `saturation == 0f`). Moving hue away from
+ * [defaultHue] activates a visible tint so Hue always responds; raising saturation
+ * monotonically scales both tint mix and HSV saturation.
+ */
+private fun resolveScrimColor(
+    baseColor: Color,
+    hue: Float,
+    defaultHue: Float,
+    saturation: Float,
+    isDark: Boolean,
+): Color {
+    val normHue = normalizeHue(hue)
+    val sat = saturation.coerceIn(0f, 1f)
+    val hueDelta = kotlin.math.abs(((normHue - normalizeHue(defaultHue) + 540f) % 360f) - 180f)
+    val hueAutoMix = (hueDelta / 18f).coerceIn(0f, 1f) * 0.50f
+    val effectiveMix = (hueAutoMix + (1f - hueAutoMix) * sat).coerceIn(0f, 1f)
+    if (effectiveMix <= 0.004f) return baseColor
+    val hsvSat = (0.35f + 0.65f * sat).coerceIn(0f, 1f)
+    val hsvVal = if (isDark) 0.85f else 0.70f
+    return lerp(
+        baseColor,
+        Color.hsv(hue = normHue, saturation = hsvSat, value = hsvVal, alpha = 1f),
+        effectiveMix,
+    )
+}
+
 @Composable
 private fun VerticalGradientSurface(
     colorStops: Array<Pair<Float, Color>>,
@@ -394,26 +422,49 @@ private fun VerticalGradientSurface(
     modifier: Modifier = Modifier,
     maxBlurDp: Float = 36f,
     maxCellDp: Float = 44f,
+    angleDeg: Float = 90f,
+    centerX: Float = 0.5f,
+    centerY: Float = 0.5f,
+    defaultCenterX: Float = 0.5f,
+    defaultCenterY: Float = 0.5f,
 ) {
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
     val clampedPixel = pixelAmount.coerceIn(0f, 1f)
 
     Box(modifier = modifier.gradientBlur(blurAmount, maxBlurDp)) {
-        if (clampedPixel > 0.004f) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                if (w <= 1f || h <= 1f) return@Canvas
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 1f || h <= 1f) return@Canvas
+            val rad = angleDeg.toDouble() * PI / 180.0
+            val dx = cos(rad).toFloat()
+            val dy = sin(rad).toFloat()
+            val span = (kotlin.math.abs(dx) * w + kotlin.math.abs(dy) * h).coerceAtLeast(1f)
+            val baseStartX = w * 0.5f - dx * (span * 0.5f)
+            val baseStartY = h * 0.5f - dy * (span * 0.5f)
+            val shiftX = (centerX.coerceIn(0f, 1f) - defaultCenterX) * w
+            val shiftY = (centerY.coerceIn(0f, 1f) - defaultCenterY) * h
+            val shiftParallel = shiftX * dx + shiftY * dy
+            val startX = baseStartX + shiftX
+            val startY = baseStartY + shiftY
+            val endX = baseStartX + dx * (span + shiftParallel)
+            val endY = baseStartY + dy * (span + shiftParallel)
+            if (clampedPixel > 0.004f) {
                 val cellPx = (pixelCellSizeDp(clampedPixel, maxCellDp) * density.density).coerceAtLeast(2f)
                 val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
                 val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
                 val (pixels, image) = pixelCache.ensure(cols, rows)
+                val vx = endX - startX
+                val vy = endY - startY
+                val invLenSq = 1f / (vx * vx + vy * vy).coerceAtLeast(1f)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
                 for (r in 0 until pixelCache.rows) {
-                    val baseT = (r + 0.5f) / pixelCache.rows.toFloat()
+                    val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
                     val rowOffset = r * pixelCache.cols
                     for (c in 0 until pixelCache.cols) {
+                        val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
+                        val baseT = ((px - startX) * vx + (py - startY) * vy) * invLenSq
                         val t = (baseT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
                         pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
                     }
@@ -424,13 +475,15 @@ private fun VerticalGradientSurface(
                     dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
                     filterQuality = FilterQuality.None,
                 )
+            } else {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colorStops = colorStops,
+                        start = androidx.compose.ui.geometry.Offset(startX, startY),
+                        end = androidx.compose.ui.geometry.Offset(endX, endY),
+                    ),
+                )
             }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(colorStops = colorStops)),
-            )
         }
     }
 }
@@ -446,6 +499,10 @@ private fun LinearGradientSurface(
     maxBlurDp: Float = 28f,
     maxCellDp: Float = 28f,
     angleDegProvider: (() -> Float)? = null,
+    centerX: Float = 0.5f,
+    centerY: Float = 0.5f,
+    defaultCenterX: Float = 0.5f,
+    defaultCenterY: Float = 0.5f,
 ) {
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
@@ -461,13 +518,13 @@ private fun LinearGradientSurface(
             val dx = cos(rad).toFloat()
             val dy = sin(rad).toFloat()
             val halfSpan = (sqrt(w * w + h * h) * 0.5f * spread.coerceIn(0.15f, 1.5f)).coerceAtLeast(1f)
+            val cx = w * (0.5f + (centerX - defaultCenterX))
+            val cy = h * (0.5f + (centerY - defaultCenterY))
             if (clampedPixel > 0.004f) {
                 val cellPx = (pixelCellSizeDp(clampedPixel, maxCellDp) * density.density).coerceAtLeast(2f)
                 val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
                 val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
                 val (pixels, image) = pixelCache.ensure(cols, rows)
-                val cx = w * 0.5f
-                val cy = h * 0.5f
                 val invSpan = 1f / (2f * halfSpan)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
                 for (r in 0 until pixelCache.rows) {
@@ -487,7 +544,7 @@ private fun LinearGradientSurface(
                     filterQuality = FilterQuality.None,
                 )
             } else {
-                val center = Offset(w * 0.5f, h * 0.5f)
+                val center = Offset(cx, cy)
                 val start = Offset(center.x - dx * halfSpan, center.y - dy * halfSpan)
                 val end = Offset(center.x + dx * halfSpan, center.y + dy * halfSpan)
                 drawRect(
@@ -699,7 +756,7 @@ fun NowPlayingBackdropLayer(
     val coverBgPixel = coverBgCfg?.pixelSize ?: 0f
     val coverBgSpeed = coverBgCfg?.speed ?: 0f
 
-    val topScrimEnabled = topScrimCfg?.enabled ?: true
+    val topScrimEnabled = showHaloBackdrop && (topScrimCfg?.enabled ?: true)
     val topScrimAlpha = topScrimCfg?.intensity ?: (
         if (isDark) {
             if (showHaloBackdrop) 0.85f else 0.42f
@@ -711,7 +768,7 @@ fun NowPlayingBackdropLayer(
     val topScrimPixel = topScrimCfg?.pixelSize ?: 0f
     val topScrimSpeed = topScrimCfg?.speed ?: 0f
 
-    val bottomScrimEnabled = bottomScrimCfg?.enabled ?: true
+    val bottomScrimEnabled = showHaloBackdrop && (bottomScrimCfg?.enabled ?: true)
     val bottomScrimAlpha = bottomScrimCfg?.intensity ?: (
         if (isDark) {
             if (showHaloBackdrop) 0.88f else 0.48f
@@ -912,17 +969,13 @@ fun NowPlayingBackdropLayer(
         // Protective contrast scrim for top artist/title (NP_TOP_SCRIM)
         if (topScrimEnabled && topScrimAlpha > 0.004f) {
             val baseTopScrim = if (isDark) Color(ArtworkScrimTokens.SCRIM_TOP_ARGB) else bgBase
-            val topTintMix = (topScrimCfg?.saturation ?: 0f).coerceIn(0f, 1f)
-            val topScrimColor = if (topTintMix > 0.004f && topScrimCfg != null) {
-                lerp(
-                    baseTopScrim,
-                    Color.hsv(
-                        hue = normalizeHue(topScrimCfg.hue),
-                        saturation = 0.72f,
-                        value = if (isDark) 0.85f else 0.70f,
-                        alpha = 1f,
-                    ),
-                    topTintMix,
+            val topScrimColor = if (topScrimCfg != null) {
+                resolveScrimColor(
+                    baseColor = baseTopScrim,
+                    hue = topScrimCfg.hue,
+                    defaultHue = GradientSectionId.NP_TOP_SCRIM.defaultHue,
+                    saturation = topScrimCfg.saturation,
+                    isDark = isDark,
                 )
             } else {
                 baseTopScrim
@@ -958,23 +1011,24 @@ fun NowPlayingBackdropLayer(
                 blurAmount = topScrimBlur,
                 pixelAmount = topScrimPixel,
                 modifier = Modifier.fillMaxSize(),
+                angleDeg = topScrimCfg?.angleDeg ?: GradientSectionId.NP_TOP_SCRIM.defaultAngleDeg,
+                centerX = topScrimCfg?.centerX ?: GradientSectionId.NP_TOP_SCRIM.defaultCenterX,
+                centerY = topScrimCfg?.centerY ?: GradientSectionId.NP_TOP_SCRIM.defaultCenterY,
+                defaultCenterX = GradientSectionId.NP_TOP_SCRIM.defaultCenterX,
+                defaultCenterY = GradientSectionId.NP_TOP_SCRIM.defaultCenterY,
             )
         }
 
         // Protective contrast scrim for bottom capsule (NP_BOTTOM_SCRIM)
         if (bottomScrimEnabled && bottomScrimAlpha > 0.004f) {
             val baseBottomScrim = if (isDark) Color(ArtworkScrimTokens.SCRIM_BOTTOM_ARGB) else bgBase
-            val bottomTintMix = (bottomScrimCfg?.saturation ?: 0f).coerceIn(0f, 1f)
-            val bottomScrimColor = if (bottomTintMix > 0.004f && bottomScrimCfg != null) {
-                lerp(
-                    baseBottomScrim,
-                    Color.hsv(
-                        hue = normalizeHue(bottomScrimCfg.hue),
-                        saturation = 0.72f,
-                        value = if (isDark) 0.85f else 0.70f,
-                        alpha = 1f,
-                    ),
-                    bottomTintMix,
+            val bottomScrimColor = if (bottomScrimCfg != null) {
+                resolveScrimColor(
+                    baseColor = baseBottomScrim,
+                    hue = bottomScrimCfg.hue,
+                    defaultHue = GradientSectionId.NP_BOTTOM_SCRIM.defaultHue,
+                    saturation = bottomScrimCfg.saturation,
+                    isDark = isDark,
                 )
             } else {
                 baseBottomScrim
@@ -1004,16 +1058,22 @@ fun NowPlayingBackdropLayer(
                 baseBottomMid
             }
             VerticalGradientSurface(
+                // Stops in gradient-direction order so default 270 deg (upward) anchors opaque scrim at bottom.
                 colorStops = arrayOf(
-                    bottomStart to Color.Transparent,
-                    bottomMid to bottomScrimColor.copy(
+                    0f to bottomScrimColor.copy(alpha = bottomScrimAlpha.coerceIn(0f, 1f)),
+                    (1f - bottomMid) to bottomScrimColor.copy(
                         alpha = (bottomScrimAlpha * (0.25f + 0.35f * bottomSoft)).coerceIn(0f, 1f),
                     ),
-                    1f to bottomScrimColor.copy(alpha = bottomScrimAlpha.coerceIn(0f, 1f)),
+                    (1f - bottomStart) to Color.Transparent,
                 ),
                 blurAmount = bottomScrimBlur,
                 pixelAmount = bottomScrimPixel,
                 modifier = Modifier.fillMaxSize(),
+                angleDeg = bottomScrimCfg?.angleDeg ?: GradientSectionId.NP_BOTTOM_SCRIM.defaultAngleDeg,
+                centerX = bottomScrimCfg?.centerX ?: GradientSectionId.NP_BOTTOM_SCRIM.defaultCenterX,
+                centerY = bottomScrimCfg?.centerY ?: GradientSectionId.NP_BOTTOM_SCRIM.defaultCenterY,
+                defaultCenterX = GradientSectionId.NP_BOTTOM_SCRIM.defaultCenterX,
+                defaultCenterY = GradientSectionId.NP_BOTTOM_SCRIM.defaultCenterY,
             )
         }
 
@@ -1497,6 +1557,10 @@ fun NowPlayingGlassOverlay(
                     spread = capsuleCfg.spread,
                     blurAmount = capsuleBlur,
                     pixelAmount = capsulePixel,
+                    centerX = capsuleCfg.centerX,
+                    centerY = capsuleCfg.centerY,
+                    defaultCenterX = 0.46f,
+                    defaultCenterY = 0.42f,
                     maxBlurDp = 28f,
                     maxCellDp = 28f,
                     angleDegProvider = capsuleAngleProvider,

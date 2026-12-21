@@ -66,11 +66,13 @@ object Qwea0GlassConfigs {
         isDynamic: Boolean,
         backdropSource: View?,
     ): Int {
+        // `isDynamic` is unused by applyRegularCapsule (`enableDynamicBackground = false`);
+        // hashing it triggered redundant setter re-applies on motion/scroll edges (incl. >1s spring
+        // tail end) while GlassBackdropState already invalidates visible views on those edges.
         var key = shortSidePx.toBits()
         key = key * 31 + if (isDark) 1 else 0
         key = key * 31 + if (reduceTransparency) 1 else 0
         key = key * 31 + if (isForeground) 1 else 0
-        key = key * 31 + if (isDynamic) 1 else 0
         key = key * 31 + System.identityHashCode(backdropSource)
         return key
     }

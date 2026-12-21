@@ -627,6 +627,8 @@ fun FloatingGlassDock(
     var gearGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     var compactGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     val morphGeomTracker = remember { MorphGeomTracker() }
+    // [0..3] = last captured (scaleX, scaleY, tx, ty), [4] = 1f once visual-rest capture fired.
+    val glassMorphCaptureState = remember { FloatArray(5) { Float.NaN } }
 
     DisposableEffect(backdrop, tabHostViews) {
         val hosts = tabHostViews
@@ -1260,12 +1262,50 @@ fun FloatingGlassDock(
                             rootGlass.visibility = targetVis
                         }
                         val becameVisible = wasHidden && targetVis == View.VISIBLE
-                        if (configChanged || becameVisible) {
-                            rootGlass.invalidate()
-                        }
-                        if (becameVisible) {
+                        if (targetVis != View.VISIBLE) {
+                            glassMorphCaptureState[0] = Float.NaN
+                            glassMorphCaptureState[4] = 0f
+                        } else if (becameVisible) {
+                            if (backdrop != null) {
+                                backdrop.requestRevealRefresh(rootGlass)
+                            } else {
+                                rootGlass.invalidate()
+                            }
                             hosts.contentView.invalidate()
                             miniGlassRef?.invalidate()
+                            glassMorphCaptureState[0] = platterSx
+                            glassMorphCaptureState[1] = platterSy
+                            glassMorphCaptureState[2] = platterDx
+                            glassMorphCaptureState[3] = platterDy
+                            glassMorphCaptureState[4] = 0f
+                        } else if (configChanged) {
+                            rootGlass.invalidate()
+                            glassMorphCaptureState[0] = platterSx
+                            glassMorphCaptureState[1] = platterSy
+                            glassMorphCaptureState[2] = platterDx
+                            glassMorphCaptureState[3] = platterDy
+                            glassMorphCaptureState[4] = 0f
+                        } else if (isMorphAnimating) {
+                            val geomMoved = glassMorphCaptureState[0].isNaN() ||
+                                kotlin.math.abs(platterSx - glassMorphCaptureState[0]) > 0.004f ||
+                                kotlin.math.abs(platterSy - glassMorphCaptureState[1]) > 0.004f ||
+                                kotlin.math.abs(platterDx - glassMorphCaptureState[2]) > 0.5f ||
+                                kotlin.math.abs(platterDy - glassMorphCaptureState[3]) > 0.5f
+                            val atVisualRest = kotlin.math.abs(platterSx - 1f) <= 0.004f &&
+                                kotlin.math.abs(platterSy - 1f) <= 0.004f &&
+                                kotlin.math.abs(platterDx) <= 0.5f &&
+                                kotlin.math.abs(platterDy) <= 0.5f
+                            val needsSettledCapture = atVisualRest && glassMorphCaptureState[4] < 0.5f
+                            if (geomMoved || needsSettledCapture) {
+                                rootGlass.invalidate()
+                                glassMorphCaptureState[0] = platterSx
+                                glassMorphCaptureState[1] = platterSy
+                                glassMorphCaptureState[2] = platterDx
+                                glassMorphCaptureState[3] = platterDy
+                                if (atVisualRest) {
+                                    glassMorphCaptureState[4] = 1f
+                                }
+                            }
                         }
 
                         val droplet = hosts.dropletGlass
