@@ -195,3 +195,34 @@ phases are never rolled back.
 - Guard: `BackdropInvalidationGate` in `NowPlayingScreen.kt` (one shared gate, both
   invalidation paths; stepping stays on the full 60 Hz tick). Next trace must show
   `backdrop.invalidateAll` <= 30/s idle playing. Phone verdict pending.
+
+## 2026-12-21 — per-tick backgrounds + unisolated invalidation redrew the whole screen
+- Evidence (Perfetto 2026-12-21 19:23, build `227d0d8`, steady NP playing, 4 s window):
+  full-screen Drawing ~91/s; ambient.tick ~90/s (not clean 60 Hz); ambient.src.capsule
+  718/4s (~2x tick: two traced tick reads per capsule draw — angle + mid-stop providers);
+  ambient.src.coverBg 370/4s (background subscribed to tick despite design intent that
+  only the NP capsule gradient rotates); 6 button lenses + capsule lens ~90/s each while
+  backdrop capture stayed 23-25/s. Paused NP entries: inner glass black 40-80 ms, only
+  3-4 backdrop.invalidateAll in 500 ms (3 of 6 entries first capture ~350 ms late) while
+  Drawing frames were present — backdrop starvation because every invalidation path was
+  tick-driven and the tick is frozen while paused.
+- Proven root causes (code at `227d0d8`): (1) background Canvases subscribed to tickNanos
+  in draw, so they repainted every tick; capture/lens work followed. (2) The clock EMA fed
+  raw frame deltas: missed vsyncs (16.7 ms at 120 Hz = TWO periods) pushed EMA past
+  ~11.2 ms, flipping divisor round(16.7/ema) to 1 — tick rate oscillated 60/120 Hz (~90/s).
+  (3) All invalidateAll paths were tick-fed, hence 0/s while paused during entry.
+  Ruled out by source: QWEA0 v2.0.11 self-invalidation exists only under
+  enableDynamicBackground (false in every apply* here); buttons capture only
+  backdropContentView, never the capsule gradient (other ComposeView) — lens redraw is
+  parent invalidation, not capture.
+- Rule (Phase 4): the changed region must equal the only animated surface. Backgrounds
+  draw once per song/state change and never subscribe to the tick; the rotating capsule
+  gradient lives in its own clip layer with draw-phase-only reads and exactly one traced
+  tick read per draw; backdrop recapture fires only on real backdrop changes (song/cover,
+  entry/exit transition — forced through the 33.3 ms gate on WALL-CLOCK time so paused
+  entries capture from the first frame), never from the tick. Measure divisors from
+  missed-vsync-normalized periods, never raw deltas.
+- Guard: next trace must show ambient.tick clean 60/s, ambient.src.coverBg 0/s steady,
+  ambient.src.capsule <= 60/s, backdrop.invalidateAll 0/s steady playing,
+  lens.button.draw ~0/s steady, paused-entry first capture within one frame. Phone
+  verdict pending at time of writing.

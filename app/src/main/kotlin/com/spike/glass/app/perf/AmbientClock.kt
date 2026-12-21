@@ -173,7 +173,16 @@ fun AmbientClockRunner(
                     if (prevFrameNs != 0L) {
                         val deltaMs = (frameNs - prevFrameNs) / 1_000_000f
                         if (deltaMs in 1f..40f) {
-                            emaVsyncMs = if (samples == 0) deltaMs else emaVsyncMs * 0.9f + deltaMs * 0.1f
+                            // Phase 4 tick-rate fix: normalize missed vsyncs before the EMA.
+                            // A 16.7ms delta on this 120Hz display is TWO periods, not one slow
+                            // period; feeding raw deltas let load bursts push the EMA past
+                            // ~11.2ms, flipping the divisor to 1 (16.7/ema rounds to 1) and the
+                            // tick rate between 60/120Hz (~90/s measured 2026-12-21 19:23 instead
+                            // of clean 60/s). Dividing out the missed-frame multiple keeps the
+                            // measured period at the true 8.33ms and the divisor stable at 2.
+                            val multiples = (deltaMs / emaVsyncMs).roundToInt().coerceAtLeast(1)
+                            val periodMs = deltaMs / multiples
+                            emaVsyncMs = if (samples == 0) periodMs else emaVsyncMs * 0.9f + periodMs * 0.1f
                             samples++
                         }
                     }

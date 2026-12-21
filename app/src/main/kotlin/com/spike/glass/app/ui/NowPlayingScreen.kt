@@ -110,7 +110,6 @@ import com.spike.glass.app.glass.BatterySafeLiquidGlassView
 import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
 import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
 import com.spike.glass.app.glass.CapsulePressHaloRenderer
-import com.spike.glass.app.glass.HaloFrameStepper
 import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LocalGlassBackdrop
@@ -461,13 +460,14 @@ private fun rememberSpeedAdjustedPhase(
 }
 
 /**
- * Phase 3 draw-phase gradient phase: a pure function of wall-clock tick time, so the
- * moving-gradient look/speed is identical to the old integrated driver at constant speed
- * and cannot jump on pause/resume or divisor change. Call ONLY from draw-phase providers
- * (invoked inside Canvas draw), never from composition.
+ * Phase 4: same wall-clock phase formula as the angle provider but WITHOUT the trace section.
+ * The capsule draw reads the tick twice per frame (traced angle provider + this mid-stop);
+ * reusing the identical tick value untraced keeps exactly one `ambient.src.capsule` section
+ * per tick (was ~2x tick rate: 718 updates / 4 s at a ~90/s tick, 2026-12-21 19:23 trace).
+ * Call ONLY from the capsule draw-phase stops provider, same draw as the traced angle read.
  */
-private fun ambientGradientPhaseRad(clock: AmbientClock, source: String, speed: Float): Float {
-    val tSec = ambientTickNanos(clock, source) / 1_000_000_000.0
+private fun ambientGradientPhaseRadUntraced(clock: AmbientClock, speed: Float): Float {
+    val tSec = clock.tickNanos / 1_000_000_000.0
     return ((tSec * speed * 0.9) % (2.0 * PI)).toFloat()
 }
 
@@ -518,7 +518,6 @@ private fun resolveScrimColor(
 @Composable
 private fun VerticalGradientSurface(
     colorStops: Array<Pair<Float, Color>>,
-    colorStopsProvider: (() -> Array<Pair<Float, Color>>)? = null,
     blurAmount: Float,
     pixelAmount: Float,
     modifier: Modifier = Modifier,
@@ -553,8 +552,6 @@ private fun VerticalGradientSurface(
             val startY = baseStartY + shiftY
             val endX = baseStartX + dx * (span + shiftParallel)
             val endY = baseStartY + dy * (span + shiftParallel)
-            // Phase 3: stops provider runs HERE, in draw — the shared tick is read only in draw.
-            val drawStops = colorStopsProvider?.invoke() ?: colorStops
             if (clampedPixel > 0.004f) {
                 val cellPx = (pixelCellSizeDp(clampedPixel, maxCellDp) * density.density).coerceAtLeast(2f)
                 val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
@@ -564,7 +561,7 @@ private fun VerticalGradientSurface(
                 val vy = endY - startY
                 val invLenSq = 1f / (vx * vx + vy * vy).coerceAtLeast(1f)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
-                val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, startX, startY, endX, endY, clampedPixel, drawStops)
+                val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, startX, startY, endX, endY, clampedPixel, colorStops)
                 if (pixelKey != pixelCache.lastPixelKey) trace("np.gradient.pixel.vertical") {
                     for (r in 0 until pixelCache.rows) {
                         val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
@@ -573,7 +570,7 @@ private fun VerticalGradientSurface(
                             val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
                             val baseT = ((px - startX) * vx + (py - startY) * vy) * invLenSq
                             val t = (baseT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
-                            pixels[rowOffset + c] = sampleColorStops(drawStops, t).toArgb()
+                            pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
                         }
                     }
                     pixelCache.commit()
@@ -586,7 +583,7 @@ private fun VerticalGradientSurface(
                 )
             } else {
                 drawRect(
-                    brush = brushCache.linear(drawStops, startX, startY, endX, endY),
+                    brush = brushCache.linear(colorStops, startX, startY, endX, endY),
                 )
             }
         }
@@ -819,22 +816,20 @@ enum class NowPlayingSheet {
  * realtime `blurAmount`, `pixelAmount`, and `speed` (off = removed).
  */
 /**
- * Phase 3 fix: backdrop-invalidation rate gate. The pre-Phase-3 drivers published at 30 Hz
- * (>= 1/30 s accumulation before invoking onFrameTick/onTicked), so glass invalidation ran
- * at <= 30/s (Perfetto: `backdrop.invalidateAll` ~24/s, `lens.np.draw` ~26/s). Phase 3 moved
- * STEPPING to the 60 Hz shared tick, which silently doubled the invalidation callbacks to
- * ~60/s — `GlassBackdrop.invalidateAllGlassViews` has no internal throttle. This gate restores
- * the old rate (at most one invalidation per 33.3 ms of tick time) on both paths without
- * touching recapture logic. Gated on tick TIMESTAMPS, not tick counts, so debug divisor
- * overrides stay correct: divisor 1 (120 Hz tick) fires ~every 4th tick, divisor 2 (60 Hz)
- * ~every 2nd, divisor 4 (30 Hz) every tick.
+ * Phase 3 fix, kept in Phase 4: backdrop-invalidation rate gate — at most one invalidation
+ * per 33.3 ms. Pre-Phase-3 drivers published at 30 Hz, so `backdrop.invalidateAll` ran at
+ * ~24/s (Perfetto 2026-12-21); the 33.3 ms bound preserves that rate wherever invalidation
+ * still legitimately fires. Phase 4 feeds this gate WALL-CLOCK nanos (`System.nanoTime()`):
+ * steady-state per-tick invalidation no longer exists, and the remaining callers are the
+ * entry/exit forced captures (must fire repeatedly even while paused, when the ambient tick
+ * is frozen at 0) and cover-arrival recapture. The interval bound is identical either way.
  */
 private class BackdropInvalidationGate {
-    private var lastInvalidatedTickNs = -1L
+    private var lastInvalidatedNs = -1L
 
-    fun shouldInvalidate(tickNs: Long): Boolean {
-        if (lastInvalidatedTickNs < 0L || tickNs - lastInvalidatedTickNs >= MIN_INTERVAL_NS) {
-            lastInvalidatedTickNs = tickNs
+    fun shouldInvalidate(timestampNs: Long): Boolean {
+        if (lastInvalidatedNs < 0L || timestampNs - lastInvalidatedNs >= MIN_INTERVAL_NS) {
+            lastInvalidatedNs = timestampNs
             return true
         }
         return false
@@ -897,7 +892,6 @@ fun NowPlayingBackdropLayer(
     val coverBgStrength = coverBgCfg?.intensity ?: 1.0f
     val coverBgBlur = coverBgCfg?.blurAmount ?: 0f
     val coverBgPixel = coverBgCfg?.pixelSize ?: 0f
-    val coverBgSpeed = coverBgCfg?.speed ?: 0f
 
     val topScrimEnabled = showHaloBackdrop && (topScrimCfg?.enabled ?: true)
     val topScrimAlpha = topScrimCfg?.intensity ?: (
@@ -909,7 +903,6 @@ fun NowPlayingBackdropLayer(
     )
     val topScrimBlur = topScrimCfg?.blurAmount ?: 0f
     val topScrimPixel = topScrimCfg?.pixelSize ?: 0f
-    val topScrimSpeed = topScrimCfg?.speed ?: 0f
 
     val bottomScrimEnabled = showHaloBackdrop && (bottomScrimCfg?.enabled ?: true)
     val bottomScrimAlpha = bottomScrimCfg?.intensity ?: (
@@ -921,65 +914,48 @@ fun NowPlayingBackdropLayer(
     )
     val bottomScrimBlur = bottomScrimCfg?.blurAmount ?: 0f
     val bottomScrimPixel = bottomScrimCfg?.pixelSize ?: 0f
-    val bottomScrimSpeed = bottomScrimCfg?.speed ?: 0f
 
     val activeHaloBlur = activeHaloCfg?.blurAmount ?: 0f
     val activeHaloPixel = activeHaloCfg?.pixelSize ?: 0f
     val activeHaloSpeed = activeHaloCfg?.speed ?: 1f
 
 
+    // Phase 4: coverBg/top/bottomScrim `speed` settings are intentionally inert for the
+    // NP background surfaces (static by design; config defaults unchanged).
     val activeMotionWindow = isPlaying && !reduceMotion && isForeground && transitionProgress > 0.05f
-    val coverBgSpeedActive = isCoverReady && coverBgEnabled && coverBgStrength > 0.004f && coverBgSpeed > 0.004f
-    val topScrimSpeedActive = topScrimEnabled && topScrimAlpha > 0.004f && topScrimSpeed > 0.004f
-    val bottomScrimSpeedActive = bottomScrimEnabled && bottomScrimAlpha > 0.004f && bottomScrimSpeed > 0.004f
-    val animateHalo = bgHaloVisible && activeMotionWindow
-    val animateStaticBackdrop = (coverBgSpeedActive || topScrimSpeedActive || bottomScrimSpeedActive) && activeMotionWindow
-    val animateBackdrop = animateHalo || animateStaticBackdrop
 
-    DisposableEffect(backdrop, animateBackdrop) {
-        val endMotion = if (animateBackdrop) backdrop?.beginAnimationMotion() else null
-        onDispose { endMotion?.invoke() }
-    }
-
-    // One gate shared by both invalidation paths: combined rate stays <= 30/s even while
-    // the active path switches between halo and static gradients.
+    // Phase 4: background gradients (cover-bg, scrims, coverless halo) are STATIC by design —
+    // the rotating gradient exists only on the big NP capsule. They draw once per song/state
+    // change and never subscribe to the ambient tick (no tick consumers, no draw-phase tick
+    // reads). The NP halo stepper is gone: haloPhase now advances only from the library
+    // mini-player stepper, which is inactive while NP is open, so the speed-adjusted halo
+    // phase below freezes at its accumulated value with zero snapshot writes.
+    //
+    // Backdrop invalidation likewise no longer rides the tick. Through the kept 33.3 ms gate
+    // it fires only on real backdrop changes: throughout the sheet entry/exit transition
+    // (forced captures, including while paused) and when the cover bitmap arrives. Steady
+    // state emits zero backdrop.invalidateAll.
     val backdropInvalidationGate = remember { BackdropInvalidationGate() }
-    val invalidateTick: (() -> Unit) = remember(backdrop, backdropInvalidationGate, ambientClock) {
-        {
-            // Phase 3 fix: halo stepping ticks at 60 Hz, but backdrop invalidation keeps the
-            // pre-Phase-3 rate — at most once per 33.3 ms of tick time.
-            if (backdropInvalidationGate.shouldInvalidate(ambientClock.tickNanos)) {
+    val currentTransitionProgress by rememberUpdatedState(transitionProgress)
+    LaunchedEffect(backdropInvalidationGate) {
+        // snapshotFlow emits the current progress immediately on collect (first capture within
+        // a frame of entry start), then once per transition frame; settled progress stays
+        // constant and emits nothing. Fed with WALL-CLOCK nanos: while paused the ambient
+        // clock emits no ticks (the entry-starvation case this fixes), so a tick-time gate
+        // would never re-fire. The 33.3 ms bound is identical either way.
+        snapshotFlow { currentTransitionProgress }.collect { p ->
+            if (p > 0.001f && p < 0.999f &&
+                backdropInvalidationGate.shouldInvalidate(System.nanoTime())
+            ) {
                 backdrop?.invalidateAllGlassViews()
             }
         }
     }
-    HaloFrameStepper(
-        active = bgHaloVisible && isForeground && transitionProgress > 0.05f,
-        player = player,
-        reduceMotion = reduceMotion,
-        clock = ambientClock,
-        onTicked = invalidateTick,
-    )
-    // Phase 3: every ambient consumer registers only while playing + visible + foreground
-    // (activeMotionWindow already encodes isPlaying && !reduceMotion && isForeground).
-    // Paused/covered/Recents => no registration => clock ticks stop => last phase frozen.
-    rememberAmbientConsumer(ambientClock, "coverBg", coverBgSpeedActive && activeMotionWindow)
-    rememberAmbientConsumer(ambientClock, "topScrim", topScrimSpeedActive && activeMotionWindow)
-    rememberAmbientConsumer(ambientClock, "bottomScrim", bottomScrimSpeedActive && activeMotionWindow)
-    rememberAmbientConsumer(ambientClock, "halo", bgHaloVisible && activeMotionWindow)
-
-    // Static-gradient backdrop invalidation rides the shared tick (replaces the per-driver
-    // onFrameTick chain); the halo path already invalidates via HaloFrameStepper.onTicked.
-    // Phase 3 fix: this path passes the same 33.3 ms gate, restoring the <= 30/s rate.
-    LaunchedEffect(animateStaticBackdrop, animateHalo, ambientClock, backdropInvalidationGate) {
-        if (!animateStaticBackdrop || animateHalo) return@LaunchedEffect
-        var lastTick = ambientClock.tickNanos
-        while (isActive) {
-            val tick = snapshotFlow { ambientClock.tickNanos }.first { it != lastTick }
-            lastTick = tick
-            if (backdropInvalidationGate.shouldInvalidate(tick)) {
-                backdrop?.invalidateAllGlassViews()
-            }
+    LaunchedEffect(song.id, isCoverReady) {
+        // The cover bitmap arrives asynchronously after a song change and changes backdrop
+        // pixels: one gated recapture keeps glass refraction matched to the new backdrop.
+        if (isCoverReady && backdropInvalidationGate.shouldInvalidate(System.nanoTime())) {
+            backdrop?.invalidateAllGlassViews()
         }
     }
 
@@ -1092,22 +1068,13 @@ fun NowPlayingBackdropLayer(
                 } else {
                     0.50f
                 }
-                // Phase 3: moving mid-stop is computed in draw from the shared tick.
+                // Phase 4: static background — drawn once per song/state change, never per tick.
                 VerticalGradientSurface(
                     colorStops = arrayOf(
                         0f to topColor,
                         baseMidStop to midColor,
                         1f to bottomColor,
                     ),
-                    colorStopsProvider = if (coverBgSpeed > 0.004f) {
-                        {
-                            val m = (baseMidStop + sin(ambientGradientPhaseRad(ambientClock, "coverBg", coverBgSpeed)) * 0.12f)
-                                .coerceIn(0.06f, 0.94f)
-                            arrayOf(0f to topColor, m to midColor, 1f to bottomColor)
-                        }
-                    } else {
-                        null
-                    },
                     blurAmount = coverBgBlur,
                     pixelAmount = coverBgPixel,
                     modifier = Modifier.fillMaxSize(),
@@ -1186,22 +1153,13 @@ fun NowPlayingBackdropLayer(
             val topScrimMidColor = topScrimColor.copy(
                 alpha = (topScrimAlpha * (0.25f + 0.35f * topSoft)).coerceIn(0f, 1f),
             )
-            // Phase 3: moving mid-stop is computed in draw from the shared tick.
+            // Phase 4: static background — drawn once per song/state change, never per tick.
             VerticalGradientSurface(
                 colorStops = arrayOf(
                     0f to topScrimTopColor,
                     baseTopMid to topScrimMidColor,
                     topEnd to Color.Transparent,
                 ),
-                colorStopsProvider = if (topScrimSpeed > 0.004f) {
-                    {
-                        val m = (baseTopMid + sin(ambientGradientPhaseRad(ambientClock, "topScrim", topScrimSpeed)) * (topEnd * 0.22f))
-                            .coerceIn(0.02f, (topEnd - 0.02f).coerceAtLeast(0.02f))
-                        arrayOf(0f to topScrimTopColor, m to topScrimMidColor, topEnd to Color.Transparent)
-                    }
-                } else {
-                    null
-                },
                 blurAmount = topScrimBlur,
                 pixelAmount = topScrimPixel,
                 modifier = Modifier.fillMaxSize(),
@@ -1249,7 +1207,7 @@ fun NowPlayingBackdropLayer(
             val bottomScrimMidColor = bottomScrimColor.copy(
                 alpha = (bottomScrimAlpha * (0.25f + 0.35f * bottomSoft)).coerceIn(0f, 1f),
             )
-            // Phase 3: moving mid-stop is computed in draw from the shared tick.
+            // Phase 4: static background — drawn once per song/state change, never per tick.
             VerticalGradientSurface(
                 // Stops in gradient-direction order so default 270 deg (upward) anchors opaque scrim at bottom.
                 colorStops = arrayOf(
@@ -1257,15 +1215,6 @@ fun NowPlayingBackdropLayer(
                     (1f - baseBottomMid) to bottomScrimMidColor,
                     (1f - bottomStart) to Color.Transparent,
                 ),
-                colorStopsProvider = if (bottomScrimSpeed > 0.004f) {
-                    {
-                        val m = (baseBottomMid + sin(ambientGradientPhaseRad(ambientClock, "bottomScrim", bottomScrimSpeed)) * (bottomHeight * 0.22f))
-                            .coerceIn((bottomStart + 0.02f).coerceAtMost(0.98f), 0.98f)
-                        arrayOf(0f to bottomScrimTopColor, (1f - m) to bottomScrimMidColor, (1f - bottomStart) to Color.Transparent)
-                    }
-                } else {
-                    null
-                },
                 blurAmount = bottomScrimBlur,
                 pixelAmount = bottomScrimPixel,
                 modifier = Modifier.fillMaxSize(),
@@ -1773,7 +1722,7 @@ fun NowPlayingGlassOverlay(
                     ),
                     colorStopsProvider = if (capsuleSpeed > 0.004f) {
                         {
-                            val m = (baseMidStop + sin(ambientGradientPhaseRad(ambientClock, "capsule", capsuleSpeed)) * 0.14f)
+                            val m = (baseMidStop + sin(ambientGradientPhaseRadUntraced(ambientClock, capsuleSpeed)) * 0.14f)
                                 .coerceIn(0.08f, 0.92f)
                             arrayOf(0f to baseCol, m to sheenColor, 1f to tailColor)
                         }
