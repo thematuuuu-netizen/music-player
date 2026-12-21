@@ -39,7 +39,6 @@ object DesignTokens {
     const val REF_VIEWPORT_HEIGHT_DP: Float = 904f
 
     // Spacing scale (`design-tokens.json`)
-    val spacingDp: IntArray = intArrayOf(4, 8, 16, 24, 32, 48, 64)
     const val SPACE_XS_DP: Float = 4f
     const val SPACE_SM_DP: Float = 8f
     const val SPACE_SM_MD_DP: Float = 12f
@@ -56,7 +55,6 @@ object DesignTokens {
     const val RADIUS_LG_DP: Float = 24f
 
     // Typography scale (`design-tokens.json`)
-    val typeSp: IntArray = intArrayOf(12, 14, 16, 18, 20, 24, 30, 36)
 
     // Frame budget (`design-tokens.json` + `performance.md`)
     const val FRAME_BUDGET_MS: Float = 16.7f

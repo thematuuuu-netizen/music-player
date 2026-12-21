@@ -1,7 +1,6 @@
 package com.spike.glass.app.glass
 
 import android.view.View
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.Stable
@@ -9,19 +8,14 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import com.spike.glass.design.optics.GlassAppearance
 import com.spike.glass.design.optics.GlassAppearanceSnapshot
 import com.spike.glass.design.tokens.AppColorTokens
-import com.spike.glass.design.tokens.DesignTokens
-import com.spike.glass.design.tokens.GlassMatteTokens
 import java.lang.ref.WeakReference
 
 /**
@@ -172,33 +166,6 @@ data class GlassThemeEnv(
 val LocalGlassBackdrop = compositionLocalOf<GlassBackdropState?> { null }
 val LocalGlassThemeEnv = compositionLocalOf<GlassThemeEnv?> { null }
 
-@Composable
-fun rememberGlassBackdropState(
-    shaderHost: HardwareShaderHost = remember { HardwareShaderHost() },
-): GlassBackdropState {
-    val frameVersion = remember { mutableIntStateOf(0) }
-    val sceneDrawTick = remember { mutableIntStateOf(0) }
-    val view = LocalView.current
-    return remember(shaderHost, view) {
-        GlassBackdropState(
-            shaderHost = shaderHost,
-            frameVersion = frameVersion,
-            sceneDrawTick = sceneDrawTick,
-            hostView = view,
-        )
-    }
-}
-
-internal fun tabIconColor(snapshot: GlassAppearanceSnapshot, selected: Boolean, accentColor: Color): Color {
-    return if (selected) {
-        accentColor
-    } else if (snapshot.isDark) {
-        Color(GlassMatteTokens.TAB_INK_DARK_ARGB).copy(alpha = 0.85f)
-    } else {
-        Color(GlassMatteTokens.TAB_INK_LIGHT_ARGB).copy(alpha = 0.85f)
-    }
-}
-
 internal fun backdropLumaEstimate(tokens: AppColorTokens): Double {
     val bg = tokens.backgroundArgb
     val r = ((bg shr 16) and 0xFF) / 255.0
@@ -206,6 +173,3 @@ internal fun backdropLumaEstimate(tokens: AppColorTokens): Double {
     val b = (bg and 0xFF) / 255.0
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
-
-internal fun checkTouchTargetDp(sizeDp: Float): Float =
-    sizeDp.coerceAtLeast(DesignTokens.MIN_TOUCH_TARGET_DP)

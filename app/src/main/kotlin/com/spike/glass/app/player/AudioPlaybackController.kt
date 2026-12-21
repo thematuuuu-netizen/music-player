@@ -709,8 +709,7 @@ class AudioPlaybackController(
                     }
                     val rootFreq = midiToHz(rootMidi + chordRootOffset) * curPitch
                     val thirdFreq = rootFreq * 1.1892
-                    val leadIntervals = intArrayOf(0, 3, 7, 10, 12, 10, 7, 3)
-                    val leadFreq = midiToHz(rootMidi + 12 + chordRootOffset + leadIntervals[stepIdx]) * curPitch
+                    val leadFreq = midiToHz(rootMidi + 12 + chordRootOffset + LEAD_INTERVALS[stepIdx]) * curPitch
 
                     val kickActive = (beatTime.toInt() % 2 == 0)
                     val kickEnv = if (kickActive) exp(-beatPhase * 9.5) else exp(-beatPhase * 4.5) * 0.25
@@ -758,5 +757,9 @@ class AudioPlaybackController(
 
     companion object {
         private const val SAMPLE_RATE_HZ = 22050
+
+        // Hoisted out of the per-sample synthesis loop: allocating this array for every
+        // sample (22,050/sec while a synthetic track plays) was pure GC churn.
+        private val LEAD_INTERVALS = intArrayOf(0, 3, 7, 10, 12, 10, 7, 3)
     }
 }

@@ -157,8 +157,6 @@ private const val NP_CAPSULE_ANGLE_DEG_PER_SEC = 28f
 private const val NP_CAPSULE_HARMONY_EASE_MS = 550
 private const val NP_CAPSULE_DEFAULT_HUE = 194f
 private const val NP_CAPSULE_DEFAULT_SAT = 0.71f
-private val NP_CAPSULE_HALO_PALETTE = Triple(0xFFff5005L, 0xFFd0bce1L, 0xFFdbba95L)
-
 /** `§4`: eases one gradient palette colour toward dark monochrome as the pause factor rises. */
 private fun Color.pauseAdjusted(factor: Float): Color =
     if (factor <= 0f) {
@@ -237,17 +235,6 @@ private fun mapSpreadAnchored(
     }
 }
 
-private fun scaledHaloBassLift(rawBassLift: Float, cfg: GradientSectionConfig?): Float {
-    if (cfg == null) return rawBassLift
-    // Keep pre-Phase-2 NP_COVERLESS_BG spread anchor (0.65f) so Bass Lift ratio stays unchanged.
-    val baseSpread = if (cfg.id == GradientSectionId.NP_COVERLESS_BG) {
-        0.65f
-    } else {
-        cfg.id.defaultSpread.coerceAtLeast(0.15f)
-    }
-    return (rawBassLift * (cfg.spread / baseSpread)).coerceAtLeast(0f)
-}
-
 /** Applies realtime RenderEffect blur when `blurAmount > 0`; returns `this` unchanged when off. */
 private fun Modifier.gradientBlur(blurAmount: Float, maxBlurDp: Float = 36f): Modifier {
     val b = blurAmount.coerceIn(0f, 1f)
@@ -295,6 +282,11 @@ private fun cellDither(col: Int, row: Int): Float {
 }
 
 private class PixelBitmapCache {
+    // Key of the last pixel field committed into [bitmap]. One Canvas draw pass is not
+    // the only pass per frame (QWEA0 glass captures and screenshot replays re-execute
+    // it with identical inputs), so identical inputs must not recompute up to
+    // 128x192 samples + setPixels on every pass.
+    var lastPixelKey: Long = Long.MIN_VALUE
     var cols: Int = 0
     var rows: Int = 0
     var pixels: IntArray = IntArray(0)
@@ -317,6 +309,109 @@ private class PixelBitmapCache {
 
     fun commit() {
         bitmap?.setPixels(pixels, 0, cols, 0, 0, cols, rows)
+    }
+}
+
+private fun gradientPixelKey(
+    w: Float,
+    h: Float,
+    cols: Int,
+    rows: Int,
+    p0: Float,
+    p1: Float,
+    p2: Float,
+    p3: Float,
+    p4: Float,
+    stops: Array<Pair<Float, Color>>?,
+): Long {
+    var k = w.toBits().toLong()
+    k = k * 31 + h.toBits()
+    k = k * 31 + cols
+    k = k * 31 + rows
+    k = k * 31 + p0.toBits()
+    k = k * 31 + p1.toBits()
+    k = k * 31 + p2.toBits()
+    k = k * 31 + p3.toBits()
+    k = k * 31 + p4.toBits()
+    k = k * 31 + (stops?.size ?: 0)
+    if (stops != null) {
+        for ((pos, color) in stops) {
+            k = k * 31 + pos.toBits()
+            k = k * 31 + color.value.toLong()
+        }
+    }
+    return k
+}
+
+/**
+ * Brush cache for the non-pixel gradient paths: `Brush.linearGradient/radialGradient`
+ * built a fresh brush (and shader) on every draw pass of every capture. The cached
+ * brush is reused only on an exact field-for-field match of stops + geometry.
+ */
+private class GradientBrushCache {
+    private var lastStops: Array<Pair<Float, Color>>? = null
+    private var lastP0 = 0f
+    private var lastP1 = 0f
+    private var lastP2 = 0f
+    private var lastP3 = 0f
+    private var brush: Brush? = null
+
+    private fun matches(
+        stops: Array<Pair<Float, Color>>,
+        p0: Float, p1: Float, p2: Float, p3: Float,
+    ): Boolean {
+        val cachedStops = lastStops ?: return false
+        if (brush == null) return false
+        if (lastP0 != p0 || lastP1 != p1 || lastP2 != p2 || lastP3 != p3) return false
+        if (cachedStops.size != stops.size) return false
+        for (i in stops.indices) {
+            if (cachedStops[i] != stops[i]) return false
+        }
+        return true
+    }
+
+    private fun store(
+        stops: Array<Pair<Float, Color>>,
+        p0: Float, p1: Float, p2: Float, p3: Float,
+        fresh: Brush,
+    ): Brush {
+        lastStops = stops.copyOf()
+        lastP0 = p0
+        lastP1 = p1
+        lastP2 = p2
+        lastP3 = p3
+        brush = fresh
+        return fresh
+    }
+
+    fun linear(
+        stops: Array<Pair<Float, Color>>,
+        startX: Float, startY: Float, endX: Float, endY: Float,
+    ): Brush {
+        if (matches(stops, startX, startY, endX, endY)) return brush!!
+        return store(
+            stops, startX, startY, endX, endY,
+            Brush.linearGradient(
+                colorStops = stops,
+                start = Offset(startX, startY),
+                end = Offset(endX, endY),
+            ),
+        )
+    }
+
+    fun radial(
+        stops: Array<Pair<Float, Color>>,
+        centerX: Float, centerY: Float, radius: Float,
+    ): Brush {
+        if (matches(stops, centerX, centerY, radius, 0f)) return brush!!
+        return store(
+            stops, centerX, centerY, radius, 0f,
+            Brush.radialGradient(
+                colorStops = stops,
+                center = Offset(centerX, centerY),
+                radius = radius,
+            ),
+        )
     }
 }
 
@@ -372,13 +467,20 @@ private fun rememberSpeedPhase(
     LaunchedEffect(active, reduceMotion, safeSpeed > 0.004f) {
         if (!active || reduceMotion || safeSpeed <= 0.004f) return@LaunchedEffect
         var lastNs = 0L
+        var accumSec = 0f
         while (true) {
             withFrameNanos { ns ->
                 val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
                 lastNs = ns
-                if (dt > 0f) {
-                    phase = (phase + dt * currentSpeed * 0.9f) % (2.0 * PI).toFloat()
+                // Publish at 30 fps, not 60: this phase only feeds smooth sinusoidal
+                // gradient offsets (and the glass-invalidate tick), where 30 Hz is
+                // visually identical but halves the full-layer recompositions and the
+                // per-glass backdrop captures driven from here while playing.
+                accumSec += dt
+                if (accumSec >= 1f / 30f) {
+                    phase = (phase + accumSec * currentSpeed * 0.9f) % (2.0 * PI).toFloat()
                     currentOnFrameTick?.invoke()
+                    accumSec = 0f
                 }
             }
         }
@@ -413,11 +515,20 @@ private fun rememberPingPongAngleState(
     LaunchedEffect(active, reduceMotion, safeSpeed > 0.004f) {
         if (!active || reduceMotion || safeSpeed <= 0.004f) return@LaunchedEffect
         var lastNs = 0L
+        var accumSec = 0f
         while (true) {
             withFrameNanos { ns ->
                 val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
                 lastNs = ns
-                val step = dt * currentSpeed * NP_CAPSULE_ANGLE_DEG_PER_SEC
+                // 30 fps publish (see rememberSpeedPhase): the angle feeds a smooth
+                // Canvas gradient, so half-rate writes are visually identical while
+                // paused-on-NP no longer spins the frame loop at 60 Hz for nothing.
+                accumSec += dt
+                if (accumSec < 1f / 30f) {
+                    return@withFrameNanos
+                }
+                val step = accumSec * currentSpeed * NP_CAPSULE_ANGLE_DEG_PER_SEC
+                accumSec = 0f
                 if (step > 0f && step.isFinite()) {
                     val span = 360f
                     val cycle = 2f * span
@@ -481,6 +592,7 @@ private fun VerticalGradientSurface(
 ) {
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
+    val brushCache = remember { GradientBrushCache() }
     val clampedPixel = pixelAmount.coerceIn(0f, 1f)
 
     Box(modifier = modifier.gradientBlur(blurAmount, maxBlurDp)) {
@@ -510,17 +622,21 @@ private fun VerticalGradientSurface(
                 val vy = endY - startY
                 val invLenSq = 1f / (vx * vx + vy * vy).coerceAtLeast(1f)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
-                for (r in 0 until pixelCache.rows) {
-                    val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
-                    val rowOffset = r * pixelCache.cols
-                    for (c in 0 until pixelCache.cols) {
-                        val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
-                        val baseT = ((px - startX) * vx + (py - startY) * vy) * invLenSq
-                        val t = (baseT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
-                        pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, startX, startY, endX, endY, clampedPixel, colorStops)
+                if (pixelKey != pixelCache.lastPixelKey) {
+                    for (r in 0 until pixelCache.rows) {
+                        val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
+                        val rowOffset = r * pixelCache.cols
+                        for (c in 0 until pixelCache.cols) {
+                            val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
+                            val baseT = ((px - startX) * vx + (py - startY) * vy) * invLenSq
+                            val t = (baseT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                            pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                        }
                     }
+                    pixelCache.commit()
+                    pixelCache.lastPixelKey = pixelKey
                 }
-                pixelCache.commit()
                 drawImage(
                     image = image,
                     dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
@@ -528,11 +644,7 @@ private fun VerticalGradientSurface(
                 )
             } else {
                 drawRect(
-                    brush = Brush.linearGradient(
-                        colorStops = colorStops,
-                        start = androidx.compose.ui.geometry.Offset(startX, startY),
-                        end = androidx.compose.ui.geometry.Offset(endX, endY),
-                    ),
+                    brush = brushCache.linear(colorStops, startX, startY, endX, endY),
                 )
             }
         }
@@ -557,6 +669,7 @@ private fun LinearGradientSurface(
 ) {
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
+    val brushCache = remember { GradientBrushCache() }
     val clampedPixel = pixelAmount.coerceIn(0f, 1f)
 
     Box(modifier = modifier.gradientBlur(blurAmount, maxBlurDp)) {
@@ -578,17 +691,21 @@ private fun LinearGradientSurface(
                 val (pixels, image) = pixelCache.ensure(cols, rows)
                 val invSpan = 1f / (2f * halfSpan)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
-                for (r in 0 until pixelCache.rows) {
-                    val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h - cy
-                    val rowOffset = r * pixelCache.cols
-                    for (c in 0 until pixelCache.cols) {
-                        val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w - cx
-                        val rawT = (px * dx + py * dy + halfSpan) * invSpan
-                        val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
-                        pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, cx, cy, halfSpan, activeAngleDeg, clampedPixel, colorStops)
+                if (pixelKey != pixelCache.lastPixelKey) {
+                    for (r in 0 until pixelCache.rows) {
+                        val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h - cy
+                        val rowOffset = r * pixelCache.cols
+                        for (c in 0 until pixelCache.cols) {
+                            val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w - cx
+                            val rawT = (px * dx + py * dy + halfSpan) * invSpan
+                            val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                            pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                        }
                     }
+                    pixelCache.commit()
+                    pixelCache.lastPixelKey = pixelKey
                 }
-                pixelCache.commit()
                 drawImage(
                     image = image,
                     dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
@@ -599,11 +716,7 @@ private fun LinearGradientSurface(
                 val start = Offset(center.x - dx * halfSpan, center.y - dy * halfSpan)
                 val end = Offset(center.x + dx * halfSpan, center.y + dy * halfSpan)
                 drawRect(
-                    brush = Brush.linearGradient(
-                        colorStops = colorStops,
-                        start = start,
-                        end = end,
-                    ),
+                    brush = brushCache.linear(colorStops, start.x, start.y, end.x, end.y),
                 )
             }
         }
@@ -629,20 +742,24 @@ private fun HaloPixelMosaicOverlay(
         val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
         val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
         val (pixels, image) = pixelCache.ensure(cols, rows)
-        for (r in 0 until pixelCache.rows) {
-            val rowOffset = r * pixelCache.cols
-            for (c in 0 until pixelCache.cols) {
-                val d = cellDither(c, r)
-                val shadeAlpha = (if (d >= 0f) d * 0.34f else (-d) * 0.40f) * clampedPixel
-                val shadeColor = if (d >= 0f) {
-                    Color.White.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
-                } else {
-                    Color.Black.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
+        val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, clampedPixel, 0f, 0f, 0f, 0f, null)
+        if (pixelKey != pixelCache.lastPixelKey) {
+            for (r in 0 until pixelCache.rows) {
+                val rowOffset = r * pixelCache.cols
+                for (c in 0 until pixelCache.cols) {
+                    val d = cellDither(c, r)
+                    val shadeAlpha = (if (d >= 0f) d * 0.34f else (-d) * 0.40f) * clampedPixel
+                    val shadeColor = if (d >= 0f) {
+                        Color.White.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
+                    } else {
+                        Color.Black.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
+                    }
+                    pixels[rowOffset + c] = shadeColor.toArgb()
                 }
-                pixels[rowOffset + c] = shadeColor.toArgb()
             }
+            pixelCache.commit()
+            pixelCache.lastPixelKey = pixelKey
         }
-        pixelCache.commit()
         drawImage(
             image = image,
             dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
@@ -676,6 +793,7 @@ private fun HaloTintOverlay(
     if (cfg.saturation <= 0.004f || cfg.intensity <= 0.004f) return
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
+    val brushCache = remember { GradientBrushCache() }
     val clampedPixel = cfg.pixelSize.coerceIn(0f, 1f)
 
     Canvas(modifier = modifier) {
@@ -705,19 +823,23 @@ private fun HaloTintOverlay(
             val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
             val (pixels, image) = pixelCache.ensure(cols, rows)
             val ditherAmt = 0.04f + 0.09f * clampedPixel
-            for (r in 0 until pixelCache.rows) {
-                val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
-                val dy = py - cy
-                val rowOffset = r * pixelCache.cols
-                for (c in 0 until pixelCache.cols) {
-                    val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
-                    val dx = px - cx
-                    val rawT = sqrt(dx * dx + dy * dy) / radius
-                    val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
-                    pixels[rowOffset + c] = sampleColorStops(stops, t).toArgb()
+            val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, cx, cy, radius, clampedPixel, 0f, stops)
+            if (pixelKey != pixelCache.lastPixelKey) {
+                for (r in 0 until pixelCache.rows) {
+                    val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
+                    val dy = py - cy
+                    val rowOffset = r * pixelCache.cols
+                    for (c in 0 until pixelCache.cols) {
+                        val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
+                        val dx = px - cx
+                        val rawT = sqrt(dx * dx + dy * dy) / radius
+                        val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                        pixels[rowOffset + c] = sampleColorStops(stops, t).toArgb()
+                    }
                 }
+                pixelCache.commit()
+                pixelCache.lastPixelKey = pixelKey
             }
-            pixelCache.commit()
             drawImage(
                 image = image,
                 dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
@@ -725,11 +847,7 @@ private fun HaloTintOverlay(
             )
         } else {
             drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = stops,
-                    center = Offset(cx, cy),
-                    radius = radius,
-                ),
+                brush = brushCache.radial(stops, cx, cy, radius),
             )
         }
     }

@@ -138,14 +138,6 @@ class LensFlex(var driftPerState: Double) {
     val drift: Double
         get() = shiftSpring.value
 
-    fun snapZero() {
-        stateSpring.snap(0.0)
-        xSpring.snap(1.0)
-        ySpring.snap(1.0)
-        shiftSpring.snap(0.0)
-        smoothedVelocity = 0.0
-        kicked = 0.0
-    }
 
     fun aim() {
         val m = stateSpring.value.coerceIn(-LIMIT, LIMIT)

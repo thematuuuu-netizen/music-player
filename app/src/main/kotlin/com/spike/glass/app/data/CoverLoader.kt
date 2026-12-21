@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.spike.glass.design.player.PaletteColorMath
@@ -34,7 +35,12 @@ import kotlin.math.max
  * Coverless tracks return `null` so the animated Halo fills their circular/square artwork slots.
  */
 object CoverLoader {
-    private val bitmapCache = LruCache<String, ImageBitmap>(48)
+    // Byte-sized (32 MB): the old entry-count cap of 48 allowed 48 x 768px bitmaps
+    // (~113 MB) to accumulate while scrolling a large library.
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(32 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.asAndroidBitmap().byteCount / 1024).coerceAtLeast(1)
+    }
     private val missingArtCache = LruCache<String, Boolean>(256)
     private val paletteCache = LruCache<String, Triple<Long, Long, Long>>(32)
 

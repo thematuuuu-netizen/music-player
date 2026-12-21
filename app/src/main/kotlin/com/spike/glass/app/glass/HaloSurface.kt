@@ -144,6 +144,23 @@ private class HaloBrushCache {
 }
 
 /**
+ * Last-recorded state for the two shared Halo layers. One backdrop draw pass is not the
+ * only pass per frame: every QWEA0 glass view capturing the backdrop re-executes this
+ * Canvas (and a system screenshot replays it again), all with IDENTICAL uniforms. The
+ * old code re-recorded both layers on every pass; now a pass records only when the
+ * uniform set, buffer size or canvas hardware-ness actually changed, and otherwise
+ * replays the existing layer content — same pixels, a fraction of the work.
+ */
+private class HaloRecordState {
+    val uniforms: HaloUniforms = HaloUniforms()
+    var widthPx: Float = 0f
+    var heightPx: Float = 0f
+    var wasHardwareCanvas: Boolean = false
+    var hasRecorded: Boolean = false
+    var lastShaderUsed: Boolean = false
+}
+
+/**
  * Debug-only flicker instrumentation (`KNOWN-BUGS.md` §24). NEVER active in release: counters
  * only advance when [debuggable] is set from `ApplicationInfo.FLAG_DEBUGGABLE` at startup, and
  * the release build never sets it, so the hot path is one volatile read.
@@ -240,6 +257,7 @@ fun AnimatedHaloSurface(
     val uniforms = remember { HaloUniforms() }
     val surfaceKey = remember { Any() }
     val brushCache = remember { HaloBrushCache() }
+    val haloRecordState = remember { HaloRecordState() }
     val phaseTracker = remember { HaloPhaseTracker() }
     val effectivePhase = phaseTracker.advance(phase, speedFactor)
 
@@ -278,20 +296,6 @@ fun AnimatedHaloSurface(
 
         var shaderUsed = false
         if (backdrop != null) {
-            haloBaseLayer.clip = false
-            haloBaseLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
-                // Matte gradient base — never a black rect (§24): if this layer is ever drawn
-                // without its RenderEffect, it must show the matte look, not a black frame.
-                drawRect(
-                    brush = brushCache.baseBrush(
-                        w = haloW.toFloat(),
-                        h = haloH.toFloat(),
-                        haloCfg = haloCfg,
-                        pauseFactor = pauseFactor,
-                        softnessNorm = softnessNorm,
-                    ),
-                )
-            }
             uniforms.widthPx = haloW.toFloat()
             uniforms.heightPx = haloH.toFloat()
             uniforms.color0Argb = PauseColorMath.monoDarkenArgb(haloCfg.color0Argb, pauseFactor)
@@ -310,18 +314,54 @@ fun AnimatedHaloSurface(
             uniforms.envAmt = 0.28f
             uniforms.bassLift = baseBassLift * intensity
 
-            val (mode, fx) = backdrop.shaderHost.buildHaloEffect(
-                surfaceKey = surfaceKey,
-                nativeCanvas = drawContext.canvas.nativeCanvas,
-                uniforms = uniforms,
-                onScheduleFrame2 = { backdrop.scheduleFrame2IfNeeded() },
-            )
-            if (mode == ShaderRenderMode.RUNTIME_SHADER && fx != null) {
-                haloEffectLayer.clip = false
-                haloEffectLayer.renderEffect = fx
-                haloEffectLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
-                    drawLayer(haloBaseLayer)
+            val isHardwareCanvas = drawContext.canvas.nativeCanvas.isHardwareAccelerated
+            val mustRecord = !haloRecordState.hasRecorded ||
+                haloRecordState.widthPx != haloW.toFloat() ||
+                haloRecordState.heightPx != haloH.toFloat() ||
+                haloRecordState.uniforms != uniforms ||
+                haloRecordState.wasHardwareCanvas != isHardwareCanvas
+            if (mustRecord) {
+                haloBaseLayer.clip = false
+                haloBaseLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
+                    // Matte gradient base — never a black rect (§24): if this layer is ever drawn
+                    // without its RenderEffect, it must show the matte look, not a black frame.
+                    drawRect(
+                        brush = brushCache.baseBrush(
+                            w = haloW.toFloat(),
+                            h = haloH.toFloat(),
+                            haloCfg = haloCfg,
+                            pauseFactor = pauseFactor,
+                            softnessNorm = softnessNorm,
+                        ),
+                    )
                 }
+                val (mode, fx) = backdrop.shaderHost.buildHaloEffect(
+                    surfaceKey = surfaceKey,
+                    nativeCanvas = drawContext.canvas.nativeCanvas,
+                    uniforms = uniforms,
+                    onScheduleFrame2 = { backdrop.scheduleFrame2IfNeeded() },
+                )
+                if (mode == ShaderRenderMode.RUNTIME_SHADER && fx != null) {
+                    haloEffectLayer.clip = false
+                    haloEffectLayer.renderEffect = fx
+                    haloEffectLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
+                        drawLayer(haloBaseLayer)
+                    }
+                    shaderUsed = true
+                }
+                haloRecordState.uniforms.copyFrom(uniforms)
+                haloRecordState.widthPx = haloW.toFloat()
+                haloRecordState.heightPx = haloH.toFloat()
+                haloRecordState.wasHardwareCanvas = isHardwareCanvas
+                haloRecordState.lastShaderUsed = shaderUsed
+                haloRecordState.hasRecorded = true
+            } else {
+                // Identical uniforms/size/canvas as the last record (e.g. a glass
+                // backdrop-capture pass or a screenshot replay in the same frame):
+                // replay the existing layers instead of re-recording them.
+                shaderUsed = haloRecordState.lastShaderUsed
+            }
+            if (shaderUsed) {
                 scale(
                     scaleX = size.width / haloW.toFloat(),
                     scaleY = size.height / haloH.toFloat(),
@@ -329,7 +369,6 @@ fun AnimatedHaloSurface(
                 ) {
                     drawLayer(haloEffectLayer)
                 }
-                shaderUsed = true
             }
         }
         if (!shaderUsed) {
