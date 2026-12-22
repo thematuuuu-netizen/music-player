@@ -174,8 +174,11 @@ private class MusicPlayerAppState(
                 npTransitioning = true
                 // Phase 9(b): honest entry-path proof — parkedReady (textures captured
                 // during prepare, zero tap->rest captures) vs fallback (first-frame capture).
+                // Phase 9-fix: when READY the tap invalidates NOTHING (zero captures
+                // tap->rest); only the fallback path asks lenses to capture.
+                val wasReady = npPrepState == NpSheetPrepState.READY
                 if (HaloRenderDebug.debuggable) {
-                    val path = if (npPrepState == NpSheetPrepState.READY) "parkedReady" else "fallback"
+                    val path = if (wasReady) "parkedReady" else "fallback"
                     android.util.Log.d("NpCapture", "entryPath=$path prepState=$npPrepState song=${player.currentSong?.id}")
                 }
                 npPrepState = NpSheetPrepState.ENTERING
@@ -185,7 +188,7 @@ private class MusicPlayerAppState(
                 // kept through the whole session incl. exit (leaf descends with the sheet).
                 npPreparedSong = player.currentSong
                 backdropState.entryLensSource = preparedBackdropView
-                backdropState.invalidateEntryLenses("tap")
+                if (!wasReady) backdropState.invalidateEntryLenses("tap")
                 backdropState.beginLensFreeze()
             } else if (!value && was) {
                 // Phase 9: entryLensSource is NEVER cleared (persistent co-moving source);
@@ -197,6 +200,8 @@ private class MusicPlayerAppState(
                 if (npAnimatable.value <= 0.001f && npTransitioning) {
                     npTransitioning = false
                     backdropState.endLensFreeze(refresh = true)
+                    // Phase 9-fix: never strand in ENTERING on abort-before-movement.
+                    parkAfterAbort()
                 }
             }
         }
@@ -230,6 +235,25 @@ private class MusicPlayerAppState(
     var npPrepKey: List<Any?>? = null
     var npPrepGen: Int = 0
     var npLyricsFlipPending: Boolean = false
+
+    /** Phase 9-fix: aborted entry (opened+closed before first movement) must never strand
+     *  in ENTERING. READY only if the leaf still matches the current song and is verified
+     *  ready (prep key current); otherwise IDLE (the prep driver re-prepares). Idempotent
+     *  and ENTERING-only; freeze-end behaviour at call sites is unchanged. */
+    fun parkAfterAbort() {
+        if (npPrepState != NpSheetPrepState.ENTERING) return
+        val songId = player.currentSong?.id
+        npPrepState = if (songId != null &&
+            npPreparedSong?.id == songId &&
+            npLeafSongId == songId &&
+            npLeafReady &&
+            npPrepKey != null
+        ) {
+            NpSheetPrepState.READY
+        } else {
+            NpSheetPrepState.IDLE
+        }
+    }
 
     /** Phase 9(b): release the parked sheet (READY only); re-prepare happens on the next
      *  foreground/key change. Never evicts a live session. */
@@ -490,6 +514,17 @@ class MainActivity : ComponentActivity() {
         appState = state
         state.preparedBackdropView = npPreparedBackdropView
         state.npSheetView = npSheetView
+        // Phase 9-fix: arm the co-moving leaf ONCE at startup so parked NP lenses never
+        // capture from the library source before the first tap (same identity afterwards;
+        // never cleared or swapped).
+        backdropState.entryLensSource = npPreparedBackdropView
+        // Phase 9-fix: session gate reads the REAL npPrepState (single source of truth,
+        // no mirrored state): ENTERING/OPEN/EXITING only.
+        backdropState.npSessionActiveProvider = {
+            state.npPrepState == NpSheetPrepState.ENTERING ||
+                state.npPrepState == NpSheetPrepState.OPEN ||
+                state.npPrepState == NpSheetPrepState.EXITING
+        }
         // Phase 9 sheet motion: translationY is set synchronously in the SAME frame,
         // immediately before draw traversal (NOT snapshotFlow-async, NOT in onDraw).
         // This listener performs NO capture/invalidation — it only positions the sheet;
@@ -1033,15 +1068,9 @@ private fun BackdropCoordinatorAndContent(
                 // Aborted entry: refresh once so the restored library/dock glass is correct.
                 state.npTransitioning = false
                 state.backdropState.endLensFreeze(refresh = true)
-                if (state.npPrepState == NpSheetPrepState.EXITING ||
-                    state.npPrepState == NpSheetPrepState.ENTERING
-                ) {
-                    state.npPrepState = if (state.npPreparedSong != null) {
-                        NpSheetPrepState.READY
-                    } else {
-                        NpSheetPrepState.IDLE
-                    }
-                }
+                // Phase 9-fix: abort edge re-parks via the shared guard (READY only if the
+                // prep key/leaf still match the current song, else IDLE) — never ENTERING.
+                state.parkAfterAbort()
             } else if (p <= 0.001f && !state.nowPlayingOpen &&
                 state.npPrepState == NpSheetPrepState.EXITING
             ) {

@@ -1558,6 +1558,7 @@ fun NowPlayingGlassOverlay(
                 LiquidumGlassButton(
                     pressLight = true,
                     backdropSourceOverride = backdrop?.entryLensSource,
+                    sceneTick = backdrop?.npSceneTick,
                     entryLensKey = "np.exit",
                     entryProgressProvider = transitionProgressProvider,
                     icon = AppIcons.ChevronDown,
@@ -1612,8 +1613,10 @@ fun NowPlayingGlassOverlay(
         // 2. Middle-Bottom 88% Width REGULAR QWEA0 Glass Capsule
         @Suppress("UNUSED_VARIABLE")
         val cTick = capsuleTick
+        // Phase 9-fix: NP capsule rides npSceneTick (session-only), never sceneDrawTick —
+        // library scroll must not recompose the parked sheet.
         @Suppress("UNUSED_VARIABLE")
-        val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
+        val sceneVer = backdrop?.npSceneTick?.intValue ?: 0
         // Phase 8: snapshot read so entryLensSource flips (tap arm / NP-close release)
         // recompose this scope and the capsule update below re-resolves its source.
         @Suppress("UNUSED_VARIABLE") val entrySrc = backdrop?.entryLensSource
@@ -1869,6 +1872,7 @@ fun NowPlayingGlassOverlay(
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
+                    sceneTick = backdrop?.npSceneTick,
                             entryLensKey = "np.like",
                             entryProgressProvider = transitionProgressProvider,
                             icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
@@ -1976,6 +1980,7 @@ fun NowPlayingGlassOverlay(
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
+                    sceneTick = backdrop?.npSceneTick,
                             entryLensKey = "np.shuffle",
                             entryProgressProvider = transitionProgressProvider,
                             icon = AppIcons.Shuffle,
@@ -2022,6 +2027,7 @@ fun NowPlayingGlassOverlay(
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
+                    sceneTick = backdrop?.npSceneTick,
                             entryLensKey = "np.repeat",
                             entryProgressProvider = transitionProgressProvider,
                             icon = AppIcons.Repeat,
@@ -2052,6 +2058,7 @@ fun NowPlayingGlassOverlay(
             LiquidumGlassButton(
                 pressLight = true,
                 backdropSourceOverride = backdrop?.entryLensSource,
+                        sceneTick = backdrop?.npSceneTick,
                 entryLensKey = "np.lyrics",
                 entryProgressProvider = transitionProgressProvider,
                 icon = AppIcons.Lyrics,
@@ -2065,6 +2072,7 @@ fun NowPlayingGlassOverlay(
             LiquidumGlassButton(
                 pressLight = true,
                 backdropSourceOverride = backdrop?.entryLensSource,
+                        sceneTick = backdrop?.npSceneTick,
                 entryLensKey = "np.settings",
                 entryProgressProvider = transitionProgressProvider,
                 icon = AppIcons.Settings,

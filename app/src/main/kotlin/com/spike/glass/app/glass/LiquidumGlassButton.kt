@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,6 +88,10 @@ fun LiquidumGlassButton(
     // together with [backdropSourceOverride]; cleared in update when the override goes away.
     entryLensKey: String? = null,
     entryProgressProvider: (() -> Float)? = null,
+    // Phase 9-fix: explicit tick source for the deliberate scene-tick snapshot read below.
+    // Library buttons leave this null (backdrop.sceneDrawTick); NP buttons pass
+    // backdrop.npSceneTick so library scroll can never recompose the parked NP tree.
+    sceneTick: MutableIntState? = null,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -235,7 +240,7 @@ fun LiquidumGlassButton(
         @Suppress("UNUSED_VARIABLE")
         val tickRead = animTick
         @Suppress("UNUSED_VARIABLE")
-        val sceneRead = backdrop?.sceneDrawTick?.intValue ?: 0
+        val sceneRead = (sceneTick ?: backdrop?.sceneDrawTick)?.intValue ?: 0
         val driftXPx = pressPhysics.driftXDp * pxPerDp
         val driftYPx = pressPhysics.driftYDp * pxPerDp
         val sX = pressPhysics.scaleX

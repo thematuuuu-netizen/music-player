@@ -75,6 +75,15 @@ class GlassBackdropState(
      */
     var entryLensSource: View? by mutableStateOf(null)
 
+    /** Phase 9-fix: NP-session scene tick. Bumped ONLY by [notifySceneChanged] during a
+     *  live NP session (ENTERING/OPEN/EXITING); parked sheets never see it move, so
+     *  scroll-driven library notifications cannot recompose the parked NP tree. */
+    val npSceneTick = mutableIntStateOf(0)
+
+    /** Phase 9-fix: single source of truth for "NP session active" — a provider reading
+     *  the real npPrepState (wired once in MainActivity.onCreate; no mirrored state). */
+    var npSessionActiveProvider: () -> Boolean = { false }
+
     /** Phase 6 debug proof (dark-band correlation): debuggable-only invalidateAll timestamps. */
     var debugLogging: Boolean = false
     private var motionStartNs: Long = 0L
@@ -99,7 +108,10 @@ class GlassBackdropState(
                 }
                 hostView.removeCallbacks(scrollIdleReset)
                 hostView.postDelayed(scrollIdleReset, 140L)
-                notifySceneChanged()
+                // Phase 9-fix: scroll is LIBRARY-only — it must never bump npSceneTick or
+                // invalidate ENTRY lenses (parked NP redraws 75/s while scrolling, proven
+                // on trace 2026-12-22 build d82f024).
+                notifyLibraryChanged("scroll")
             }
             }
             return Offset.Zero
@@ -237,18 +249,37 @@ class GlassBackdropState(
         }
     }
 
+    /** Phase 9-fix: library-only scene notification (scroll path). Bumps sceneDrawTick and
+     *  invalidates the live backdrop + LIBRARY lenses ONLY — never bumps npSceneTick,
+     *  never invalidates ENTRY lenses, regardless of session state. */
+    fun notifyLibraryChanged(reason: String = "notifyLibrary") {
+        sceneDrawTick.intValue = sceneDrawTick.intValue + 1
+        // Same freeze semantics as notifySceneChanged: tick bumps (glass content
+        // re-evaluates) but no redraws while the lens freeze is active.
+        if (lensFreezeActive) return
+        backdropView?.invalidate()
+        invalidateLibraryLenses(reason)
+    }
+
     fun notifySceneChanged(reason: String = "notifyScene") {
         sceneDrawTick.intValue = sceneDrawTick.intValue + 1
+        // Phase 9-fix: the NP half (npSceneTick bump + ENTRY invalidation) fires ONLY
+        // during a live NP session (ENTERING/OPEN/EXITING via the npPrepState provider).
+        // entryLensSource != null is NOT the gate: it is armed for the app's whole life
+        // now, and parked sheets must stay untouched (their refresh is the prepare
+        // recapture on prep-key change). Theme/settings/song changes during an OPEN
+        // session still recapture the co-moving NP background exactly once via here.
+        val npSessionActive = npSessionActiveProvider()
+        if (npSessionActive) {
+            npSceneTick.intValue = npSceneTick.intValue + 1
+        }
         // Phase 6: while frozen, backdrop/lens redraws are suppressed (sheet motion still
         // redraws backdropContentView through Compose's own progress reads). The scene tick
         // still bumps so glass content re-evaluates without capturing.
         if (lensFreezeActive) return
         backdropView?.invalidate()
-        // Phase 9 source-scoped: library lenses always; NP lenses only while an NP session
-        // is active (entryLensSource armed) — theme/settings/song changes must recapture
-        // the co-moving NP background too, library scroll must not touch NP lenses.
         invalidateLibraryLenses(reason)
-        if (entryLensSource != null) invalidateEntryLenses(reason)
+        if (npSessionActive) invalidateEntryLenses(reason)
     }
 
     fun scheduleFrame2IfNeeded() {
