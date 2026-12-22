@@ -39,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -148,7 +147,7 @@ private class NpBackdropSourceWrapper(context: android.content.Context) : FrameL
 /** Phase 9(b): preload/parking state machine for the NP sheet. PREPARING builds the
  *  parked sheet (leaf + overlay compose at translationY=+H, lenses capture once);
  *  READY is parked-frozen with valid textures; ENTERING/OPEN/EXITING are live session. */
-enum class NpSheetPrepState { IDLE, DEFERRED, PREPARING, READY, ENTERING, OPEN, EXITING }
+enum class NpSheetPrepState { IDLE, PREPARING, READY, ENTERING, OPEN, EXITING }
 
 private class MusicPlayerAppState(
     val prefsStore: PrefsStore,
@@ -202,19 +201,6 @@ private class MusicPlayerAppState(
                     val path = if (wasReady) "parkedReady" else "fallback"
                     android.util.Log.d("NpCapture", "entryPath=$path prepState=$npPrepState song=${player.currentSong?.id}")
                 }
-                // Staged preload fast tap (before READY): complete s1+s2 by state BEFORE
-                // ENTERING frame 0 — the leaf composes and the entry capture happens in
-                // the entry frames (armed below as today), s3 may land frames 1-3. The
-                // READY path is already stage 3. No black frame, no jump.
-                if (npPrepState == NpSheetPrepState.DEFERRED ||
-                    npPrepState == NpSheetPrepState.PREPARING
-                ) {
-                    if (npPreloadStage < 2) npPreloadStage = 2
-                } else if (wasReady || npPrepState == NpSheetPrepState.IDLE) {
-                    // READY is already stage 3; IDLE = no preload ran (evicted/aborted) —
-                    // keep today's full fallback composition for this entry.
-                    npPreloadStage = 3
-                }
                 npPrepState = NpSheetPrepState.ENTERING
                 // Phase 9: NP lenses capture from the CO-MOVING sheet leaf (inside NpSheet,
                 // earlier-z sibling of the overlay) — sample = lensY - sourceY = L at ANY
@@ -264,14 +250,6 @@ private class MusicPlayerAppState(
     /** Phase 9(b) preload state machine (see [NpSheetPrepState]). Plain snapshot state:
      *  read by the sheet gate, a11y effect, and prep driver only. */
     var npPrepState by mutableStateOf(NpSheetPrepState.IDLE)
-    // Staged preload (capsule-first): 0 = deferred (sheet not composed), 1 = s1 compose+
-    // measure parked skeleton (NP lenses gated), 2 = s2 backdrop wired + first capture,
-    // 3 = s3 NP buttons enabled/drawn + lyrics bound. Read by SheetOverlayGate only.
-    var npPreloadStage by mutableIntStateOf(0)
-    // Mirror of the mini capsule physics settle edge, written by the dock's existing
-    // AndroidView update (no new ticker): the prep driver waits for it so NO parked-sheet
-    // composition/capture collides with the capsule appear animation.
-    var miniSettled by mutableStateOf(true)
     var npLeafSongId by mutableStateOf<Int?>(null)
     var npLeafReady: Boolean by mutableStateOf(false)
     var npPrepKey: List<Any?>? = null
@@ -295,9 +273,6 @@ private class MusicPlayerAppState(
         } else {
             NpSheetPrepState.IDLE
         }
-        // READY re-entry must find buttons already enabled (s3 may not have run yet
-        // when a fast tap was aborted mid-entry).
-        if (npPrepState == NpSheetPrepState.READY) npPreloadStage = 3
     }
 
     /** Phase 9(b): release the parked sheet (READY only); re-prepare happens on the next
@@ -723,7 +698,6 @@ class MainActivity : ComponentActivity() {
                         transitionProgressProvider = { state.npAnimatable.value },
                         ambientClock = state.ambientClock,
                         leafFrozen = !leafSettled,
-                        preloadStage = state.npPreloadStage,
                         onLeafStatus = { songId, ready ->
                             state.npLeafSongId = songId
                             state.npLeafReady = ready
@@ -927,7 +901,6 @@ private fun BackdropCoordinatorAndContent(
             if (!sessionActive) {
                 state.npPrepGen++
                 state.npPrepState = NpSheetPrepState.IDLE
-                state.npPreloadStage = 0
                 state.npPreparedSong = null
                 state.npPrepKey = null
             }
@@ -936,79 +909,34 @@ private fun BackdropCoordinatorAndContent(
         if (sessionActive) {
             state.npPreparedSong = song
             state.npPrepKey = npPrepKeyInputs
-            // A tap that beat the driver to its first run left stage at 2 (s1+s2 by state);
-            // the staged driver will not run again this session, so finish s3 here.
-            if (state.npPreloadStage < 3) state.npPreloadStage = 3
             return@LaunchedEffect
         }
         if (!state.backdropState.isForeground) return@LaunchedEffect
         if (state.npPrepState == NpSheetPrepState.READY && state.npPrepKey == npPrepKeyInputs) {
             return@LaunchedEffect // already parked-ready for this key (re-enter: 0 rebuild)
         }
-        // Staged preload (capsule-first; replaces the old delay(300)+fling-wait gate):
-        // from song select the state is DEFERRED — the parked sheet does NOT compose,
-        // wire its backdrop, or capture while the mini capsule is still appearing (the
-        // baseline trace showed exactly that first-composition + first-capture collision
-        // costing a ~27 ms appear frame). On the capsule settle edge the stages run on
-        // SEPARATE frames via the existing frame clock (no new timer):
-        //   s1 compose+measure the parked sheet background/static skeleton (NP lenses
-        //      gated off in the overlay), s2 wire backdrop + first lens.np capture/draw,
-        //      s3 enable/draw NP buttons + bind lyrics, then the leaf-ready verify.
-        // Song/theme change while DEFERRED/PREPARING restarts this effect on the new key
-        // (stage reset below, gen bumped) — a previous song's READY is never published.
-        // A fast tap before READY completes s1+s2 by state (nowPlayingOpen setter).
-        val gen = ++state.npPrepGen
-        state.npPrepKey = npPrepKeyInputs
-        // npPreparedSong deliberately NOT set yet: the parked leaf composes off it, and
-        // during DEFERRED the sheet must not compose at all (capsule-first). It is set
-        // at stage 1 below (or by the entry setter on a fast tap).
-        state.npPreloadStage = 0
-        state.npPrepState = NpSheetPrepState.DEFERRED
-        if (HaloRenderDebug.debuggable) {
-            android.util.Log.d("NpCapture", "np.preload.defer song=${song.id}")
+        delay(300L)
+        var flingWaitMs = 0L
+        while (state.backdropState.isDynamicActive && flingWaitMs < 2000L) {
+            delay(100L)
+            flingWaitMs += 100L
         }
-        snapshotFlow { state.miniSettled || state.npPreloadStage >= 2 }.first { it }
-        if (gen != state.npPrepGen || state.npPrepKey != npPrepKeyInputs) {
+        val nowSessionActive = state.npPrepState == NpSheetPrepState.ENTERING ||
+            state.npPrepState == NpSheetPrepState.OPEN ||
+            state.npPrepState == NpSheetPrepState.EXITING
+        if (nowSessionActive) {
+            state.npPreparedSong = song
+            state.npPrepKey = npPrepKeyInputs
             return@LaunchedEffect
         }
-        // 5 s timeout budget starts HERE (stage 1), not at song select.
+        val gen = ++state.npPrepGen
         val prepStartNs = System.nanoTime()
-        if (state.npPrepState == NpSheetPrepState.DEFERRED) {
-            state.npPrepState = NpSheetPrepState.PREPARING
-        }
-        // Stage 1 trigger: the leaf's first composition happens now (own frame).
+        state.npPrepKey = npPrepKeyInputs
+        state.npPrepState = NpSheetPrepState.PREPARING
         state.npPreparedSong = song
+        // Non-empty verify: the leaf reports (songId, ready) once its content is final.
         withTimeoutOrNull(5_000L) {
-            // s1: compose + measure parked sheet (static skeleton; lenses gated).
-            if (state.npPreloadStage < 1) state.npPreloadStage = 1
-            if (HaloRenderDebug.debuggable) {
-                android.util.Log.d("NpCapture", "np.preload.s1_compose song=${song.id}")
-            }
-            withFrameNanos { }
-            withFrameNanos { }
-            if (gen == state.npPrepGen && state.npPrepKey == npPrepKeyInputs) {
-                // s2: wire backdrop + first capture/draw. Skipped when a fast tap already
-                // completed s1+s2 by state (its tap invalidate is the entry capture).
-                val alreadyWired = state.npPreloadStage >= 2
-                if (!alreadyWired) {
-                    state.npPreloadStage = 2
-                    if (HaloRenderDebug.debuggable) {
-                        android.util.Log.d("NpCapture", "np.preload.s2_backdrop song=${song.id}")
-                    }
-                    state.backdropState.invalidateEntryLenses("np.preload.s2")
-                    withFrameNanos { }
-                    withFrameNanos { }
-                }
-                if (gen == state.npPrepGen && state.npPrepKey == npPrepKeyInputs) {
-                    // s3: enable/draw NP buttons + bind lyrics (own frame).
-                    if (state.npPreloadStage < 3) state.npPreloadStage = 3
-                    if (HaloRenderDebug.debuggable) {
-                        android.util.Log.d("NpCapture", "np.preload.s3_buttons song=${song.id}")
-                    }
-                    // Non-empty verify: the leaf reports (songId, ready) once final.
-                    snapshotFlow { state.npLeafSongId == song.id && state.npLeafReady }.first { it }
-                }
-            }
+            snapshotFlow { state.npLeafSongId == song.id && state.npLeafReady }.first { it }
         }
         if (gen == state.npPrepGen &&
             state.npPrepKey == npPrepKeyInputs &&
@@ -1031,7 +959,6 @@ private fun BackdropCoordinatorAndContent(
     LaunchedEffect(state.npPrepState) {
         val sheet = state.npSheetView ?: return@LaunchedEffect
         val parked = state.npPrepState == NpSheetPrepState.IDLE ||
-            state.npPrepState == NpSheetPrepState.DEFERRED ||
             state.npPrepState == NpSheetPrepState.PREPARING ||
             state.npPrepState == NpSheetPrepState.READY
         sheet.isClickable = !parked
@@ -1556,7 +1483,6 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                         state.drawerSettingsOpen = !state.drawerSettingsOpen
                     },
                     compactState = state.dockCompactState,
-                    onMiniSettledChanged = { state.miniSettled = it },
                     onBottomInsetDpChanged = { state.bottomInsetDp = it },
                 )
                 }
@@ -1606,7 +1532,6 @@ private fun SheetOverlayGate(state: MusicPlayerAppState) {
                 transitionProgressProvider = npProgressProvider,
                 ambientClock = state.ambientClock,
                 frozenLiveLeaves = parked,
-                preloadStage = state.npPreloadStage,
                 onCollapse = { state.nowPlayingOpen = false },
                 onToggleFavorite = {
                     val next = if (loadedSong.id in state.settings.favoriteSongIds) {

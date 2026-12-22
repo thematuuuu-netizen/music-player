@@ -811,9 +811,6 @@ fun NowPlayingBackdropLayer(
     transitionProgressProvider: () -> Float,
     ambientClock: AmbientClock,
     leafFrozen: Boolean = false,
-    // Staged preload: lyrics bind only at stage 3 (s3); earlier parked stages compose
-    // the static leaf skeleton without the lyrics stage.
-    preloadStage: Int = 3,
     onLeafStatus: ((songId: Int, ready: Boolean) -> Unit)? = null,
 ) {
     val backdrop = LocalGlassBackdrop.current
@@ -922,11 +919,7 @@ fun NowPlayingBackdropLayer(
     LaunchedEffect(leafFrozen, song.id) {
         if (leafFrozen) frozenPosMs = player.positionMs
     }
-    // Coverless / terminally-missing art resolves immediately (never hangs to the 5 s
-    // budget): reading coverMissingVersion subscribes this leaf to the terminal-miss flip.
-    @Suppress("UNUSED_VARIABLE") val coverMissingVer = CoverLoader.coverMissingVersion.intValue
-    val leafReadyNow = showLyrics || !coverSrc.hasArt ||
-        CoverLoader.isKnownMissing(coverSrc) || isCoverReady
+    val leafReadyNow = showLyrics || !coverSrc.hasArt || isCoverReady
     LaunchedEffect(song.id, leafReadyNow) {
         onLeafStatus?.invoke(song.id, leafReadyNow)
     }
@@ -1198,7 +1191,7 @@ fun NowPlayingBackdropLayer(
                 .navigationBarsPadding()
                 .padding(top = 84.dp, bottom = 278.dp),
         ) {
-            if (showLyrics && preloadStage >= 3) {
+            if (showLyrics) {
                 SyncedLyricsStage(
                     song = song,
                     positionMsProvider = { if (leafFrozen) frozenPosMs else player.positionMs },
@@ -1275,9 +1268,6 @@ fun NowPlayingGlassOverlay(
     onToggleFavorite: () -> Unit,
     ambientClock: AmbientClock,
     frozenLiveLeaves: Boolean = false,
-    // Staged preload: NP lenses gated until stage 2 (s2 wires the backdrop), NP buttons
-    // compose only at stage 3 (s3). Live sessions always run at 3.
-    preloadStage: Int = 3,
 ) {
     val density = LocalDensity.current
     val font = LocalAppFontFamily.current
@@ -1559,7 +1549,6 @@ fun NowPlayingGlassOverlay(
             Box(
                 modifier = Modifier.align(Alignment.CenterStart),
             ) {
-                if (preloadStage >= 3) {
                 LiquidumGlassButton(
                     pressLight = true,
                     backdropSourceOverride = backdrop?.entryLensSource,
@@ -1574,7 +1563,6 @@ fun NowPlayingGlassOverlay(
                     tintOverride = strictInk,
                     onClick = onCollapse,
                 )
-                }
             }
 
             Column(
@@ -1709,13 +1697,7 @@ fun NowPlayingGlassOverlay(
                     npCapsuleGlassRef = glassView
                     // Phase 9: source is ALWAYS the co-moving NP leaf (no swap at settle);
                     // fallback to the live backdrop only while the sheet host is absent.
-                    // Staged preload s1: lens gated (no source → no capture) until stage 2
-                    // wires the co-moving leaf; from s2 the source is always the leaf.
-                    val npSource = if (preloadStage >= 2) {
-                        backdrop?.entryLensSource ?: backdrop?.backdropView
-                    } else {
-                        null
-                    }
+                    val npSource = backdrop?.entryLensSource ?: backdrop?.backdropView
                     glassView.lensScopeEntry = true
                     glassView.entryLensKey = "np.capsule"
                     glassView.entryProgressProvider = transitionProgressProvider
@@ -1881,7 +1863,6 @@ fun NowPlayingGlassOverlay(
                         )
                     }
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                        if (preloadStage >= 3) {
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
@@ -1896,7 +1877,6 @@ fun NowPlayingGlassOverlay(
                             tintOverride = strictInk.copy(alpha = if (isFavorite) 1f else 0.70f),
                             onClick = onToggleFavorite,
                         )
-                        }
                     }
                 }
 
@@ -1991,7 +1971,6 @@ fun NowPlayingGlassOverlay(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     TransportStateDotSlot(active = player.shuffleEnabled, dotColor = strictInk) {
-                        if (preloadStage >= 3) {
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
@@ -2006,7 +1985,6 @@ fun NowPlayingGlassOverlay(
                             tintOverride = strictInk.copy(alpha = if (player.shuffleEnabled) 1f else 0.58f),
                             onClick = { player.shuffleEnabled = !player.shuffleEnabled },
                         )
-                        }
                     }
                     LiquidumPressIconButton(
                         icon = AppIcons.Previous,
@@ -2040,7 +2018,6 @@ fun NowPlayingGlassOverlay(
                         label = if (player.repeatMode == RepeatMode.ONE) "1" else null,
                         dotColor = strictInk,
                     ) {
-                        if (preloadStage >= 3) {
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
@@ -2059,7 +2036,6 @@ fun NowPlayingGlassOverlay(
                             tintOverride = strictInk.copy(alpha = if (player.repeatMode != RepeatMode.OFF) 1f else 0.58f),
                             onClick = { player.repeatMode = player.repeatMode.next() },
                         )
-                        }
                     }
                 }
             }
@@ -2073,7 +2049,6 @@ fun NowPlayingGlassOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 14.dp),
         ) {
-            if (preloadStage >= 3) {
             LiquidumGlassButton(
                 pressLight = true,
                 backdropSourceOverride = backdrop?.entryLensSource,
@@ -2088,8 +2063,6 @@ fun NowPlayingGlassOverlay(
                 tintOverride = strictInk.copy(alpha = if (showLyrics) 1f else 0.85f),
                 onClick = onToggleLyrics,
             )
-            }
-            if (preloadStage >= 3) {
             LiquidumGlassButton(
                 pressLight = true,
                 backdropSourceOverride = backdrop?.entryLensSource,
@@ -2104,7 +2077,6 @@ fun NowPlayingGlassOverlay(
                 tintOverride = strictInk,
                 onClick = { onOpenSheet(NowPlayingSheet.AUDIO_SETTINGS) },
             )
-            }
         }
     }
 }

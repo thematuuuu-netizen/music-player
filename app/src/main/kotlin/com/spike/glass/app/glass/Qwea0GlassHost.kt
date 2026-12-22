@@ -58,20 +58,26 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
     }
 
     /**
-     * Phase 9-fix(capsule v2): final-position reporting for the mini capsule's first
-     * appearance. daa8b0c was phone-REJECTED: its Y-only (-miniTyPx) compensation was
-     * incomplete — the lens view itself is scaled about its center pivot during appear
-     * (FloatingGlassDock sets glassView.scaleX/scaleY = totalSx, no pivot override, pivot
-     * is center), so the reported location also carries +(1-s)*pivotX on X and
-     * +(1-s)*pivotY on Y (at s=0.2: ~0.4w on X, ~0.4h on Y) plus the view's own press
-     * translation. While [appearActive] and only during [onDraw], [getLocationOnScreen]
-     * subtracts pivot-shift + own translation + entrance ty on BOTH axes, so QWEA0's
-     * screen-offset sample (GlassLensRenderer.kt:380-381, getLocationOnScreen only — the
-     * real read path) lands on the settled rect from frame one. [appearActive] is an
-     * explicit flag set/cleared by the dock — never value-derived: ty crosses zero during
-     * spring overshoot and compensation must stay on. All other lenses keep it false.
-     * Accepted trade-off (unchanged): during ~0.53s appear the glass shows the scaled-down
-     * image of the final rect; first backdrop == final backdrop, no settle correction.
+     * Phase 9-fix(backdrop): final-position reporting for the mini capsule's first
+     * appearance — the ONLY defect of the `4fb0e79` cheap-morph baseline. The mini lens
+     * view itself is scaled about its center pivot during appear (FloatingGlassDock sets
+     * glassView.scaleX/scaleY, no pivot override) and pushed by the entrance translation,
+     * so getLocationOnScreen reports a location shifted by +(1-s)*pivotX on X and
+     * +(1-s)*pivotY on Y (at s=0.2: ~0.4w on X, ~0.4h on Y) plus own press translation
+     * and entrance ty. QWEA0 reads coordinates ONLY via getLocationOnScreen
+     * (GlassLensRenderer.kt:380-381 — the real read path), so uncompensated the first
+     * capture samples the emerging rect (dark/wrong backdrop, correcting at settle;
+     * reduce-motion proof: correct from frame one). While [appearActive] and only
+     * during [onDraw], this override subtracts pivot-shift + own translation + entrance
+     * ty on BOTH axes (rounded) so the sample lands on the settled rect from frame one.
+     * [appearActive] is an EXPLICIT flag set/cleared by the dock before invalidate —
+     * never value-derived (ty crosses zero during spring overshoot and compensation
+     * must stay on, incl. fade-out while unsettled). All other lenses keep it false.
+     * Accepted trade-off (unchanged from `a6d905f`, phone-verified backdrop there):
+     * during the ~0.53s appear the glass shows the scaled-down image of the final
+     * rect; first backdrop == final backdrop, no settle correction. Pure coordinate
+     * math inside the draw window — no RenderEffect/RuntimeShader recreation, no
+     * shader/blur parameter variation, no animation/spring/timing change.
      */
     var appearActive: Boolean = false
 
@@ -104,9 +110,9 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
             inAppearFinalWindow = false
         }
         if (emitMiniCapTrace) {
-            // Phase 9-fix(capsule) proof label on EVERY mini draw: reported x,y (after
-            // compensation while appearing; actual location on the settle draw, a=0),
-            // view size, scale, entrance ty. Start vs settle must agree <= 1px.
+            // Proof label on EVERY mini draw: reported x,y (after compensation while
+            // appearing; actual location on the settle draw, a=0), view size, scale,
+            // entrance ty. Appear-start vs settle must agree <= 1px.
             val repX: Int
             val repY: Int
             if (windowActive && lastReportedX != Int.MIN_VALUE) {

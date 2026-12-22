@@ -373,10 +373,6 @@ fun FloatingGlassDock(
     modifier: Modifier = Modifier,
     onMenuClick: (() -> Unit)? = null,
     compactState: DockScrollCompactState? = null,
-    // Staged NP preload: mirror of miniPhysics.isSettled, reported from the existing
-    // AndroidView update below (no new ticker) so the prep driver can defer parked-sheet
-    // composition/capture until the capsule appear has settled.
-    onMiniSettledChanged: (Boolean) -> Unit = {},
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -628,7 +624,6 @@ fun FloatingGlassDock(
 
     var tabHostViews by remember { mutableStateOf<TabBarHostViews?>(null) }
     var miniGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
-    // Phase 9-fix(capsule): settle-edge latch for the mini lens's final-position reporting.
     var miniWasAppearing by remember { mutableStateOf(false) }
     var gearGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     var compactGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
@@ -932,15 +927,14 @@ fun FloatingGlassDock(
                         },
                         update = { glassView ->
                             miniGlassRef = glassView
-                            onMiniSettledChanged(miniPhysics.isSettled)
-                            // Phase 9-fix(capsule): while appearing, the lens reports its
-                            // FINAL position during onDraw (pivot+press+entrance compensation
-                            // in Qwea0GlassHost) so the first capture samples the settled
-                            // rect. appearActive is EXPLICIT (never value-derived: ty crosses
-                            // zero in overshoot and compensation must stay on, incl. fade-out
-                            // while unsettled). Set BEFORE any invalidate below; settle edge
-                            // clears it + exactly one sync invalidate (same-frame invalidates
-                            // coalesce into one draw; cfg/geom paths below unchanged).
+                            // Backdrop fix (from a6d905f): while appearing, the lens reports
+                            // its FINAL position during onDraw (pivot+press+entrance
+                            // compensation in Qwea0GlassHost) so the first capture samples
+                            // the settled rect. appearActive is EXPLICIT
+                            // (!miniPhysics.isSettled — never value-derived: ty crosses zero
+                            // in overshoot and compensation must stay on, incl. fade-out
+                            // while unsettled). Set BEFORE any invalidate below; settle
+                            // edge clears it + exactly one sync invalidate.
                             if (!miniPhysics.isSettled) {
                                 miniWasAppearing = true
                                 glassView.appearActive = true

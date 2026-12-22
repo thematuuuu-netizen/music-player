@@ -445,63 +445,35 @@ phases are never rolled back.
   and keeps all buffers across INVISIBLE (cleared only on detach `:2321-2327` / resize
   `:1222-1227`), so INVISIBLE parking would rely on platform draw-skip alone.
 
-## 2026-12-22 — mini capsule first backdrop wrong: first capture sampled the emerging rect
-- Evidence (user phone verdict + confirmation 2026-12-22, builds `4fb0e79`/`daa8b0c`):
-  fresh app, first song loads, the newly created mini capsule showed a flat grey
-  backdrop that did not match the list behind it and visibly corrected itself only after
-  scroll/settle. Phone diagnosis confirmed: with **reduce motion ON** the first backdrop
-  is correct from the start. `daa8b0c` (Y-only compensation) was phone-REJECTED — capsule
-  still appeared small with dark/wrong backdrop correcting at settle; fresh install
-  (no morph) correct, exit/re-enter new song (morph) wrong. Backdrop-not-ready and
-  NP-sheet contention ruled out on phone.
-- Corrected mechanism (source-verified): the lens view itself is scaled about its CENTER
-  pivot during appear (`glassView.scaleX/scaleY = totalSx`, no pivot override,
-  `FloatingGlassDock.kt:966-969`), so getLocationOnScreen reports a location shifted by
-  (1-s)*pivotX on X and (1-s)*pivotY on Y (at s=0.2: ~0.4w on X, ~0.4h on Y) plus the
-  entrance layout translation `miniTyPx` (`:837`) plus own press translation. QWEA0 reads
-  coordinates ONLY via getLocationOnScreen (`GlassLensRenderer.kt:380-381`) — the hook is
-  on the real read path. Y-only compensation left the X pivot shift and Y pivot shift
-  uncompensated; that residual is the dark/grey backdrop.
-- Rule (Phase 9-fix capsule v2): the first capture must sample the FINAL position. While
+## 2026-12-22 — back to the `4fb0e79` cheap-morph baseline; backdrop defect = scale/pivot sampling shift
+- Baseline restored by user decision: `4fb0e79` is the last verified cheap-morph
+  version (steady scroll 118-120/s avg 5.5-6.5ms, parked NP 0 draws in scroll, first
+  song doFrame 26.9ms / Drawing 29.2ms, no heavy shader_compile — max 2ms in its
+  trace). Its ONLY remaining defect was the mini capsule first backdrop.
+- Mechanism (proven): mini appear applies scale 0.2->1 + translation to the lens View
+  itself about its center pivot; QWEA0 reads coordinates only via
+  getLocationOnScreen (`GlassLensRenderer.kt:380-381`). Uncompensated, the sampled
+  backdrop is shifted by `pivot*(1-scale)+translation` on X and Y — at s=0.2 the X
+  error is ~0.4w (~160dp), about a third of the sample off-screen = dark/wrong
+  backdrop, correcting at settle. Reduce-motion proof: backdrop correct. Fresh
+  install (no morph) correct; exit/re-enter morph wrong. `daa8b0c` (Y-only
+  compensation, incl. value-derived `offset != 0` activation and a `reportY` label)
+  was phone-REJECTED and is NOT reintroduced.
+- Fix (ported cleanly from `a6d905f`, whose backdrop was phone-correct there): while
   appearing, during onDraw ONLY, the lens reports actual location minus
   (pivotX*(1-scaleX)+translationX) on X and (pivotY*(1-scaleY)+translationY+appearTyPx)
-  on Y, gated by an EXPLICIT appearActive flag (never value-derived — ty crosses zero
-  during spring overshoot and compensation must stay on), set before invalidate, cleared
-  at the settle edge with exactly one sync invalidate. Rejected: invalidate on every
-  animation frame (dozens of heavy captures, still not exact — the sample region itself
-  was wrong, not merely stale).
-- Guard: trace label `lens.mini.cap=x,y,w,h s=<scale> ty=<tyPx> a=<0|1>` on EVERY mini
-  draw (separate opt-in flag; the dock group is shared) — appear-start and settle-end
-  (a=0) draws must report the same x,y within 1px; accepted trade-off: during the ~0.53s
-  appear the glass shows the scaled-down image of the final rect, frozen until settle.
-
-## 2026-12-22 — capsule-first staged preload: no parked-sheet work during the appear animation
-- Evidence (user baseline trace, build `a6d905f`): on first song select the capsule
-  appear frame cost doFrame 26.9ms / Drawing 29.2ms (recompose 11.7ms, traversal 14.9ms:
-  Record draw 10.4ms, measure/layout ~4.5ms). The parked NP sheet's FIRST composition
-  (triggered by PREPARING in the prep driver, `MainActivity.kt` driver + SheetOverlayGate
-  materialized) and its first NP lens captures collided with the capsule appear
-  animation. Layout warming at app entry does not address this (the cost is the first
-  composition itself, wherever it lands inside the appear window).
-- Mechanism (implemented, awaiting phone+trace verdict — NOT accepted): song select now
-  enters DEFERRED — the parked sheet does not compose at all (overlay gate closed AND
-  `npPreparedSong` unset, since the leaf composes off it), no backdrop wiring, no
-  capture. On the capsule settle edge (miniPhysics.isSettled mirrored by the dock's
-  existing AndroidView update into app state; the driver previously had NO settle
-  connection, only delay(300)+fling-wait) the stages run on separate frames via the
-  existing frame clock: s1 compose+measure parked skeleton with NP lenses gated
-  (capsule source null, buttons absent), s2 wire backdrop + first capture/draw
-  (`invalidateEntryLenses("np.preload.s2")`), s3 compose NP buttons + bind lyrics.
-  The 5s readiness budget starts at stage 1, not at song select. Trace labels:
-  `np.preload.defer|s1_compose|s2_backdrop|s3_buttons` (NpCapture tag).
-- Fast tap before READY: the entry setter completes s1+s2 by state before ENTERING
-  frame 0 (leaf composes + tap capture in the entry frames as before); s3 may land
-  frames 1-3. Song/theme change while DEFERRED/PREPARING restarts the driver on the new
-  key with stage reset + gen bump — a previous song's READY is never published.
-- Coverless leaves resolve immediately: `leafReadyNow` now also accepts the terminal
-  `CoverLoader.isKnownMissing` (subscribed via a new `coverMissingVersion` bumped on the
-  terminal miss), so no-art songs never wait out the 5s budget.
-- Acceptance criteria (phone + trace, NOT claimed): zero `lens.np.draw` / NP button
-  slices inside the capsule-appear window; appear-window doFrame avg ~6-10ms / Drawing
-  ~6-12ms; s1-s3 each on its own frame (doFrame <=12ms, Drawing <=14ms); zero black
-  frames on entry incl. fast tap and song/theme change while parked.
+  on Y, gated by the EXPLICIT `appearActive = !miniPhysics.isSettled` flag set before
+  invalidate; settle edge clears it + exactly one sync invalidate. Trace
+  `lens.mini.cap=x,y,w,h s= ty= a=0|1` on every mini draw — start vs settle within 1px.
+  Pure coordinate math: no RenderEffect/RuntimeShader recreation, no shader/blur
+  parameter variation during morph, no animation/spring/timing change.
+- `55b64d4` (staged capsule-first preload) dropped by user decision: it exposed a
+  318.6ms shader_compile cache_miss during capsule appear (Drawing 349.4ms) and was
+  not phone-accepted. No DEFERRED state / np.preload labels / staged gating remain.
+  NOTE: WHY the staged build produced that shader_compile is NOT established here —
+  the `4fb0e79` baseline trace shows no such compile, so treat the staged build's
+  compile as unattributed until a phone trace on THIS build says otherwise.
+- Acceptance (phone + trace, NOT claimed): appear window zero heavy
+  shader_compile/cache_miss (nothing >10ms); first-song doFrame ~26.9ms / Drawing
+  ~29.2ms or better; `lens.mini.cap` start == end within 1px; steady scroll
+  118-120/s avg <=6.5ms; parked `lens.np.draw=0` in scroll; NP entry zero black frames.
