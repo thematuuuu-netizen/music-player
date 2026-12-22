@@ -386,3 +386,36 @@ phases are never rolled back.
 - Gradient phase is accumulative (phase += speed*dt per tick), never an absolute-clock
   read: freeze through entry, resume rest+150ms with a 600ms smoothstep speed ramp,
   re-arm on drag/press, reset on exit — no phase jump ever, stationary entry.
+
+## 2026-12-22 — parked NP redrew on every library-scroll frame; gate by session state, split the tick
+- Evidence (build `d82f024`, trace 2026-12-22, Phase 9 phone-accepted entry but scroll
+  regressed): initial scroll Drawing 103.3/s avg 5.22ms; final scroll with parked NP
+  77.9-78.0/s avg 11.6-12.0ms, labels backdrop.invalidateEntry ~75/s, lens.np.draw ~75/s,
+  lens.button.draw ~525-541/s, np.pauseMist ~75/s, ambient.src.capsule ~73-75/s — pausing
+  stopped ambient.tick but not these draws. Root cause in code: scroll called
+  notifySceneChanged() every frame, which bumps sceneDrawTick — read by the NP capsule
+  and every LiquidumGlassButton, so the parked NP tree recomposed per scroll frame — and
+  invalidated ENTRY lenses whenever entryLensSource != null, which Phase 9 never clears.
+  "Parked = 0/s" was thereby disproven.
+- Rule (Phase 9-fix A): a parked sheet must be unreachable from library notifications.
+  Scroll-class events use a library-only notify (scene tick + LIBRARY lenses only, never
+  the NP tick, never ENTRY invalidation). NP-session notifications bump a SEPARATE
+  npSceneTick and invalidate ENTRY only while a real NP session is active
+  (ENTERING/OPEN/EXITING from the prep-state machine — never inferred from
+  entryLensSource != null, which is armed for the app's whole life). Buttons/capsule take
+  an explicit tick source: library chrome reads sceneDrawTick, NP chrome reads
+  npSceneTick. Parked refresh stays exactly one path: the prepare recapture on prep-key
+  change. Gating invalidation alone is NOT enough — the tick read is the other half.
+
+## 2026-12-22 — coverless blink was a one-frame frozen-to-stale bass step (NP bass is stale)
+- Evidence (build `d82f024`, trace 2026-12-22): on all three coverless entries
+  halo.record.base/effect fired at +456..466ms with NO backdrop invalidation. Cause:
+  leafFrozen flips false at settle and halo brightness/bassLift jump in one frame from
+  frozen values to player bass values — which are STALE, not live: HaloFrameStepper only
+  runs for the mini coverless surface and is inactive under NP, and the NP coverless
+  background phase never moves (static bgHaloPhase).
+- Rule (Phase 9-fix B): do not switch a frozen uniform to a stale input at settle — either
+  keep the frozen value for the whole session or ramp (never in the same build as the
+  freeze removal). In Build 1 the NP coverless halo is pinned static (base brightness,
+  bassLift 0, zero bass reads) parked/entering/open/exiting; slow movement after entry is
+  a separate later build. The mini-player halo keeps its live bass behaviour.
