@@ -343,3 +343,46 @@ phases are never rolled back.
   expectedL, sourceNonEmpty) must show p=0.000, |err|<=1px x7; settle backdrop.invalidateAll
   = 0 in trace. Unruled-out Phase 7 alternative (HWUI-culled +H record) is disproven if
   sourceNonEmpty=true with correct offsets yet lenses stay dark -> then inspect the shader.
+
+## 2026-12-22 — co-moving source: sample=L at any p; predetermined origin/destination; no secondary capture
+- Evidence (build `29f8f4d` Phase 8, phone verdict): p=0 capture was correct blue during
+  the rise, but ALL lenses went black at settle — a recapture against the deferred source
+  parked at +H samples L-H ("trigger unnamed" in the prompt; spring default
+  visibilityThreshold=0.01 ~= 27px final snap on a 2712px sheet also suspected for the
+  closing jump, plus emerge-scale container motion). QWEA0 offset math is screen-based
+  (GlassLensRenderer: sample local Y = lensWindowY - sourceWindowY), freeze is NOT an
+  immutable snapshot (RenderNode replay; child updates leak), and QWEA0's backdropSource
+  setter invalidates on identity change (LiquidGlassView.kt:789) — every settle swap is a
+  recapture round. QWEA0 capture path has NO OnPreDraw/OnGlobalLayout listener (only the
+  unused LiquidGlassDialogBuilder does), so nothing recaptures on dy/location change
+  unless the app invalidates.
+- Rule (Phase 9): put the background leaf INSIDE the moving sheet as the earlier-z sibling
+  of the overlay (zero lens views inside it). Source and lenses co-move, so
+  (L+dy)-(0+dy)=L at ANY progress — correct during entry, at settle, and during exit, with
+  one persistent source (armed once, never swapped/cleared). Build the sheet once and park
+  it at origin translationY=+H: cover/glass/button positions are fixed in sheet
+  coordinates, destination is translationY=0, and entry is translation ONLY — nothing is
+  decided, laid out, captured, swapped, or resized during entry. Move the sheet with a
+  synchronous pre-draw translationY (same-value guarded); never snapshotFlow-async (1-frame
+  lag) and never mutate in onDraw.
+- Spring end: visibilityThreshold = min(0.5f/sheetHeightPx, 0.0005f) so the final resting
+  step is <=1px; visual duration unchanged, and the ~0.2s tiny tail must not block
+  drag/re-open interruption. No secondary capture: kill ALL settle triggers (entry
+  endMotion invalidateOnEnd=false, no notifySceneChanged on the 0.99 edge, no source swap,
+  no p=0 hold, no pre-capture burst, no deferred clear). Keep the previous texture on bad
+  samples at the capture-guard level (freeze), never ad-hoc in onDraw; log bad samples
+  debuggable-only/rate-limited. Freeze recapture during translation; at most one clean
+  ENTRY-scoped recapture when content flips while open (song/cover/lyrics/settings).
+- Preload once, park: with a loaded foreground song, debounce 250-350ms (latest-only,
+  never while flinging/background), build/refresh the parked sheet (cover decode
+  off-main), verify non-empty, publish READY atomically. Parked = VISIBLE but inert
+  (non-clickable, non-focusable, NO_HIDE_DESCENDANTS; tick/halo/gradient/live leaves off,
+  0/s recompose/draw/capture). Log entryPath=parkedReady|fallback on device — the fallback
+  (first-entry-frame capture) is still sample-correct with a co-moving source, palette
+  fill until the texture lands, never black.
+- Source-scoped invalidation: tag lenses by source (library vs entry) and invalidate by
+  scope only — library scroll/dock motion must produce ZERO parked NP lens draws. No
+  scattered isParked checks in callers; scoping lives in the invalidation chokepoint.
+- Gradient phase is accumulative (phase += speed*dt per tick), never an absolute-clock
+  read: freeze through entry, resume rest+150ms with a 600ms smoothstep speed ramp,
+  re-arm on drag/press, reset on exit — no phase jump ever, stationary entry.
