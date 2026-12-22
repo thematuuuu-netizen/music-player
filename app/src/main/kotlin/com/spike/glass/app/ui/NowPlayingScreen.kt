@@ -55,6 +55,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,6 +108,7 @@ import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.glass.AnimatedHaloSurface
 import com.spike.glass.app.glass.BatterySafeLiquidGlassView
+import com.spike.glass.app.glass.LensScope
 import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
 import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
 import com.spike.glass.app.glass.CapsulePressHaloRenderer
@@ -447,15 +449,25 @@ private fun pingPongAngleDegAt(effectiveTickNs: Long, initialAngleDeg: Float, sp
 }
 
 /**
- * Phase 5 capsule-entry freeze state (plain vars, NOT snapshot state): written only by the
- * transition collector coroutine in NowPlayingGlassOverlay, read only in draw-phase
- * providers. accumulatedFrozenNs is total tick time spent mid-transition; subtracting it
- * from tickNanos resumes the angle exactly where it froze (no jump on settle).
+ * Phase 9 capsule gradient phase state (Helium rule kept): the phase time is ACCUMULATIVE
+ * (phase += speed*dt per ambient tick, dt from tick-to-tick deltas) — never an absolute
+ * clock read — so entry freeze, settle resume, and song changes cannot jump. Frozen while
+ * the sheet translates; resumes rest+150 ms after settle with a 600 ms smoothstep speed
+ * ramp; re-arms (delay only) on seek-drag/capsule-press; resets to 0 at exit completion.
+ * [accumulatedPhaseNs] is snapshot state read only in draw-phase providers.
  */
 private class CapsuleFreezeState {
     var transitioning: Boolean = false
-    var accumulatedFrozenNs: Long = 0L
-    var frozenEffectiveTickNs: Long = 0L
+    var accumulatedPhaseNs: Long by mutableLongStateOf(0L)
+    var resumeAtTickNs: Long = 0L
+}
+
+private const val CAPSULE_RESUME_DELAY_NS = 150_000_000L
+private const val CAPSULE_RESUME_RAMP_NS = 600_000_000L
+
+private fun smoothstep01(x: Double): Double {
+    val t = x.coerceIn(0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 }
 
 /**
@@ -786,34 +798,6 @@ enum class NowPlayingSheet {
  * OFF = gradient actually skipped/not drawn, ON = drawn with live parameter overrides including
  * realtime `blurAmount`, `pixelAmount`, and `speed` (off = removed).
  */
-/**
- * Phase 3 fix, kept in Phase 4: backdrop-invalidation rate gate — at most one invalidation
- * per 33.3 ms. Pre-Phase-3 drivers published at 30 Hz, so `backdrop.invalidateAll` ran at
- * ~24/s (Perfetto 2026-12-21); the 33.3 ms bound preserves that rate wherever invalidation
- * still legitimately fires. Phase 4 feeds this gate WALL-CLOCK nanos (`System.nanoTime()`):
- * steady-state per-tick invalidation no longer exists, and the remaining callers are the
- * entry/exit forced captures (must fire repeatedly even while paused, when the ambient tick
- * is frozen at 0) and cover-arrival recapture. The interval bound is identical either way.
- */
-private const val ENTRY_CAPTURE_INTERVAL_NS = 100_000_000L // Phase 5: <= ~5 captures / 500ms entry
-
-private class BackdropInvalidationGate(
-    private val minIntervalNs: Long = MIN_INTERVAL_NS,
-) {
-    private var lastInvalidatedNs = -1L
-
-    fun shouldInvalidate(timestampNs: Long): Boolean {
-        if (lastInvalidatedNs < 0L || timestampNs - lastInvalidatedNs >= minIntervalNs) {
-            lastInvalidatedNs = timestampNs
-            return true
-        }
-        return false
-    }
-
-    private companion object {
-        const val MIN_INTERVAL_NS = 33_300_000L // 33.3 ms = old 30 Hz publish period
-    }
-}
 
 @Composable
 fun NowPlayingBackdropLayer(
@@ -908,36 +892,21 @@ fun NowPlayingBackdropLayer(
     // it fires only on real backdrop changes: throughout the sheet entry/exit transition
     // (forced captures, including while paused) and when the cover bitmap arrives. Steady
     // state emits zero backdrop.invalidateAll.
-    val backdropInvalidationGate = remember { BackdropInvalidationGate() }
-    val entryCaptureGate = remember { BackdropInvalidationGate(ENTRY_CAPTURE_INTERVAL_NS) }
+    // Phase 9: the entry-capture collector is DELETED — the sheet is co-moving, so NP
+    // lenses sample this background correctly at any p (sample = L in sheet coords) and
+    // recapture is frozen during translation. The settled edge survives only to time the
+    // cover-arrival texture swap: if the cover lands mid-entry (cold decode), lenses keep
+    // the fallback capture until settle, then recapture ENTRY scope once (clean capture).
     val currentTransitionProgress by rememberUpdatedState(transitionProgressProvider)
-    var entrySettled by remember { mutableStateOf(false) }
-    LaunchedEffect(backdropInvalidationGate, entryCaptureGate) {
-        // snapshotFlow emits the current progress immediately on collect, then once per
-        // transition frame. Fed with WALL-CLOCK nanos: while paused the ambient clock emits
-        // no ticks (the entry-starvation case this fixes), so a tick-time gate would never
-        // re-fire. entrySettled (flips once, at settle) is collected here too so the root
-        // transform below never reads progress in composition.
-        //
-        // Phase 6 correction of the Phase 5 claim: this collector does NOT deliver the first
-        // capture — the layer composes only after the coordinator's npLayerVisible edge, so
-        // the chain lands 33-45 ms after the spring starts (traced). The first capture is now
-        // the synchronous tap-time pre-capture in the nowPlayingOpen setter. During ENTRY
-        // every call below is a freeze no-op inside GlassBackdropState (lenses hold the
-        // tap-time image; the settle collector refreshes once). The collector still drives
-        // mid-EXIT captures exactly as before (exit is never frozen).
+    var backdropSettled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
         snapshotFlow { currentTransitionProgress() }.collect { p ->
-            entrySettled = p >= 0.999f
-            if (p > 0.001f && p < 0.999f && entryCaptureGate.shouldInvalidate(System.nanoTime())) {
-                backdrop?.invalidateAllGlassViews()
-            }
+            backdropSettled = p >= 0.999f
         }
     }
-    LaunchedEffect(song.id, isCoverReady) {
-        // The cover bitmap arrives asynchronously after a song change and changes backdrop
-        // pixels: one gated recapture keeps glass refraction matched to the new backdrop.
-        if (isCoverReady && backdropInvalidationGate.shouldInvalidate(System.nanoTime())) {
-            backdrop?.invalidateAllGlassViews()
+    LaunchedEffect(song.id, isCoverReady, backdropSettled) {
+        if (isCoverReady && backdropSettled) {
+            backdrop?.invalidateEntryLenses("coverArrivalSettled")
         }
     }
 
@@ -956,23 +925,11 @@ fun NowPlayingBackdropLayer(
     // The previous layer-alpha fade made every LiquidGlassLens backdrop-capture pass
     // allocate a full-screen saveLayer (26/frame during entry); at steady state the
     // layer is omitted entirely.
+    // Phase 9: no graphicsLayer here — the NpSheet parent FrameLayout carries the sheet
+    // translation (synchronous per animation frame) and the rounded-corner outline clip.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(
-                if (entrySettled) {
-                    Modifier
-                } else {
-                    Modifier.graphicsLayer {
-                        // Phase 5: progress read in draw/record phase only — spring writes
-                        // move the sheet without recomposing this layer.
-                        val p = transitionProgressProvider().coerceIn(0f, 1f)
-                        translationY = (1f - p) * size.height
-                        shape = RoundedCornerShape((28f * (1f - p)).dp)
-                        clip = true
-                    }
-                }
-            )
             .background(bgBase),
     ) {
         if (isCoverReady) {
@@ -1320,51 +1277,53 @@ fun NowPlayingGlassOverlay(
     val capsuleBlur = capsuleCfg?.blurAmount ?: 0f
     val capsulePixel = capsuleCfg?.pixelSize ?: 0f
     val capsuleSpeed = capsuleCfg?.speed ?: 0f
+    // Phase 9: settled-edge flag (collected below) gating the tick consumer.
+    var sheetHome by remember { mutableStateOf(false) }
     // Phase 3: capsule gradient phase + ping-pong angle ride the shared tick, read only in
     // the draw-phase providers at the LinearGradientSurface below. Consumer requires playing
     // (paused surface freezes at its last phase; ticks/s = 0 while paused).
+    // Phase 9: consumer only while the sheet is (nearly) home — parked sheets at p~0 must
+    // never tick/draw (0/s acceptance); the phase loop below gates on the same condition.
+    val capsuleAmbientActive = capsuleCfg != null &&
+        capsuleCfg.enabled &&
+        capsuleCfg.intensity > 0.004f &&
+        capsuleSpeed > 0.004f &&
+        isPlaying &&
+        !reduceMotion &&
+        isForeground &&
+        sheetHome
     rememberAmbientConsumer(
         ambientClock,
         "capsule",
-        capsuleCfg != null &&
-            capsuleCfg.enabled &&
-            capsuleCfg.intensity > 0.004f &&
-            capsuleSpeed > 0.004f &&
-            isPlaying &&
-            !reduceMotion &&
-            isForeground,
+        capsuleAmbientActive,
     )
     // (Overlay presence itself is gated on progress > 0.001 in MainActivity composition —
     // no composition read of the raw progress value here.)
 
-    // Phase 5 entry handling, collected off-composition from the spring value:
-    // (1) capsule gradient freezes during the sheet transition and resumes with the frozen
-    //     duration subtracted, so its angle continues with no jump;
-    // (2) edge booleans for the settle/quarter gates (each flips once per transition),
-    //     replacing composition reads of the raw progress value.
+    // Phase 9 entry handling, collected off-composition from the spring value: gradient
+    // freeze edges only (emerge/quarter gates deleted — buttons are stuck to the sheet).
     val capsuleFreeze = remember { CapsuleFreezeState() }
     val currentTransition by rememberUpdatedState(transitionProgressProvider)
-    var entrySettled by remember { mutableStateOf(false) }
-    var clearButtonsPastQuarter by remember { mutableStateOf(false) }
     LaunchedEffect(ambientClock, capsuleFreeze) {
         var wasTransitioning = false
-        var freezeStartRawNs = 0L
         snapshotFlow { currentTransition() }.collect { p ->
-            entrySettled = p >= 0.999f
-            clearButtonsPastQuarter = p > 0.25f
+            sheetHome = p >= 0.999f
             val transitioning = p > 0.001f && p < 0.999f
-            val nowTick = ambientClock.tickNanos
             if (transitioning && !wasTransitioning) {
-                freezeStartRawNs = nowTick
-                capsuleFreeze.frozenEffectiveTickNs = nowTick - capsuleFreeze.accumulatedFrozenNs
+                capsuleFreeze.transitioning = true
             } else if (!transitioning && wasTransitioning) {
-                capsuleFreeze.accumulatedFrozenNs += (nowTick - freezeStartRawNs).coerceAtLeast(0L)
+                capsuleFreeze.transitioning = false
+                // Resume rest+150 ms after settle; speed ramps in the tick loop below.
+                capsuleFreeze.resumeAtTickNs = ambientClock.tickNanos + CAPSULE_RESUME_DELAY_NS
             }
-            capsuleFreeze.transitioning = transitioning
+            if (p <= 0.001f) {
+                // Exit completed (or parked): reset accumulative phase + ramp (spec: reset exit).
+                capsuleFreeze.accumulatedPhaseNs = 0L
+                capsuleFreeze.resumeAtTickNs = 0L
+            }
             wasTransitioning = transitioning
         }
     }
-
     val coverSrc = remember(song.id, resolvedCoverIndex, songCoverOverrides) {
         CoverLoader.resolvedCoverSource(song, songCoverOverrides).let { src ->
             if (resolvedCoverIndex != null) src.copy(coverIndex = resolvedCoverIndex) else src
@@ -1460,13 +1419,6 @@ fun NowPlayingGlassOverlay(
         null
     }
 
-    // Liquidum `_BarMotion` emerge spring for the 3 CLEAR glass buttons (top-left Exit, bottom-left Lyrics, bottom-right Music Settings)
-    val clearButtonsScale by animateFloatAsState(
-        targetValue = if (clearButtonsPastQuarter) 1f else 0.2f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.7f, stiffness = 400f),
-        label = "npClearScale",
-    )
-
     // Liquidum `GlassPressPhysics` on the Now Playing REGULAR capsule
     val capsulePress = remember { GlassPressPhysics(360.0, 210.0) }
     capsulePress.reduceMotion = reduceMotion
@@ -1495,8 +1447,43 @@ fun NowPlayingGlassOverlay(
     }
 
     DisposableEffect(backdrop, capsuleTicker) {
-        val endMotion = if (capsuleTicker) backdrop?.beginAnimationMotion() else null
+        val endMotion = if (capsuleTicker) {
+            backdrop?.beginAnimationMotion(scope = LensScope.ENTRY)
+        } else null
         onDispose { endMotion?.invoke() }
+    }
+
+    // Phase 9 accumulative phase advance (HaloFrameStepper tick pattern): phase += dt*ramp
+    // per ambient tick, ONLY while fully open (p>=0.999 — parked sheets never advance or
+    // redraw), frozen during translation/drag/press (re-arm extends the resume delay).
+    val capsuleGradientActive = capsuleCfg != null &&
+        capsuleCfg.enabled &&
+        capsuleCfg.intensity > 0.004f &&
+        capsuleSpeed > 0.004f &&
+        isPlaying &&
+        isForeground
+    LaunchedEffect(capsuleGradientActive, ambientClock, capsuleFreeze) {
+        if (!capsuleGradientActive) return@LaunchedEffect
+        var lastTickNs = ambientClock.tickNanos
+        while (isActive) {
+            val tickNs = snapshotFlow { ambientClock.tickNanos }.first { it != lastTickNs }
+            val dtNs = (tickNs - lastTickNs).coerceIn(0L, 100_000_000L)
+            lastTickNs = tickNs
+            if (scrubbingProgress != null || capsuleTicker) {
+                capsuleFreeze.resumeAtTickNs = tickNs + CAPSULE_RESUME_DELAY_NS
+            }
+            if (!capsuleFreeze.transitioning &&
+                scrubbingProgress == null &&
+                !capsuleTicker &&
+                currentTransition() >= 0.999f
+            ) {
+                val sinceResume = tickNs - capsuleFreeze.resumeAtTickNs
+                if (sinceResume >= 0L) {
+                    val ramp = smoothstep01(sinceResume / CAPSULE_RESUME_RAMP_NS.toDouble())
+                    capsuleFreeze.accumulatedPhaseNs += (dtNs * ramp).toLong()
+                }
+            }
+        }
     }
 
     LaunchedEffect(capsuleTicker) {
@@ -1515,23 +1502,10 @@ fun NowPlayingGlassOverlay(
         }
     }
 
+    // Phase 9: no graphicsLayer here — the NpSheet parent carries translation + outline clip.
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .then(
-                if (entrySettled) {
-                    Modifier
-                } else {
-                    Modifier.graphicsLayer {
-                        // Phase 5: progress read in draw/record phase only — spring writes
-                        // move the sheet without recomposing this layer.
-                        val p = transitionProgressProvider().coerceIn(0f, 1f)
-                        translationY = (1f - p) * size.height
-                        shape = RoundedCornerShape((28f * (1f - p)).dp)
-                        clip = true
-                    }
-                }
-            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(vertical = 8.dp),
@@ -1543,14 +1517,10 @@ fun NowPlayingGlassOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 4.dp),
         ) {
-            if (clearButtonsPastQuarter || backdrop?.entryLensSource != null) {
+            // Phase 9: buttons are stuck to sheet positions — no emerge scale, no
+            // quarter composition gate (composed with the sheet, parked or open).
             Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .graphicsLayer {
-                        scaleX = clearButtonsScale
-                        scaleY = clearButtonsScale
-                    },
+                modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 LiquidumGlassButton(
                     pressLight = true,
@@ -1565,7 +1535,6 @@ fun NowPlayingGlassOverlay(
                     tintOverride = strictInk,
                     onClick = onCollapse,
                 )
-            }
             }
 
             Column(
@@ -1688,34 +1657,27 @@ fun NowPlayingGlassOverlay(
                 factory = { ctx ->
                     BatterySafeLiquidGlassView(ctx).also {
                         it.lensTraceGroup = "np"
+                        it.lensScopeEntry = true
                         npCapsuleGlassRef = it
-                        // Phase 8: signal the p=0 entry-capture registry on first draw
-                        // (armed/cleared in update by entryLensSource presence).
                         it.entryLensKey = "np.capsule"
                         it.entryProgressProvider = transitionProgressProvider
-                        it.captureSignal = { backdrop?.noteEntryLensCaptured("np.capsule") }
                     }
                 },
                 update = { glassView ->
                     npCapsuleGlassRef = glassView
-                    // Phase 8: only the prepared-source capture signals/logs; after the
-                    // NP-close release (entryLensSource=null) steady draws stay silent.
-                    if (backdrop?.entryLensSource != null) {
-                        glassView.entryLensKey = "np.capsule"
-                        glassView.entryProgressProvider = transitionProgressProvider
-                        glassView.captureSignal = { backdrop?.noteEntryLensCaptured("np.capsule") }
-                    } else {
-                        glassView.entryLensKey = null
-                        glassView.entryProgressProvider = null
-                        glassView.captureSignal = null
-                    }
+                    // Phase 9: source is ALWAYS the co-moving NP leaf (no swap at settle);
+                    // fallback to the live backdrop only while the sheet host is absent.
+                    val npSource = backdrop?.entryLensSource ?: backdrop?.backdropView
+                    glassView.lensScopeEntry = true
+                    glassView.entryLensKey = "np.capsule"
+                    glassView.entryProgressProvider = transitionProgressProvider
                     val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = capsuleHeightPx.toFloat().coerceAtLeast(120f),
                         isDark = isDark,
                         reduceTransparency = reduceTransparency,
                         isForeground = backdrop?.isForeground ?: true,
                         isDynamic = backdrop?.isDynamicActive ?: false,
-                        backdropSource = backdrop?.entryLensSource ?: backdrop?.backdropView,
+                        backdropSource = npSource,
                     )
                     if (glassView.appliedConfigKey != cfg) {
                         glassView.appliedConfigKey = cfg
@@ -1726,7 +1688,7 @@ fun NowPlayingGlassOverlay(
                             reduceTransparency = reduceTransparency,
                             isForeground = backdrop?.isForeground ?: true,
                             isDynamic = backdrop?.isDynamicActive ?: false,
-                            backdropSource = backdrop?.entryLensSource ?: backdrop?.backdropView,
+                            backdropSource = npSource,
                         )
                         glassView.cornerRadius = 28f * pxPerDp
                         glassView.invalidate()
@@ -1759,13 +1721,9 @@ fun NowPlayingGlassOverlay(
                     ),
                     colorStopsProvider = if (capsuleSpeed > 0.004f) {
                         {
-                            // Phase 5: untraced effective-tick read (the angle provider owns
-                            // the one traced read); frozen effective tick during transition.
-                            val effTick = if (capsuleFreeze.transitioning) {
-                                capsuleFreeze.frozenEffectiveTickNs
-                            } else {
-                                ambientClock.tickNanos - capsuleFreeze.accumulatedFrozenNs
-                            }
+                            // Phase 9: untraced accumulative-phase read (the angle provider
+                            // owns the one traced read); constant while frozen/parked.
+                            val effTick = capsuleFreeze.accumulatedPhaseNs
                             val m = (baseMidStop + sin(ambientGradientPhaseRadAt(effTick, capsuleSpeed)) * 0.14f)
                                 .coerceIn(0.08f, 0.92f)
                             arrayOf(0f to baseCol, m to sheenColor, 1f to tailColor)
@@ -1785,14 +1743,15 @@ fun NowPlayingGlassOverlay(
                     maxCellDp = 28f,
                     angleDegProvider = if (capsuleSpeed > 0.004f) {
                         {
-                            // Phase 5: frozen during sheet transition (no tick read at all),
-                            // resumes with frozen duration subtracted — angle never jumps.
-                            val effTick = if (capsuleFreeze.transitioning) {
-                                capsuleFreeze.frozenEffectiveTickNs
-                            } else {
-                                ambientTickNanos(ambientClock, "capsule") - capsuleFreeze.accumulatedFrozenNs
+                            // Phase 9: traced accumulative-phase read (marker kept). Frozen
+                            // during translation (no advance), ramped resume after settle.
+                            trace("ambient.src.capsule") {
+                                pingPongAngleDegAt(
+                                    capsuleFreeze.accumulatedPhaseNs,
+                                    capsuleCfg.angleDeg,
+                                    capsuleSpeed,
+                                )
                             }
-                            pingPongAngleDegAt(effTick, capsuleCfg.angleDeg, capsuleSpeed)
                         }
                     } else {
                         null
@@ -2050,17 +2009,12 @@ fun NowPlayingGlassOverlay(
         }
 
         // 3. Bottom Corner CLEAR Glass Buttons: Green circle (Lyrics) & Pink circle (Music Settings)
-        if (clearButtonsPastQuarter || backdrop?.entryLensSource != null) {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 14.dp)
-                .graphicsLayer {
-                    scaleX = clearButtonsScale
-                    scaleY = clearButtonsScale
-                },
+                .padding(horizontal = 24.dp, vertical = 14.dp),
         ) {
             LiquidumGlassButton(
                 pressLight = true,
@@ -2088,7 +2042,6 @@ fun NowPlayingGlassOverlay(
                 tintOverride = strictInk,
                 onClick = { onOpenSheet(NowPlayingSheet.AUDIO_SETTINGS) },
             )
-        }
         }
     }
 }

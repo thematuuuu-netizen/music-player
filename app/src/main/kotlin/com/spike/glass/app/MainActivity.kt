@@ -9,7 +9,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.graphics.Outline
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -34,7 +37,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +69,7 @@ import com.spike.glass.app.data.SyntheticLibrary
 import com.spike.glass.app.glass.DockScrollCompactState
 import com.spike.glass.app.glass.FloatingGlassDock
 import com.spike.glass.app.glass.GlassBackdropState
+import com.spike.glass.app.glass.LensScope
 import com.spike.glass.app.glass.GlassThemeEnv
 import com.spike.glass.app.glass.HaloFrameStepper
 import com.spike.glass.app.glass.HaloRenderDebug
@@ -114,7 +117,6 @@ import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 @Stable
 private class MusicPlayerAppState(
@@ -160,24 +162,18 @@ private class MusicPlayerAppState(
             nowPlayingOpenState = value
             if (value && !was) {
                 npTransitioning = true
-                // Phase 7+8: point NP lenses at the prepared resting-coordinate background
-                // BEFORE they compose (they are created fresh per entry, off-screen at
-                // p>0 — capturing the live backdrop then yields empty/transparent frames).
-                // The source stays pointed through the whole NP session (Phase 8 deferral:
-                // the QWEA0 backdropSource setter invalidates on change, so clearing it at
-                // settle would force a pixel-identical recapture round — trace-proven waste).
+                // Phase 9: NP lenses capture from the CO-MOVING sheet leaf (inside NpSheet,
+                // earlier-z sibling of the overlay) — sample = lensY - sourceY = L at ANY
+                // p, no swap/hold/deferred clearing ever. armed BEFORE the lenses compose;
+                // kept through the whole session incl. exit (leaf descends with the sheet).
                 npPreparedSong = player.currentSong
                 backdropState.entryLensSource = preparedBackdropView
-                backdropState.beginEntryCaptureTracking()
-                backdropState.invalidateAllGlassViews()
+                backdropState.invalidateEntryLenses("tap")
                 backdropState.beginLensFreeze()
             } else if (!value && was) {
-                // Phase 8: NP closing — release NP lenses back to the live backdrop for
-                // exit captures (descending sheet). Snapshot-state write: NP hosts
-                // recompose into their updates and switch source there.
-                backdropState.entryLensSource = null
-                // Abort during the p=0 hold: p never leaves 0, so the collector would
-                // never emit the close edge — lift here instead of stranding the freeze.
+                // Phase 9: entryLensSource is NEVER cleared (persistent co-moving source);
+                // NP lenses keep capturing the leaf during exit too. Only stranding guard:
+                // abort at p~0 before the collector's close edge can fire.
                 if (npAnimatable.value <= 0.001f && npTransitioning) {
                     npTransitioning = false
                     backdropState.endLensFreeze(refresh = true)
@@ -200,6 +196,11 @@ private class MusicPlayerAppState(
      *  NP lenses use it as their QWEA0 backdropSource during the entry freeze. Wired in
      *  onCreate right after state creation, before any tap can fire. */
     var preparedBackdropView: View? = null
+
+    /** Phase 9: the single moving sheet (FrameLayout between glassOverlayView and
+     *  modalOverlayView) hosting [preparedBackdropView] (earlier-z) + the NP overlay.
+     *  Moved ONLY via synchronous translationY (pre-draw, same-value guarded). */
+    var npSheetView: View? = null
     var nowPlayingShowLyrics by mutableStateOf(false)
     var nowPlayingSheet by mutableStateOf(NowPlayingSheet.NONE)
 
@@ -341,20 +342,43 @@ class MainActivity : ComponentActivity() {
         val backdropContentView = ComposeView(this).apply { id = View.generateViewId() }
         val glassOverlayView = ComposeView(this).apply { id = View.generateViewId() }
         val modalOverlayView = ComposeView(this).apply { id = View.generateViewId() }
-        // Phase 7: offscreen prepared-background source for NP entry lenses. Full-window
-        // layout (lens capture math needs a full-size source) translated exactly one
-        // screen below the window so it never rasterizes visibly; its content is the
-        // static NP background in resting coordinates, composed only while an entry is
-        // prepared (npPreparedSong != null). One static record per entry, zero per-frame.
-        val npPreparedBackdropView = ComposeView(this).apply {
+        // Phase 9: ONE moving sheet holding [earlier-z static NP background leaf, NP glass
+        // overlay]. The leaf contains zero lens/glass views (no recursion/self-capture) and
+        // is the backdropSource for every NP lens; source + lenses co-move, so QWEA0's
+        // screen-offset sample (lensWindowY - sourceWindowY) is the resting sheet-local L
+        // at any sheet translation. npPreparedBackdropView is REUSED as that leaf (never
+        // translated itself now — the sheet carries the single translationY). Parked at
+        // origin translationY = +H (one screen below the window) outside transitions.
+        val npPreparedBackdropView = ComposeView(this).apply { id = View.generateViewId() }
+        val npSheetOverlayView = ComposeView(this).apply { id = View.generateViewId() }
+        val npSheetCornerRadiusPx = 28f * resources.displayMetrics.density
+        val npSheetView = FrameLayout(this).apply {
             id = View.generateViewId()
+            isClickable = false
+            isFocusable = false
             translationY = resources.displayMetrics.heightPixels.toFloat()
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, npSheetCornerRadiusPx)
+                }
+            }
+            clipToOutline = true
+            addView(
+                npPreparedBackdropView,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+            addView(
+                npSheetOverlayView,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
         }
 
-        // Strictly ordered 3-layer sibling hierarchy:
-        // Child 0: backdropContentView (opaque library/search/NowPlaying backdrop; 0 glass views)
-        // Child 1: glassOverlayView (QWEA0 glass buttons & capsules with backdropSource = backdropContentView)
-        // Child 2: modalOverlayView (drawers, action sheets, audio/lyrics/tag modals)
+        // Strictly ordered sibling hierarchy:
+        // Child 0: backdropContentView (opaque library/search backdrop; 0 glass views)
+        // Child 1: glassOverlayView (QWEA0 library/dock/chrome glass, backdropSource = backdropContentView)
+        // Child 2: npSheetView (Phase 9 moving sheet: [NP background leaf, NP overlay]) —
+        //          translated as ONE unit; modalOverlayView stays strictly ABOVE it.
+        // Child 3: modalOverlayView (drawers, action sheets, audio/lyrics/tag modals)
         rootFrame.addView(
             backdropContentView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -364,11 +388,11 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         rootFrame.addView(
-            modalOverlayView,
+            npSheetView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         rootFrame.addView(
-            npPreparedBackdropView,
+            modalOverlayView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
 
@@ -426,6 +450,25 @@ class MainActivity : ComponentActivity() {
         }
         appState = state
         state.preparedBackdropView = npPreparedBackdropView
+        state.npSheetView = npSheetView
+        // Phase 9 sheet motion: translationY is set synchronously in the SAME frame,
+        // immediately before draw traversal (NOT snapshotFlow-async, NOT in onDraw).
+        // This listener performs NO capture/invalidation — it only positions the sheet;
+        // the >0.01px guard keeps steady open/parked frames free of self-invalidation.
+        npSheetView.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (npSheetView.height > 0) {
+                        val p = state.npAnimatable.value.coerceIn(0f, 1f)
+                        val ty = (1f - p) * npSheetView.height
+                        if (kotlin.math.abs(npSheetView.translationY - ty) > 0.01f) {
+                            npSheetView.translationY = ty
+                        }
+                    }
+                    return true
+                }
+            },
+        )
         if (intent?.action == PlaybackSessionService.ACTION_OPEN_NOW_PLAYING) {
             state.nowPlayingOpen = true
         }
@@ -522,9 +565,9 @@ class MainActivity : ComponentActivity() {
             },
         )
 
-        // Phase 7 prepared lens source: the SAME NowPlayingBackdropLayer the live sheet
-        // draws, with progress pinned at 1 (resting coordinates, no graphicsLayer), so
-        // pixels captured from it during entry are identical to the settled live backdrop.
+        // Phase 9 co-moving leaf (earlier-z inside NpSheet): the static NP background in
+        // sheet coordinates. Contains ZERO lens/glass views. Progress pinned at 1 (its
+        // content is translation-invariant; the SHEET moves it). Reused Phase 7 view.
         npPreparedBackdropView.setContent {
             ProvideAppLocals(state) {
                 val preparedSong = state.npPreparedSong
@@ -544,6 +587,12 @@ class MainActivity : ComponentActivity() {
                         ambientClock = state.ambientClock,
                     )
                 }
+            }
+        }
+        // Phase 9: NP glass overlay hosted INSIDE the sheet (later-z sibling of the leaf).
+        npSheetOverlayView.setContent {
+            ProvideAppLocals(state) {
+                SheetOverlayGate(state)
             }
         }
 
@@ -700,11 +749,8 @@ private fun BackdropCoordinatorAndContent(
         }
     }
 
-    // Phase 8: pre-prepare the NP background source on song change while NP is closed —
-    // the record happens then (mini-player visible, idle frames), NOT at tap. Keyed on
-    // song id only: position/playback/tick changes never re-prepare; rapid skips cancel
-    // the superseded composition before it draws. Keeps tracking the current song while
-    // NP is open so deferred-clearing NP lenses always sample current pixels.
+    // Phase 9(a): sheet leaf tracks the loaded song while closed (record happens on idle
+    // frames, NOT at tap). Commit (b) replaces this with the preload/parking state machine.
     LaunchedEffect(loadedSong?.id) {
         state.npPreparedSong = loadedSong
     }
@@ -714,32 +760,33 @@ private fun BackdropCoordinatorAndContent(
         MotionStyleChoice.fromId(state.settings.motionStyleId)
     }
     LaunchedEffect(npTarget, state.reduceMotion, motionStyle) {
-        // Phase 8: entry settle must not recapture (prepared-source handoff is
-        // pixel-identical); exit-to-library keeps the end invalidate.
-        val endMotion = state.backdropState.beginAnimationMotion(invalidateOnEnd = npTarget <= 0.5f)
+        // Phase 9: NO p=0 hold, NO settle recapture. Entry begin/end invalidations are
+        // ENTRY-scoped (and suppressed by the tap-time freeze anyway — lenses capture
+        // once against the co-moving leaf and hold that texture to settle). Exit keeps
+        // the LIBRARY-scoped end invalidate so library/dock glass refreshes on return.
+        val endMotion = state.backdropState.beginAnimationMotion(
+            invalidateOnEnd = npTarget <= 0.5f,
+            scope = if (npTarget > 0.5f) LensScope.ENTRY else LensScope.LIBRARY,
+        )
         try {
-            if (npTarget > 0.5f && state.npTransitioning) {
-                // Phase 8 p=0 hold: layers compose at p=0 (transitioning gates), all 7 NP
-                // lenses capture ONCE against the prepared source where sampleY == resting
-                // layout Y exactly (sample = L - p*H, correct only at p=0). Hard caps:
-                // 7 captures, 3 frames, 50 ms — a missing lens can never freeze the tap.
-                var holdFrames = 0
-                withTimeoutOrNull(50L) {
-                    while (state.backdropState.entryCapturedLensCount < 7 && holdFrames < 3) {
-                        withFrameNanos { holdFrames++ }
-                    }
-                }
-            }
             if (state.reduceMotion) {
                 trace("np.spring.snap") { state.npAnimatable.snapTo(npTarget) }
             } else {
                 // Liquidum sheet show/dismiss spring (`glass_sheet.dart`: omega 18.1 / dismiss)
                 val stiffness = (if (npTarget > 0.5f) 327.6f else 560f) / motionStyle.durationScale.coerceAtLeast(0.5f)
+                // Phase 9: visibilityThreshold so the final resting step is <=1px (was the
+                // Compose default 0.01 ~= 27px snap on a 2712px sheet — the visible jump).
+                val sheetHeightPx = (state.npSheetView?.height ?: 0).coerceAtLeast(1)
+                val visibilityThreshold = minOf(0.5f / sheetHeightPx.toFloat(), 0.0005f)
                 // Phase 2.5: section spans the whole spring so p(t) settle time is in the trace.
                 trace(lazyLabel = { "np.spring.to${npTarget.toInt()}" }) {
                     state.npAnimatable.animateTo(
                         targetValue = npTarget,
-                        animationSpec = spring(dampingRatio = 0.96f, stiffness = stiffness),
+                        animationSpec = spring(
+                            dampingRatio = 0.96f,
+                            stiffness = stiffness,
+                            visibilityThreshold = visibilityThreshold,
+                        ),
                     )
                 }
             }
@@ -797,21 +844,14 @@ private fun BackdropCoordinatorAndContent(
             // aborted mid-flight) — the !nowPlayingOpen guard keeps a cold start via
             // notification (open=true before composition, initial p=0 emission) from
             // lifting the freeze before the spring even moves.
-            // Phase 8: NO settle recapture of any kind — endMotion(invalidateOnEnd=false)
-            // on entry, no notify on the 0.99 edge, and entryLensSource is NOT cleared
-            // (deferred to NP close; the prepared view tracks the current song so pixels
-            // stay identical all session). Aborted-entry lift refreshes all: the library
-            // is about to be fully visible again.
+            // Phase 9: NO settle recapture — endMotion(invalidateOnEnd=false) on entry,
+            // no notify on the 0.99 edge, entryLensSource never swapped (persistent
+            // co-moving leaf). Freeze simply lifts; nothing recaptures.
             if (state.npTransitioning && p >= 0.999f) {
-                // Phase 8: entryLensSource deliberately NOT cleared here (deferral: the
-                // prepared view tracks the current song, so NP lenses keep correct pixels
-                // all session with zero settle redraws — the QWEA0 source setter would
-                // invalidate on swap). Freeze simply lifts; nothing recaptures.
                 state.npTransitioning = false
                 state.backdropState.endLensFreeze(refresh = false)
             } else if (state.npTransitioning && p <= 0.001f && !state.nowPlayingOpen) {
-                // Aborted entry: NP is closing (setter already released the source);
-                // refresh once so the restored library/dock glass is correct.
+                // Aborted entry: refresh once so the restored library/dock glass is correct.
                 state.npTransitioning = false
                 state.backdropState.endLensFreeze(refresh = true)
             }
@@ -1008,19 +1048,7 @@ private fun BackdropCoordinatorAndContent(
                 }
             }
 
-            if ((npLayerVisible || state.npTransitioning) && loadedSong != null) {
-                NowPlayingBackdropLayer(
-                    song = loadedSong,
-                    resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
-                    showLyrics = state.nowPlayingShowLyrics,
-                    player = state.player,
-                    settings = state.settings,
-                    reduceMotion = state.reduceMotion,
-                    tokens = tokens,
-                    transitionProgressProvider = npProgressProvider,
-                    ambientClock = state.ambientClock,
-                )
-            }
+            // Phase 9: NP background now lives in the sheet leaf (npPreparedBackdropView).
 
         }
     }
@@ -1033,13 +1061,10 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
     // value is read in composition nowhere in chrome; draw blocks read it in draw phase.
     var chromeVisible by remember { mutableStateOf(true) }
     var npCovering by remember { mutableStateOf(false) }
-    var npOverlayVisible by remember { mutableStateOf(false) }
-    val npProgressProvider = remember(state) { { state.npAnimatable.value } }
     LaunchedEffect(state) {
         snapshotFlow { state.npAnimatable.value }.collect { p ->
             chromeVisible = p < 0.99f
             npCovering = p >= 0.05f
-            npOverlayVisible = p > 0.001f
         }
     }
     val tokens = state.tokens
@@ -1193,7 +1218,26 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
             }
         }
 
-        if ((npOverlayVisible || state.npTransitioning) && loadedSong != null) {
+        // Phase 9: NP overlay lives inside npSheetView (SheetOverlayGate).
+
+    }
+}
+
+
+/** Phase 9: NP glass overlay gate hosted inside the moving sheet. Visibility edge is
+ *  collected off-composition from the spring value; the sheet itself is positioned by
+ *  the pre-draw translationY listener, so nothing here reads progress in composition. */
+@Composable
+private fun SheetOverlayGate(state: MusicPlayerAppState) {
+    var visible by remember { mutableStateOf(false) }
+    val npProgressProvider = remember(state) { { state.npAnimatable.value } }
+    LaunchedEffect(state) {
+        snapshotFlow { state.npAnimatable.value }.collect { p ->
+            visible = p > 0.001f
+        }
+    }
+    val loadedSong = state.player.currentSong
+        if ((visible || state.npTransitioning) && loadedSong != null) {
             NowPlayingGlassOverlay(
                 song = loadedSong,
                 resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
@@ -1221,7 +1265,6 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                 },
             )
         }
-    }
 }
 
 @Composable

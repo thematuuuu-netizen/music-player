@@ -137,7 +137,11 @@ fun LiquidumGlassButton(
     }
 
     DisposableEffect(backdrop, runningTicker) {
-        val endMotion = if (runningTicker) backdrop?.beginAnimationMotion() else null
+        val endMotion = if (runningTicker) {
+            backdrop?.beginAnimationMotion(
+                scope = if (backdropSourceOverride != null) LensScope.ENTRY else LensScope.LIBRARY,
+            )
+        } else null
         onDispose { endMotion?.invoke() }
     }
 
@@ -276,14 +280,13 @@ fun LiquidumGlassButton(
                     // Phase 8: arm the entry-capture signal/log only while capturing against
                     // the prepared source (entry session); steady draws stay silent.
                     val armedKey = entryLensKey
+                    glassView.lensScopeEntry = backdropSourceOverride != null
                     if (backdropSourceOverride != null && armedKey != null) {
                         glassView.entryLensKey = armedKey
                         glassView.entryProgressProvider = entryProgressProvider
-                        glassView.captureSignal = { backdrop?.noteEntryLensCaptured(armedKey) }
                     } else {
                         glassView.entryLensKey = null
                         glassView.entryProgressProvider = null
-                        glassView.captureSignal = null
                     }
                     val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = shortSidePx,

@@ -11,6 +11,7 @@ import com.example.liquidglass.GlassAccessibilityMode
 import com.example.liquidglass.GlassMaterial
 import com.example.liquidglass.LiquidGlassView
 import androidx.tracing.trace
+import kotlin.math.absoluteValue
 
 /**
  * [LiquidGlassView] wrapper configured for zero background battery drain and Compose gesture
@@ -35,16 +36,21 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
     var lensTraceGroup: String = "other"
 
     /**
-     * Phase 8 entry-capture proof: NP lens hosts set [entryLensKey] (+ [captureSignal] /
-     * [entryProgressProvider]) while the lens captures against the prepared source.
-     * [onDraw] then signals the capture registry (the spring p=0 hold waits on it) and,
-     * in debuggable builds only, logs the offset math: sampleY must equal expectedL
-     * (resting layout Y) within 1px at p=0. Cleared by hosts when the prepared source
-     * is released (NP close), so steady-state draws never signal or log.
+     * Phase 9: source-scope tag for scoped invalidation (NP-sheet lenses only). Set by
+     * hosts whose resolved backdropSource is the entry source; default false = library.
+     */
+    var lensScopeEntry: Boolean = false
+
+    /**
+     * Phase 9 capture proof (debuggable only): NP lens hosts set [entryLensKey] +
+     * [entryProgressProvider] while capturing against the co-moving NP source; [onDraw]
+     * logs the offset math (sampleY vs expectedL in sheet coords — equal at ANY p when
+     * source and lens co-move) and rate-limited warnings for bad samples (err>1px or
+     * empty source). Never alters drawing: super.onDraw always runs first.
      */
     var entryLensKey: String? = null
-    var captureSignal: (() -> Unit)? = null
     var entryProgressProvider: (() -> Float)? = null
+    private var badSampleLogs: Int = 0
 
     private val debugEntryLog by lazy {
         (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -53,25 +59,37 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
     override fun onDraw(canvas: Canvas) {
         trace(lazyLabel = { "lens.$lensTraceGroup.draw" }) { super.onDraw(canvas) }
         val key = entryLensKey
-        if (key != null) {
-            captureSignal?.invoke()
-            if (debugEntryLog) {
-                val p = entryProgressProvider?.invoke() ?: -1f
-                val loc = IntArray(2)
-                getLocationOnScreen(loc)
-                val src = backdropSource
-                val srcLoc = IntArray(2)
-                src?.getLocationOnScreen(srcLoc)
-                val sourceY = srcLoc[1].toFloat()
-                val lensY = loc[1].toFloat()
-                val sampleY = lensY - sourceY
-                val srcH = src?.height?.toFloat() ?: 0f
-                val expectedL = lensY - (1f - p) * srcH - sourceY
-                val nonEmpty = src != null && src.width > 0 && src.height > 0 && src.isAttachedToWindow
+        if (key != null && debugEntryLog) {
+            val p = entryProgressProvider?.invoke() ?: -1f
+            val loc = IntArray(2)
+            getLocationOnScreen(loc)
+            val src = backdropSource
+            val srcLoc = IntArray(2)
+            src?.getLocationOnScreen(srcLoc)
+            val sourceY = srcLoc[1].toFloat()
+            val lensY = loc[1].toFloat()
+            val sampleY = lensY - sourceY
+            val srcH = src?.height?.toFloat() ?: 0f
+            val dy = (1f - p) * srcH
+            val expectedL = lensY - dy - sourceY
+            val err = sampleY - expectedL
+            val nonEmpty = src != null && src.width > 0 && src.height > 0 && src.isAttachedToWindow
+            val bad = !nonEmpty || err.absoluteValue > 1f
+            if (bad) {
+                // Rate-limited: captures are edge-rate by design, cap anyway (<=5/view).
+                if (badSampleLogs < 5) {
+                    badSampleLogs++
+                    android.util.Log.w(
+                        "NpCapture",
+                        "BAD lens=$key p=$p lensWindowY=$lensY sourceWindowY=$sourceY sampleY=$sampleY " +
+                            "expectedL=$expectedL err=$err dy=$dy sourceNonEmpty=$nonEmpty",
+                    )
+                }
+            } else {
                 android.util.Log.d(
-                    "NpEntryCapture",
-                    "lens=$key p=$p lensWindowY=$lensY sourceWindowY=$sourceY " +
-                        "sampleY=$sampleY expectedL=$expectedL err=${sampleY - expectedL} sourceNonEmpty=$nonEmpty",
+                    "NpCapture",
+                    "lens=$key p=$p lensWindowY=$lensY sourceWindowY=$sourceY sampleY=$sampleY " +
+                        "expectedL=$expectedL err=$err dy=$dy sourceNonEmpty=true",
                 )
             }
         }

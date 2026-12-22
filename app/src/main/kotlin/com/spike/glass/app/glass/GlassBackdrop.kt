@@ -19,6 +19,10 @@ import com.spike.glass.design.optics.GlassAppearanceSnapshot
 import com.spike.glass.design.tokens.AppColorTokens
 import java.lang.ref.WeakReference
 
+/** Phase 9: which lens family an invalidation targets. NP-sheet lenses (prepared-source
+ * scope) are excluded from library scroll/dock invalidations and vice versa. */
+enum class LensScope { LIBRARY, ENTRY, ALL }
+
 /**
  * Coordinates sibling backdrop capture (`MainActivity`'s `backdropContentView` -> `glassOverlayView`),
  * scroll/animation dynamic-capture activation, and foreground lifecycle gating so QWEA0 glass uses
@@ -71,24 +75,6 @@ class GlassBackdropState(
      */
     var entryLensSource: View? by mutableStateOf(null)
 
-    // Phase 8 p=0 hold: NP lens hosts signal their FIRST capture against the prepared
-    // source here (BatterySafeLiquidGlassView.onDraw hook); the spring effect waits for
-    // all 7 (or the 3-frame/50 ms cap) before leaving p=0. Main-thread only.
-    private val entryCapturedLensKeys = HashSet<String>()
-    var entryCapturedLensCount: Int = 0
-        private set
-
-    fun beginEntryCaptureTracking() {
-        entryCapturedLensKeys.clear()
-        entryCapturedLensCount = 0
-    }
-
-    fun noteEntryLensCaptured(key: String) {
-        if (entryCapturedLensKeys.add(key)) {
-            entryCapturedLensCount = entryCapturedLensKeys.size
-        }
-    }
-
     /** Phase 6 debug proof (dark-band correlation): debuggable-only invalidateAll timestamps. */
     var debugLogging: Boolean = false
     private var motionStartNs: Long = 0L
@@ -96,7 +82,7 @@ class GlassBackdropState(
     private val scrollIdleReset = Runnable {
         if (scrollActive) {
             scrollActive = false
-            invalidateAllGlassViews()
+            invalidateLibraryLenses("scrollIdle")
         }
     }
 
@@ -123,7 +109,7 @@ class GlassBackdropState(
             hostView.removeCallbacks(scrollIdleReset)
             if (scrollActive) {
                 scrollActive = false
-                invalidateAllGlassViews()
+                invalidateLibraryLenses("scrollFling")
             }
             return Velocity.Zero
         }
@@ -139,11 +125,14 @@ class GlassBackdropState(
         registeredGlassViews.removeAll { it.get() == null || it.get() === view }
     }
 
-    fun beginAnimationMotion(invalidateOnEnd: Boolean = true): () -> Unit {
+    fun beginAnimationMotion(
+        invalidateOnEnd: Boolean = true,
+        scope: LensScope = LensScope.LIBRARY,
+    ): () -> Unit {
         var active = true
         activeMotionCount++
         motionStartNs = System.nanoTime()
-        invalidateAllGlassViews()
+        invalidateScoped(scope, "motionBegin")
         return {
             if (active) {
                 active = false
@@ -151,9 +140,25 @@ class GlassBackdropState(
                 // Phase 8: entry settle passes false — the prepared-source handoff is
                 // pixel-identical and the freeze lift must not fire a settle recapture.
                 // Exit-to-library passes true (default) so the library refreshes.
-                if (invalidateOnEnd) invalidateAllGlassViews()
+                if (invalidateOnEnd) invalidateScoped(scope, "motionEnd")
             }
         }
+    }
+
+    private fun invalidateScoped(scope: LensScope, reason: String) {
+        when (scope) {
+            LensScope.LIBRARY -> invalidateLibraryLenses(reason)
+            LensScope.ENTRY -> invalidateEntryLenses(reason)
+            LensScope.ALL -> invalidateAllGlassViews(reason)
+        }
+    }
+
+    /** Phase 9 NP_CAPTURE enqueue proof (debuggable only): every invalidation names its
+     *  scope + reason + time since motion start, so settle triggers are identifiable. */
+    private fun logCapture(scope: LensScope, reason: String) {
+        if (!debugLogging) return
+        val relMs = if (motionStartNs > 0L) (System.nanoTime() - motionStartNs) / 1_000_000L else -1L
+        android.util.Log.d("NpCapture", "enqueue scope=$scope reason=$reason relMotionMs=$relMs frozen=$lensFreezeActive")
     }
 
     fun updateForeground(foreground: Boolean) {
@@ -163,7 +168,7 @@ class GlassBackdropState(
                 hostView.removeCallbacks(scrollIdleReset)
                 scrollActive = false
             }
-            invalidateAllGlassViews()
+            invalidateAllGlassViews("foreground")
         }
     }
 
@@ -175,35 +180,52 @@ class GlassBackdropState(
     fun endLensFreeze(refresh: Boolean) {
         if (!lensFreezeActive) return
         lensFreezeActive = false
-        if (refresh) invalidateAllGlassViews()
+        if (refresh) invalidateAllGlassViews("freezeLift")
     }
 
-    fun invalidateAllGlassViews() {
+    fun invalidateAllGlassViews(reason: String = "global") {
         // Frozen: no trace section either — skipped work must not count as a capture.
         if (lensFreezeActive) return
-        if (debugLogging) {
-            val relMs = if (motionStartNs > 0L) (System.nanoTime() - motionStartNs) / 1_000_000L else -1L
-            android.util.Log.d(
-                "GlassBackdrop",
-                "invalidateAll relMotionMs=$relMs lenses=${registeredGlassViews.size}",
-            )
-        }
+        logCapture(LensScope.ALL, reason)
         trace("backdrop.invalidateAll") {
+            invalidateWhere({ true })
+        }
+    }
+
+    /** Phase 9: NP-sheet lenses only (prepared/co-moving source scope). */
+    fun invalidateEntryLenses(reason: String) {
+        if (lensFreezeActive) return
+        logCapture(LensScope.ENTRY, reason)
+        trace("backdrop.invalidateEntry") {
+            invalidateWhere({ it.lensScopeEntry })
+        }
+    }
+
+    /** Phase 9: library-sourced lenses only (dock, chrome, modals on the live backdrop). */
+    fun invalidateLibraryLenses(reason: String) {
+        if (lensFreezeActive) return
+        logCapture(LensScope.LIBRARY, reason)
+        trace("backdrop.invalidateAll") {
+            invalidateWhere({ !it.lensScopeEntry })
+        }
+    }
+
+    private fun invalidateWhere(predicate: (BatterySafeLiquidGlassView) -> Boolean) {
         val it = registeredGlassViews.iterator()
         while (it.hasNext()) {
             val view = it.next().get()
             if (view == null) {
                 it.remove()
-            } else if (view.isAttachedToWindow && view.visibility == View.VISIBLE) {
+            } else if (predicate(view) && view.isAttachedToWindow && view.visibility == View.VISIBLE) {
                 view.invalidate()
             }
-        }
         }
     }
 
     /** Refreshes the shared backdrop and a glass view transitioning from hidden to visible. */
     fun requestRevealRefresh(view: BatterySafeLiquidGlassView) {
-        if (!isForeground || lensFreezeActive) return
+        // Library/dock reveal only; NP-scope lenses refresh on NP key changes, never here.
+        if (!isForeground || lensFreezeActive || view.lensScopeEntry) return
         backdropView?.invalidate()
         if (view.isAttachedToWindow && view.visibility == View.VISIBLE) {
             view.invalidate()
@@ -215,14 +237,18 @@ class GlassBackdropState(
         }
     }
 
-    fun notifySceneChanged() {
+    fun notifySceneChanged(reason: String = "notifyScene") {
         sceneDrawTick.intValue = sceneDrawTick.intValue + 1
         // Phase 6: while frozen, backdrop/lens redraws are suppressed (sheet motion still
         // redraws backdropContentView through Compose's own progress reads). The scene tick
         // still bumps so glass content re-evaluates without capturing.
         if (lensFreezeActive) return
         backdropView?.invalidate()
-        invalidateAllGlassViews()
+        // Phase 9 source-scoped: library lenses always; NP lenses only while an NP session
+        // is active (entryLensSource armed) — theme/settings/song changes must recapture
+        // the co-moving NP background too, library scroll must not touch NP lenses.
+        invalidateLibraryLenses(reason)
+        if (entryLensSource != null) invalidateEntryLenses(reason)
     }
 
     fun scheduleFrame2IfNeeded() {
