@@ -54,15 +54,40 @@ class GlassBackdropState(
         private set
 
     /**
-     * Phase 7: while non-null (entry transition), NP overlay lenses capture from this
-     * prepared source — an offscreen view holding the static NP background recorded in
-     * RESTING sheet coordinates — instead of the live backdropContentView. QWEA0 accepts
-     * any backdrop source view (LiquidGlassView.backdropSource; GlassLensRenderer draws
-     * it live via BackdropCapture with screen-offset math, cross-hierarchy safe).
-     * Set in the nowPlayingOpen setter before the lenses compose; cleared at settle.
-     * Plain field (main thread only), read by NP lens hosts in their AndroidView updates.
+     * Phase 8: while non-null, NP overlay lenses capture from this prepared source — an
+     * offscreen view holding the static NP background in RESTING sheet coordinates —
+     * instead of the live backdropContentView. QWEA0 accepts any backdrop source view
+     * (LiquidGlassView.backdropSource; GlassLensRenderer draws it live via
+     * BackdropCapture with screen-offset math, cross-hierarchy safe).
+     *
+     * Lifecycle (Phase 8 deferral): set at tap (nowPlayingOpen setter), held through the
+     * whole NP session — NEVER cleared at entry settle, because the QWEA0 backdropSource
+     * setter invalidates on identity change (LiquidGlassView.kt:789), so a settle-time
+     * swap forces a redraw round with pixel-identical content anyway. The prepared view
+     * tracks the current song (npPreparedSong), so its pixels always equal the live
+     * settled backdrop. Cleared when NP closes (setter false edge) so exit captures use
+     * the descending live sheet. Snapshot state: hosts read it in composition so the
+     * close-edge clear recomposes them into their updates.
      */
-    var entryLensSource: View? = null
+    var entryLensSource: View? by mutableStateOf(null)
+
+    // Phase 8 p=0 hold: NP lens hosts signal their FIRST capture against the prepared
+    // source here (BatterySafeLiquidGlassView.onDraw hook); the spring effect waits for
+    // all 7 (or the 3-frame/50 ms cap) before leaving p=0. Main-thread only.
+    private val entryCapturedLensKeys = HashSet<String>()
+    var entryCapturedLensCount: Int = 0
+        private set
+
+    fun beginEntryCaptureTracking() {
+        entryCapturedLensKeys.clear()
+        entryCapturedLensCount = 0
+    }
+
+    fun noteEntryLensCaptured(key: String) {
+        if (entryCapturedLensKeys.add(key)) {
+            entryCapturedLensCount = entryCapturedLensKeys.size
+        }
+    }
 
     /** Phase 6 debug proof (dark-band correlation): debuggable-only invalidateAll timestamps. */
     var debugLogging: Boolean = false
@@ -114,7 +139,7 @@ class GlassBackdropState(
         registeredGlassViews.removeAll { it.get() == null || it.get() === view }
     }
 
-    fun beginAnimationMotion(): () -> Unit {
+    fun beginAnimationMotion(invalidateOnEnd: Boolean = true): () -> Unit {
         var active = true
         activeMotionCount++
         motionStartNs = System.nanoTime()
@@ -123,7 +148,10 @@ class GlassBackdropState(
             if (active) {
                 active = false
                 activeMotionCount = (activeMotionCount - 1).coerceAtLeast(0)
-                invalidateAllGlassViews()
+                // Phase 8: entry settle passes false — the prepared-source handoff is
+                // pixel-identical and the freeze lift must not fire a settle recapture.
+                // Exit-to-library passes true (default) so the library refreshes.
+                if (invalidateOnEnd) invalidateAllGlassViews()
             }
         }
     }

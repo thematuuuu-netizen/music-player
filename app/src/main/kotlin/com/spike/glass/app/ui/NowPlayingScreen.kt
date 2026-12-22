@@ -1543,7 +1543,7 @@ fun NowPlayingGlassOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 4.dp),
         ) {
-            if (clearButtonsPastQuarter) {
+            if (clearButtonsPastQuarter || backdrop?.entryLensSource != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -1555,6 +1555,8 @@ fun NowPlayingGlassOverlay(
                 LiquidumGlassButton(
                     pressLight = true,
                     backdropSourceOverride = backdrop?.entryLensSource,
+                    entryLensKey = "np.exit",
+                    entryProgressProvider = transitionProgressProvider,
                     icon = AppIcons.ChevronDown,
                     contentDescription = "Exit Now Playing",
                     buttonWidth = 48.dp,
@@ -1610,6 +1612,9 @@ fun NowPlayingGlassOverlay(
         val cTick = capsuleTick
         @Suppress("UNUSED_VARIABLE")
         val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
+        // Phase 8: snapshot read so entryLensSource flips (tap arm / NP-close release)
+        // recompose this scope and the capsule update below re-resolves its source.
+        @Suppress("UNUSED_VARIABLE") val entrySrc = backdrop?.entryLensSource
         val pxPerDp = density.density
         val pressSx = 1f + (capsulePress.scaleX - 1f) * NP_CAPSULE_SCALE_RESPONSE
         val pressSy = 1f + (capsulePress.scaleY - 1f) * NP_CAPSULE_SCALE_RESPONSE
@@ -1681,10 +1686,29 @@ fun NowPlayingGlassOverlay(
 
             AndroidView(
                 factory = { ctx ->
-                    BatterySafeLiquidGlassView(ctx).also { it.lensTraceGroup = "np"; npCapsuleGlassRef = it }
+                    BatterySafeLiquidGlassView(ctx).also {
+                        it.lensTraceGroup = "np"
+                        npCapsuleGlassRef = it
+                        // Phase 8: signal the p=0 entry-capture registry on first draw
+                        // (armed/cleared in update by entryLensSource presence).
+                        it.entryLensKey = "np.capsule"
+                        it.entryProgressProvider = transitionProgressProvider
+                        it.captureSignal = { backdrop?.noteEntryLensCaptured("np.capsule") }
+                    }
                 },
                 update = { glassView ->
                     npCapsuleGlassRef = glassView
+                    // Phase 8: only the prepared-source capture signals/logs; after the
+                    // NP-close release (entryLensSource=null) steady draws stay silent.
+                    if (backdrop?.entryLensSource != null) {
+                        glassView.entryLensKey = "np.capsule"
+                        glassView.entryProgressProvider = transitionProgressProvider
+                        glassView.captureSignal = { backdrop?.noteEntryLensCaptured("np.capsule") }
+                    } else {
+                        glassView.entryLensKey = null
+                        glassView.entryProgressProvider = null
+                        glassView.captureSignal = null
+                    }
                     val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = capsuleHeightPx.toFloat().coerceAtLeast(120f),
                         isDark = isDark,
@@ -1853,6 +1877,8 @@ fun NowPlayingGlassOverlay(
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
+                            entryLensKey = "np.like",
+                            entryProgressProvider = transitionProgressProvider,
                             icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
                             contentDescription = if (isFavorite) "Unlike" else "Like",
                             buttonWidth = 48.dp,
@@ -1958,6 +1984,8 @@ fun NowPlayingGlassOverlay(
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
+                            entryLensKey = "np.shuffle",
+                            entryProgressProvider = transitionProgressProvider,
                             icon = AppIcons.Shuffle,
                             contentDescription = if (player.shuffleEnabled) "Shuffle on" else "Shuffle off",
                             buttonWidth = 48.dp,
@@ -2002,6 +2030,8 @@ fun NowPlayingGlassOverlay(
                         LiquidumGlassButton(
                             pressLight = true,
                             backdropSourceOverride = backdrop?.entryLensSource,
+                            entryLensKey = "np.repeat",
+                            entryProgressProvider = transitionProgressProvider,
                             icon = AppIcons.Repeat,
                             contentDescription = when (player.repeatMode) {
                                 RepeatMode.OFF -> "Repeat off"
@@ -2020,7 +2050,7 @@ fun NowPlayingGlassOverlay(
         }
 
         // 3. Bottom Corner CLEAR Glass Buttons: Green circle (Lyrics) & Pink circle (Music Settings)
-        if (clearButtonsPastQuarter) {
+        if (clearButtonsPastQuarter || backdrop?.entryLensSource != null) {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -2035,6 +2065,8 @@ fun NowPlayingGlassOverlay(
             LiquidumGlassButton(
                 pressLight = true,
                 backdropSourceOverride = backdrop?.entryLensSource,
+                entryLensKey = "np.lyrics",
+                entryProgressProvider = transitionProgressProvider,
                 icon = AppIcons.Lyrics,
                 contentDescription = if (showLyrics) "Hide lyrics" else "Show lyrics",
                 buttonWidth = 50.dp,
@@ -2046,6 +2078,8 @@ fun NowPlayingGlassOverlay(
             LiquidumGlassButton(
                 pressLight = true,
                 backdropSourceOverride = backdrop?.entryLensSource,
+                entryLensKey = "np.settings",
+                entryProgressProvider = transitionProgressProvider,
                 icon = AppIcons.Settings,
                 contentDescription = "Music Settings",
                 buttonWidth = 50.dp,

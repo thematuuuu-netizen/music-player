@@ -318,3 +318,28 @@ phases are never rolled back.
   (identical pixels, outside the 500 ms window); emerge-scale (clearButtonsScale<=300 ms)
   capture offset for bottom-row buttons is approximate (ancestor scale is not in
   getLocationOnScreen) — blurred backdrop, corrected at settle switch.
+
+## 2026-12-22 — prepared source at +H samples L-pH: correct only at p=0; hold the spring there
+- Evidence (build `23f6efe`, Perfetto 2026-12-22 10:47 + user video, REJECTED): entry
+  still jumped and all NP lenses were black-ish (variable). Proven geometry: prepared
+  source at translationY=+H, lens window Y = L+(1-p)H, so QWEA0's screen-offset sample
+  local Y = L-pH — exact only at p=0. Lens first draws landed at p=0.099-0.57 (two compose
+  waves: layer gate p>0.001, clearButtons gate p>0.25), sampling 270-1545 px above the
+  resting band, then frozen. Phase 7's "refresh=false = no settle recapture" was false:
+  THREE settle triggers fired — spring endMotion invalidateAll, the npChromeBelow99
+  notifySceneChanged effect (runs after the 0.999 freeze lift, so the Phase 6 gate missed
+  it), and the entryLensSource=null swap (QWEA0's backdropSource setter invalidates on
+  identity change, LiquidGlassView.kt:789). Trace: two backdrop.invalidateAll at settle,
+  12 button + 2-3 np lens draws, settle frames 6-24 ms.
+- Rule (Phase 8): capture NP lenses exactly once at p=0. Compose NP layers from the tap
+  (transitioning gate, off-screen at p=0) and hold the spring (signal-based, hard caps
+  3 frames/50 ms) until all 7 lenses report their capture against the prepared source —
+  sample=L by construction. Defer the source swap to NP close (prepared view tracks the
+  current song, so deferral is pixel-safe all session and settle redraws nothing).
+  Kill every settle trigger (endMotion(invalidateOnEnd=false) on entry, no notify on the
+  0.99 edge, no source swap at settle). A freeze never stops a lens that composes later —
+  first-draw capture happens whenever the lens is born, so birth must precede motion.
+- Guard: debug log per entry (NpEntryCapture: p, lensWindowY, sourceWindowY, sampleY,
+  expectedL, sourceNonEmpty) must show p=0.000, |err|<=1px x7; settle backdrop.invalidateAll
+  = 0 in trace. Unruled-out Phase 7 alternative (HWUI-culled +H record) is disproven if
+  sourceNonEmpty=true with correct offsets yet lenses stay dark -> then inspect the shader.

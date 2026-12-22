@@ -34,8 +34,47 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
      */
     var lensTraceGroup: String = "other"
 
+    /**
+     * Phase 8 entry-capture proof: NP lens hosts set [entryLensKey] (+ [captureSignal] /
+     * [entryProgressProvider]) while the lens captures against the prepared source.
+     * [onDraw] then signals the capture registry (the spring p=0 hold waits on it) and,
+     * in debuggable builds only, logs the offset math: sampleY must equal expectedL
+     * (resting layout Y) within 1px at p=0. Cleared by hosts when the prepared source
+     * is released (NP close), so steady-state draws never signal or log.
+     */
+    var entryLensKey: String? = null
+    var captureSignal: (() -> Unit)? = null
+    var entryProgressProvider: (() -> Float)? = null
+
+    private val debugEntryLog by lazy {
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
+
     override fun onDraw(canvas: Canvas) {
         trace(lazyLabel = { "lens.$lensTraceGroup.draw" }) { super.onDraw(canvas) }
+        val key = entryLensKey
+        if (key != null) {
+            captureSignal?.invoke()
+            if (debugEntryLog) {
+                val p = entryProgressProvider?.invoke() ?: -1f
+                val loc = IntArray(2)
+                getLocationOnScreen(loc)
+                val src = backdropSource
+                val srcLoc = IntArray(2)
+                src?.getLocationOnScreen(srcLoc)
+                val sourceY = srcLoc[1].toFloat()
+                val lensY = loc[1].toFloat()
+                val sampleY = lensY - sourceY
+                val srcH = src?.height?.toFloat() ?: 0f
+                val expectedL = lensY - (1f - p) * srcH - sourceY
+                val nonEmpty = src != null && src.width > 0 && src.height > 0 && src.isAttachedToWindow
+                android.util.Log.d(
+                    "NpEntryCapture",
+                    "lens=$key p=$p lensWindowY=$lensY sourceWindowY=$sourceY " +
+                        "sampleY=$sampleY expectedL=$expectedL err=${sampleY - expectedL} sourceNonEmpty=$nonEmpty",
+                )
+            }
+        }
     }
 
     /**

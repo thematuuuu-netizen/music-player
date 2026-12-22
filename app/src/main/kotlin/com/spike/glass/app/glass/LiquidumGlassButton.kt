@@ -83,6 +83,10 @@ fun LiquidumGlassButton(
     pressLight: Boolean = false,
     // Phase 7: NP-entry prepared background source (resting coordinates); null = live backdrop.
     backdropSourceOverride: View? = null,
+    // Phase 8: stable key for the p=0 entry-capture registry + debug offset log. Set only
+    // together with [backdropSourceOverride]; cleared in update when the override goes away.
+    entryLensKey: String? = null,
+    entryProgressProvider: (() -> Float)? = null,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -269,6 +273,18 @@ fun LiquidumGlassButton(
                 update = { glassView ->
                     glassViewRef = glassView
                     val resolvedBackdropSource = backdropSourceOverride ?: backdrop?.backdropView
+                    // Phase 8: arm the entry-capture signal/log only while capturing against
+                    // the prepared source (entry session); steady draws stay silent.
+                    val armedKey = entryLensKey
+                    if (backdropSourceOverride != null && armedKey != null) {
+                        glassView.entryLensKey = armedKey
+                        glassView.entryProgressProvider = entryProgressProvider
+                        glassView.captureSignal = { backdrop?.noteEntryLensCaptured(armedKey) }
+                    } else {
+                        glassView.entryLensKey = null
+                        glassView.entryProgressProvider = null
+                        glassView.captureSignal = null
+                    }
                     val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = shortSidePx,
                         isDark = isDark,

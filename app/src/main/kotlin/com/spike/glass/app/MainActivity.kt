@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,6 +114,7 @@ import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Stable
 private class MusicPlayerAppState(
@@ -158,13 +160,28 @@ private class MusicPlayerAppState(
             nowPlayingOpenState = value
             if (value && !was) {
                 npTransitioning = true
-                // Phase 7: point NP lenses at the prepared resting-coordinate background
-                // BEFORE they compose (they are created fresh at p>0.001, off-screen —
-                // capturing the live backdrop then yields empty/transparent frames).
+                // Phase 7+8: point NP lenses at the prepared resting-coordinate background
+                // BEFORE they compose (they are created fresh per entry, off-screen at
+                // p>0 — capturing the live backdrop then yields empty/transparent frames).
+                // The source stays pointed through the whole NP session (Phase 8 deferral:
+                // the QWEA0 backdropSource setter invalidates on change, so clearing it at
+                // settle would force a pixel-identical recapture round — trace-proven waste).
                 npPreparedSong = player.currentSong
                 backdropState.entryLensSource = preparedBackdropView
+                backdropState.beginEntryCaptureTracking()
                 backdropState.invalidateAllGlassViews()
                 backdropState.beginLensFreeze()
+            } else if (!value && was) {
+                // Phase 8: NP closing — release NP lenses back to the live backdrop for
+                // exit captures (descending sheet). Snapshot-state write: NP hosts
+                // recompose into their updates and switch source there.
+                backdropState.entryLensSource = null
+                // Abort during the p=0 hold: p never leaves 0, so the collector would
+                // never emit the close edge — lift here instead of stranding the freeze.
+                if (npAnimatable.value <= 0.001f && npTransitioning) {
+                    npTransitioning = false
+                    backdropState.endLensFreeze(refresh = true)
+                }
             }
         }
 
@@ -683,13 +700,36 @@ private fun BackdropCoordinatorAndContent(
         }
     }
 
+    // Phase 8: pre-prepare the NP background source on song change while NP is closed —
+    // the record happens then (mini-player visible, idle frames), NOT at tap. Keyed on
+    // song id only: position/playback/tick changes never re-prepare; rapid skips cancel
+    // the superseded composition before it draws. Keeps tracking the current song while
+    // NP is open so deferred-clearing NP lenses always sample current pixels.
+    LaunchedEffect(loadedSong?.id) {
+        state.npPreparedSong = loadedSong
+    }
+
     val npTarget = if (state.nowPlayingOpen && loadedSong != null) 1f else 0f
     val motionStyle = remember(state.settings.motionStyleId) {
         MotionStyleChoice.fromId(state.settings.motionStyleId)
     }
     LaunchedEffect(npTarget, state.reduceMotion, motionStyle) {
-        val endMotion = state.backdropState.beginAnimationMotion()
+        // Phase 8: entry settle must not recapture (prepared-source handoff is
+        // pixel-identical); exit-to-library keeps the end invalidate.
+        val endMotion = state.backdropState.beginAnimationMotion(invalidateOnEnd = npTarget <= 0.5f)
         try {
+            if (npTarget > 0.5f && state.npTransitioning) {
+                // Phase 8 p=0 hold: layers compose at p=0 (transitioning gates), all 7 NP
+                // lenses capture ONCE against the prepared source where sampleY == resting
+                // layout Y exactly (sample = L - p*H, correct only at p=0). Hard caps:
+                // 7 captures, 3 frames, 50 ms — a missing lens can never freeze the tap.
+                var holdFrames = 0
+                withTimeoutOrNull(50L) {
+                    while (state.backdropState.entryCapturedLensCount < 7 && holdFrames < 3) {
+                        withFrameNanos { holdFrames++ }
+                    }
+                }
+            }
             if (state.reduceMotion) {
                 trace("np.spring.snap") { state.npAnimatable.snapTo(npTarget) }
             } else {
@@ -757,23 +797,22 @@ private fun BackdropCoordinatorAndContent(
             // aborted mid-flight) — the !nowPlayingOpen guard keeps a cold start via
             // notification (open=true before composition, initial p=0 emission) from
             // lifting the freeze before the spring even moves.
-            // Phase 7 at entry settle: NO global recapture. Clearing entryLensSource makes
-            // NP lenses switch back to the live backdrop on their next update (config-key
-            // change -> apply + invalidate, only those ~7 lenses); the live backdrop at
-            // p=1 is pixel-identical to the prepared resting background (same composable,
-            // same coordinates), so there is no colour pop — and library lenses stay on
-            // their tap-time image unseen (dock covered, chrome removed; exit captures
-            // refresh them during exit). Aborted-entry lift (NP closing) refreshes all:
-            // the library is about to be fully visible again.
+            // Phase 8: NO settle recapture of any kind — endMotion(invalidateOnEnd=false)
+            // on entry, no notify on the 0.99 edge, and entryLensSource is NOT cleared
+            // (deferred to NP close; the prepared view tracks the current song so pixels
+            // stay identical all session). Aborted-entry lift refreshes all: the library
+            // is about to be fully visible again.
             if (state.npTransitioning && p >= 0.999f) {
+                // Phase 8: entryLensSource deliberately NOT cleared here (deferral: the
+                // prepared view tracks the current song, so NP lenses keep correct pixels
+                // all session with zero settle redraws — the QWEA0 source setter would
+                // invalidate on swap). Freeze simply lifts; nothing recaptures.
                 state.npTransitioning = false
-                state.backdropState.entryLensSource = null
-                state.npPreparedSong = null
                 state.backdropState.endLensFreeze(refresh = false)
             } else if (state.npTransitioning && p <= 0.001f && !state.nowPlayingOpen) {
+                // Aborted entry: NP is closing (setter already released the source);
+                // refresh once so the restored library/dock glass is correct.
                 state.npTransitioning = false
-                state.backdropState.entryLensSource = null
-                state.npPreparedSong = null
                 state.backdropState.endLensFreeze(refresh = true)
             }
         }
@@ -790,7 +829,7 @@ private fun BackdropCoordinatorAndContent(
         isDark,
         loadedSong?.id,
         state.nowPlayingShowLyrics,
-        npChromeBelow99,
+        npLayerVisible,
         gradientRenderVersion,
     ) {
         state.backdropState.notifySceneChanged()
@@ -969,7 +1008,7 @@ private fun BackdropCoordinatorAndContent(
                 }
             }
 
-            if (npLayerVisible && loadedSong != null) {
+            if ((npLayerVisible || state.npTransitioning) && loadedSong != null) {
                 NowPlayingBackdropLayer(
                     song = loadedSong,
                     resolvedCoverIndex = CoverLoader.resolvedCoverIndex(loadedSong, state.settings.songCoverOverrides),
@@ -1154,7 +1193,7 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
             }
         }
 
-        if (npOverlayVisible && loadedSong != null) {
+        if ((npOverlayVisible || state.npTransitioning) && loadedSong != null) {
             NowPlayingGlassOverlay(
                 song = loadedSong,
                 resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
