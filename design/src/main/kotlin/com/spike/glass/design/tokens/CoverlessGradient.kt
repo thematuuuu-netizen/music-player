@@ -89,6 +89,6 @@ object CoverlessGradient {
      * invokes [computeCoverPalette]; a real cover invokes it exactly once. Kept pure
      * (no Android types) so the unit test can count palette computations directly.
      */
-    fun <T> coverlessOrCompute(key: String, computeCoverPalette: () -> T): Any =
+    fun <T> coverlessOrCompute(key: String, computeCoverPalette: () -> T): Any? =
         if (isCoverless(key)) spec else computeCoverPalette()
 }
