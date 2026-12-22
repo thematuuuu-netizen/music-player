@@ -79,6 +79,15 @@ object CoverlessGradient {
      */
     fun canonicalKey(coverIdentity: String?): String = coverIdentity ?: COVERLESS_KEY
 
+    /**
+     * Pure artwork classification (the exact function the app's CoverLoader delegates
+     * to): no art at all, or terminally-missing art, is coverless — URI existence alone
+     * is NOT artwork. A local file with no embedded art therefore takes the fixed
+     * coverless path, independent of playback history.
+     */
+    fun artworkKey(hasArt: Boolean, knownMissing: Boolean, coverIdentity: String?): String =
+        if (!hasArt || knownMissing) COVERLESS_KEY else canonicalKey(coverIdentity)
+
     fun isCoverless(key: String): Boolean = key == COVERLESS_KEY
 
     /** The fixed spec for a coverless key; null for real-cover keys (palette path). */

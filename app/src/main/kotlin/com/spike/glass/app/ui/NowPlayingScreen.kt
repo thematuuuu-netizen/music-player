@@ -920,7 +920,11 @@ fun NowPlayingBackdropLayer(
     LaunchedEffect(leafFrozen, song.id) {
         if (leafFrozen) frozenPosMs = player.positionMs
     }
-    val leafReadyNow = showLyrics || !coverSrc.hasArt || isCoverReady
+    // Terminally-missing art resolves the leaf immediately as coverless (never waits
+    // out the prep budget); reading coverMissingVersion subscribes to the flip.
+    @Suppress("UNUSED_VARIABLE") val coverMissingVer = CoverLoader.coverMissingVersion.intValue
+    val leafReadyNow = showLyrics || !coverSrc.hasArt ||
+        CoverLoader.isKnownMissing(coverSrc) || isCoverReady
     LaunchedEffect(song.id, leafReadyNow) {
         onLeafStatus?.invoke(song.id, leafReadyNow)
     }
@@ -1353,9 +1357,17 @@ fun NowPlayingGlassOverlay(
     }
     // Fixed coverless spec (single source; exact previous literals/weights).
     val haloCapsuleFamilies = CoverlessGradient.families
-    val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverSrc.hasArt && !showLyrics)
-    val coverCapsuleFamilies = CoverLoader.rememberCapsulePalette(coverSrc, coverSrc.hasArt && !showLyrics)
-    val isHaloBg = showLyrics || !coverSrc.hasArt
+    // Round-2 coverless classification (wires CoverLoader.artworkKey into the real
+    // path): a local file whose URI exists but has no embedded art is COVERLESS once
+    // the terminal miss is known — previously `hasArt` alone treated it as covered,
+    // palette stayed null, and the capsule kept the PREVIOUS song's latched harmony
+    // families (history-dependent colours). Reading coverMissingVersion subscribes
+    // this overlay to the terminal-miss flip.
+    @Suppress("UNUSED_VARIABLE") val coverMissingVer = CoverLoader.coverMissingVersion.intValue
+    val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, CoverLoader.hasUsableArt(coverSrc) && !showLyrics)
+    val coverCapsuleFamilies = CoverLoader.rememberCapsulePalette(coverSrc, CoverLoader.hasUsableArt(coverSrc) && !showLyrics)
+    val isHaloBg = showLyrics ||
+        CoverlessGradient.isCoverless(CoverLoader.artworkKey(coverSrc))
     val capsuleGradController = LocalGradientTuningController.current
     val autoColorDetect = capsuleGradController?.autoColorDetect ?: true
     val colorRichness = (capsuleGradController?.colorRichness ?: 1.0f).coerceIn(0.5f, 1.5f)

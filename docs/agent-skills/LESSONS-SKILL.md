@@ -534,3 +534,24 @@ phases are never rolled back.
   (5 varying live inputs -> identical fixed pair; covered passthrough exact). The
   Compose wiring itself cannot run in JVM CI (no local/Android runtime here); the
   tested functions are the exact decision points the app calls. Phone verdict pending.
+
+## 2026-12-23 (round 2) — NP capsule: a local file with a URI but no embedded art is COVERLESS, not covered
+- Correction to the round-1 entry above: "NP capsule already stable" holds only for
+  empty-source coverless songs. For LOCAL device files (the user's test songs),
+  `CoverSource.hasArt` is true merely because a URI exists (`CoverLoader.kt:55`,
+  `resolvedCoverSource` fallback to contentUri), so the overlay treated the song as
+  covered (`NowPlayingScreen` pre-fix `isHaloBg = showLyrics || !coverSrc.hasArt`):
+  palette extraction fails (no embedded art), families stay null, and
+  `targetCapsuleFamilies` stays null so `heldCapsuleFamilies` keeps the PREVIOUS
+  song's harmony — history-dependent capsule colours, changing per song. That is the
+  phone-rejected round-1 symptom on NP capsule.
+- Fix: classification by USABLE art via the canonical key. `CoverLoader.artworkKey`
+  (previously dead code — only mirrored in a design test) now delegates to the pure
+  `CoverlessGradient.artworkKey(hasArt, knownMissing, identity)` and is wired into
+  the overlay: `isHaloBg` uses the canonical key, palette enables use
+  `hasUsableArt`, and the overlay subscribes to the new `coverMissingVersion` bump
+  (terminal-miss signal) so the flip to coverless actually recomposes. Backdrop
+  leaf readiness likewise resolves on terminal miss. Preload/parking untouched.
+- Boundary: during the brief pending-decode window (before the terminal miss lands)
+  the latched families can still show for a few frames; steady state is fixed-spec
+  and history-independent. Phone verdict pending.

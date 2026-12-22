@@ -92,6 +92,44 @@ class CoverlessGradientTest {
     }
 
     @Test
+    fun artworkKeyTreatsLocalFileWithoutEmbeddedArtAsCoverless() {
+        // The exact pure classifier CoverLoader.artworkKey delegates to (app side):
+        // URI existence alone is NOT artwork.
+        // Local file, uri present, no embedded art (terminally missing) -> coverless.
+        assertEquals(
+            CoverlessGradient.COVERLESS_KEY,
+            CoverlessGradient.artworkKey(hasArt = true, knownMissing = true, coverIdentity = "uri:file:///song.mp3|"),
+        )
+        // No art at all -> coverless regardless of missing state.
+        assertEquals(
+            CoverlessGradient.COVERLESS_KEY,
+            CoverlessGradient.artworkKey(hasArt = false, knownMissing = false, coverIdentity = null),
+        )
+        // Real covered sources keep their identity byte-for-byte.
+        assertEquals(
+            "uri:file:///song.mp3|",
+            CoverlessGradient.artworkKey(hasArt = true, knownMissing = false, coverIdentity = "uri:file:///song.mp3|"),
+        )
+        assertEquals(
+            "asset:3",
+            CoverlessGradient.artworkKey(hasArt = true, knownMissing = false, coverIdentity = "asset:3"),
+        )
+        // History independence: local-coverless A and B MUST land on the same fixed spec
+        // even with a covered song between them (the pre-fix latch kept X's families).
+        val a = CoverlessGradient.specFor(
+            CoverlessGradient.artworkKey(true, true, "uri:a.mp3|"),
+        )
+        val x = CoverlessGradient.specFor(CoverlessGradient.artworkKey(true, false, "asset:5"))
+        val b = CoverlessGradient.specFor(
+            CoverlessGradient.artworkKey(true, true, "uri:b.mp3|"),
+        )
+        assertNull(x)
+        assertEquals(a, b)
+        assertSame(CoverlessGradient.spec, a)
+        assertSame(CoverlessGradient.spec, b)
+    }
+
+    @Test
     fun miniHaloInputsAreFixedForCoverlessAndPassthroughForCovered() {
         // Real input path: MainActivity feeds MiniPlayerDisplayState through
         // CoverlessGradient.miniBrightness/miniBassLift (coverless = miniCoverBitmap == null,

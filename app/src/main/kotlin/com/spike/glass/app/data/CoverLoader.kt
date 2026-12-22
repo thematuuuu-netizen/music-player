@@ -11,6 +11,7 @@ import android.util.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,6 +44,14 @@ object CoverLoader {
             (value.asAndroidBitmap().byteCount / 1024).coerceAtLeast(1)
     }
     private val missingArtCache = LruCache<String, Boolean>(256)
+
+    /**
+     * Bumped whenever an artwork load terminally misses (or caches are invalidated).
+     * Composables classifying cover-vs-coverless read this so a terminal miss flips them
+     * to the coverless path on recomposition — a local file with no embedded art stops
+     * being treated as covered (round-2 fix; previously nothing signalled the flip).
+     */
+    val coverMissingVersion = mutableIntStateOf(0)
     private val paletteCache = LruCache<String, Triple<Long, Long, Long>>(32)
 
     const val COVERLESS_OVERRIDE = -1
@@ -136,16 +145,19 @@ object CoverLoader {
      * (asset index / uri pair that is not known-missing) produces a cover key.
      */
     fun artworkKey(source: CoverSource): String {
-        if (!source.hasArt || isKnownMissing(source)) {
-            return CoverlessGradient.canonicalKey(null)
+        val identity = when {
+            source.coverIndex != null -> "asset:${source.coverIndex.coerceIn(0, COVER_COUNT - 1)}"
+            source.hasArt -> "uri:${source.artUri.orEmpty()}|${source.fallbackContentUri.orEmpty()}"
+            else -> null
         }
-        val identity = if (source.coverIndex != null) {
-            "asset:${source.coverIndex.coerceIn(0, COVER_COUNT - 1)}"
-        } else {
-            "uri:${source.artUri.orEmpty()}|${source.fallbackContentUri.orEmpty()}"
-        }
-        return CoverlessGradient.canonicalKey(identity)
+        // Delegates to the pure design classifier (unit-tested there): URI existence
+        // alone is not artwork — terminally-missing art is coverless.
+        return CoverlessGradient.artworkKey(source.hasArt, isKnownMissing(source), identity)
     }
+
+    /** Usable real art right now: has a source AND it is not terminally missing. */
+    fun hasUsableArt(source: CoverSource): Boolean =
+        source.hasArt && !isKnownMissing(source)
 
     fun loadBitmap(context: Context, coverIndex: Int, targetPx: Int = 192): ImageBitmap? {
         val bucket = bucketFor(targetPx)
@@ -172,6 +184,7 @@ object CoverLoader {
         val bmp = decodeUriBitmap(context, source.artUri, source.fallbackContentUri, bucket)
         if (bmp == null) {
             missingArtCache.put(identity, true)
+            coverMissingVersion.intValue++
             return null
         }
         val img = bmp.asImageBitmap()
@@ -256,6 +269,7 @@ object CoverLoader {
     fun invalidateCaches() {
         bitmapCache.evictAll()
         missingArtCache.evictAll()
+        coverMissingVersion.intValue++
         paletteCache.evictAll()
         capsulePaletteCache.evictAll()
     }
