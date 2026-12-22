@@ -2,6 +2,7 @@ package com.spike.glass.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -116,9 +118,17 @@ import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
 @Stable
+/** Phase 9(b): preload/parking state machine for the NP sheet. PREPARING builds the
+ *  parked sheet (leaf + overlay compose at translationY=+H, lenses capture once);
+ *  READY is parked-frozen with valid textures; ENTERING/OPEN/EXITING are live session. */
+enum class NpSheetPrepState { IDLE, PREPARING, READY, ENTERING, OPEN, EXITING }
+
 private class MusicPlayerAppState(
     val prefsStore: PrefsStore,
     val player: AudioPlaybackController,
@@ -162,6 +172,13 @@ private class MusicPlayerAppState(
             nowPlayingOpenState = value
             if (value && !was) {
                 npTransitioning = true
+                // Phase 9(b): honest entry-path proof — parkedReady (textures captured
+                // during prepare, zero tap->rest captures) vs fallback (first-frame capture).
+                if (HaloRenderDebug.debuggable) {
+                    val path = if (npPrepState == NpSheetPrepState.READY) "parkedReady" else "fallback"
+                    android.util.Log.d("NpCapture", "entryPath=$path prepState=$npPrepState song=${player.currentSong?.id}")
+                }
+                npPrepState = NpSheetPrepState.ENTERING
                 // Phase 9: NP lenses capture from the CO-MOVING sheet leaf (inside NpSheet,
                 // earlier-z sibling of the overlay) — sample = lensY - sourceY = L at ANY
                 // p, no swap/hold/deferred clearing ever. armed BEFORE the lenses compose;
@@ -174,6 +191,9 @@ private class MusicPlayerAppState(
                 // Phase 9: entryLensSource is NEVER cleared (persistent co-moving source);
                 // NP lenses keep capturing the leaf during exit too. Only stranding guard:
                 // abort at p~0 before the collector's close edge can fire.
+                if (npPrepState == NpSheetPrepState.OPEN) {
+                    npPrepState = NpSheetPrepState.EXITING
+                }
                 if (npAnimatable.value <= 0.001f && npTransitioning) {
                     npTransitioning = false
                     backdropState.endLensFreeze(refresh = true)
@@ -201,6 +221,25 @@ private class MusicPlayerAppState(
      *  modalOverlayView) hosting [preparedBackdropView] (earlier-z) + the NP overlay.
      *  Moved ONLY via synchronous translationY (pre-draw, same-value guarded). */
     var npSheetView: View? = null
+
+    /** Phase 9(b) preload state machine (see [NpSheetPrepState]). Plain snapshot state:
+     *  read by the sheet gate, a11y effect, and prep driver only. */
+    var npPrepState by mutableStateOf(NpSheetPrepState.IDLE)
+    var npLeafSongId by mutableStateOf<String?>(null)
+    var npLeafReady: Boolean by mutableStateOf(false)
+    var npPrepKey: List<Any?>? = null
+    var npPrepGen: Int = 0
+    var npLyricsFlipPending: Boolean = false
+
+    /** Phase 9(b): release the parked sheet (READY only); re-prepare happens on the next
+     *  foreground/key change. Never evicts a live session. */
+    fun evictParkedSheet() {
+        if (npPrepState != NpSheetPrepState.READY) return
+        npPrepGen++
+        npPrepState = NpSheetPrepState.IDLE
+        npPreparedSong = null
+        npPrepKey = null
+    }
     var nowPlayingShowLyrics by mutableStateOf(false)
     var nowPlayingSheet by mutableStateOf(NowPlayingSheet.NONE)
 
@@ -572,6 +611,15 @@ class MainActivity : ComponentActivity() {
             ProvideAppLocals(state) {
                 val preparedSong = state.npPreparedSong
                 if (preparedSong != null) {
+                    // Phase 9(b): REAL progress provider — the layer collects the settled
+                    // edge to freeze halo/lyrics-sync while parked/entering (leafFrozen)
+                    // and to time the cover-arrival swap. No composition read of p here.
+                    var leafSettled by remember { mutableStateOf(false) }
+                    LaunchedEffect(state) {
+                        snapshotFlow { state.npAnimatable.value }.collect { p ->
+                            leafSettled = p >= 0.999f
+                        }
+                    }
                     NowPlayingBackdropLayer(
                         song = preparedSong,
                         resolvedCoverIndex = CoverLoader.resolvedCoverIndex(
@@ -583,8 +631,13 @@ class MainActivity : ComponentActivity() {
                         settings = state.settings,
                         reduceMotion = state.reduceMotion,
                         tokens = state.tokens,
-                        transitionProgressProvider = { 1f },
+                        transitionProgressProvider = { state.npAnimatable.value },
                         ambientClock = state.ambientClock,
+                        leafFrozen = !leafSettled,
+                        onLeafStatus = { songId, ready ->
+                            state.npLeafSongId = songId
+                            state.npLeafReady = ready
+                        },
                     )
                 }
             }
@@ -617,6 +670,14 @@ class MainActivity : ComponentActivity() {
                 state = state,
                 onGrantAudioPermission = requestPermissionFromBanner,
             )
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Phase 9(b): release the parked sheet under memory pressure (READY only).
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            appState?.evictParkedSheet()
         }
     }
 
@@ -749,10 +810,119 @@ private fun BackdropCoordinatorAndContent(
         }
     }
 
-    // Phase 9(a): sheet leaf tracks the loaded song while closed (record happens on idle
-    // frames, NOT at tap). Commit (b) replaces this with the preload/parking state machine.
-    LaunchedEffect(loadedSong?.id) {
-        state.npPreparedSong = loadedSong
+    // Phase 9(b) preload/parking driver: debounced (300 ms), latest-only (effect keys +
+    // generation guard), never while backgrounded or while the library is flinging.
+    // PREPARING composes the parked sheet at +H (leaf + overlay; lenses capture once,
+    // cover decode is async off-main in CoverLoader); READY publishes atomically after
+    // a non-empty verify + one parked ENTRY recapture. While a session is active this
+    // only tracks the current song into the leaf (swaps are scoped invalidations).
+    val npPrepKeyInputs = listOf<Any?>(
+        loadedSong?.id,
+        loadedSong?.let { CoverLoader.resolvedCoverIndex(it, state.settings.songCoverOverrides) },
+        state.settings.songCoverOverrides.hashCode(),
+        state.settings.hashCode(),
+        state.gradientController.renderVersion,
+        state.isDark,
+        state.reduceMotion,
+        LocalConfiguration.current.screenWidthDp,
+        LocalConfiguration.current.screenHeightDp,
+        LocalConfiguration.current.densityDpi,
+    )
+    LaunchedEffect(npPrepKeyInputs, state.backdropState.isForeground) {
+        val song = loadedSong
+        val sessionActive = state.npPrepState == NpSheetPrepState.ENTERING ||
+            state.npPrepState == NpSheetPrepState.OPEN ||
+            state.npPrepState == NpSheetPrepState.EXITING
+        if (song == null) {
+            if (!sessionActive) {
+                state.npPrepGen++
+                state.npPrepState = NpSheetPrepState.IDLE
+                state.npPreparedSong = null
+                state.npPrepKey = null
+            }
+            return@LaunchedEffect
+        }
+        if (sessionActive) {
+            state.npPreparedSong = song
+            state.npPrepKey = npPrepKeyInputs
+            return@LaunchedEffect
+        }
+        if (!state.backdropState.isForeground) return@LaunchedEffect
+        if (state.npPrepState == NpSheetPrepState.READY && state.npPrepKey == npPrepKeyInputs) {
+            return@LaunchedEffect // already parked-ready for this key (re-enter: 0 rebuild)
+        }
+        delay(300L)
+        var flingWaitMs = 0L
+        while (state.backdropState.isDynamicActive && flingWaitMs < 2000L) {
+            delay(100L)
+            flingWaitMs += 100L
+        }
+        val nowSessionActive = state.npPrepState == NpSheetPrepState.ENTERING ||
+            state.npPrepState == NpSheetPrepState.OPEN ||
+            state.npPrepState == NpSheetPrepState.EXITING
+        if (nowSessionActive) {
+            state.npPreparedSong = song
+            state.npPrepKey = npPrepKeyInputs
+            return@LaunchedEffect
+        }
+        val gen = ++state.npPrepGen
+        val prepStartNs = System.nanoTime()
+        state.npPrepKey = npPrepKeyInputs
+        state.npPrepState = NpSheetPrepState.PREPARING
+        state.npPreparedSong = song
+        // Non-empty verify: the leaf reports (songId, ready) once its content is final.
+        withTimeoutOrNull(5_000L) {
+            snapshotFlow { state.npLeafSongId == song.id && state.npLeafReady }.first { it }
+        }
+        if (gen == state.npPrepGen &&
+            state.npPrepKey == npPrepKeyInputs &&
+            state.npPrepState == NpSheetPrepState.PREPARING
+        ) {
+            // One parked recapture: lens textures equal final leaf pixels even if a lens
+            // first drew against the palette fallback while the cover decoded.
+            state.backdropState.invalidateEntryLenses("prepare")
+            state.npPrepState = NpSheetPrepState.READY
+            if (HaloRenderDebug.debuggable) {
+                android.util.Log.d(
+                    "NpCapture",
+                    "prepareReady song=${song.id} ms=${(System.nanoTime() - prepStartNs) / 1_000_000L}",
+                )
+            }
+        }
+    }
+    // Phase 9(b): parked sheets are touch/Back/TalkBack inert; live sessions are normal.
+    // The sheet view itself stays VISIBLE at all times (never INVISIBLE/GONE).
+    LaunchedEffect(state.npPrepState) {
+        val sheet = state.npSheetView ?: return@LaunchedEffect
+        val parked = state.npPrepState == NpSheetPrepState.IDLE ||
+            state.npPrepState == NpSheetPrepState.PREPARING ||
+            state.npPrepState == NpSheetPrepState.READY
+        sheet.isClickable = !parked
+        sheet.importantForAccessibility =
+            if (parked) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+    }
+    // Phase 9(b): backgrounded >60 s while parked-ready -> evict to IDLE.
+    LaunchedEffect(state.backdropState.isForeground, state.npPrepState) {
+        if (!state.backdropState.isForeground && state.npPrepState == NpSheetPrepState.READY) {
+            delay(60_000L)
+            if (!state.backdropState.isForeground && state.npPrepState == NpSheetPrepState.READY) {
+                state.evictParkedSheet()
+            }
+        }
+    }
+    // Phase 9(b): lyrics content/geometry flip is content-only (leaf recomposes in place);
+    // OPEN recaptures ENTRY once, ENTERING defers to settle. Zero rebuilds, zero recaptures
+    // for pure geometry that does not change leaf pixels beyond this flip.
+    LaunchedEffect(state.nowPlayingShowLyrics) {
+        when (state.npPrepState) {
+            NpSheetPrepState.OPEN -> state.backdropState.invalidateEntryLenses("lyricsFlip")
+            NpSheetPrepState.ENTERING -> state.npLyricsFlipPending = true
+            else -> Unit
+        }
     }
 
     val npTarget = if (state.nowPlayingOpen && loadedSong != null) 1f else 0f
@@ -850,10 +1020,38 @@ private fun BackdropCoordinatorAndContent(
             if (state.npTransitioning && p >= 0.999f) {
                 state.npTransitioning = false
                 state.backdropState.endLensFreeze(refresh = false)
+                if (state.npPrepState == NpSheetPrepState.ENTERING) {
+                    state.npPrepState = NpSheetPrepState.OPEN
+                }
+                // Lyrics flipped mid-entry: one clean ENTRY recapture now that the
+                // freeze has lifted (content-only, no sheet rebuild).
+                if (state.npLyricsFlipPending) {
+                    state.npLyricsFlipPending = false
+                    state.backdropState.invalidateEntryLenses("settleLyrics")
+                }
             } else if (state.npTransitioning && p <= 0.001f && !state.nowPlayingOpen) {
                 // Aborted entry: refresh once so the restored library/dock glass is correct.
                 state.npTransitioning = false
                 state.backdropState.endLensFreeze(refresh = true)
+                if (state.npPrepState == NpSheetPrepState.EXITING ||
+                    state.npPrepState == NpSheetPrepState.ENTERING
+                ) {
+                    state.npPrepState = if (state.npPreparedSong != null) {
+                        NpSheetPrepState.READY
+                    } else {
+                        NpSheetPrepState.IDLE
+                    }
+                }
+            } else if (p <= 0.001f && !state.nowPlayingOpen &&
+                state.npPrepState == NpSheetPrepState.EXITING
+            ) {
+                // Normal exit settle (npTransitioning is entry-only): park again with the
+                // same leaf — re-enter is 0 rebuild.
+                state.npPrepState = if (state.npPreparedSong != null) {
+                    NpSheetPrepState.READY
+                } else {
+                    NpSheetPrepState.IDLE
+                }
             }
         }
     }
@@ -1236,8 +1434,15 @@ private fun SheetOverlayGate(state: MusicPlayerAppState) {
             visible = p > 0.001f
         }
     }
+    val tokens = state.tokens
     val loadedSong = state.player.currentSong
-        if ((visible || state.npTransitioning) && loadedSong != null) {
+    // Phase 9(b): while PREPARING/READY the overlay is materialized PARKED at +H (lenses
+    // capture during prepare; live leaves frozen so parked draws stay 0/s). ENTERING
+    // frame 0 unfreezes live leaves via `parked` going false.
+    val prepState = state.npPrepState
+    val materialized = prepState == NpSheetPrepState.PREPARING || prepState == NpSheetPrepState.READY
+    val parked = materialized && !visible && !state.npTransitioning
+        if ((visible || state.npTransitioning || materialized) && loadedSong != null) {
             NowPlayingGlassOverlay(
                 song = loadedSong,
                 resolvedTitle = CoverLoader.resolvedTitle(loadedSong, state.settings.songTitleOverrides),
@@ -1253,6 +1458,7 @@ private fun SheetOverlayGate(state: MusicPlayerAppState) {
                 tokens = tokens,
                 transitionProgressProvider = npProgressProvider,
                 ambientClock = state.ambientClock,
+                frozenLiveLeaves = parked,
                 onCollapse = { state.nowPlayingOpen = false },
                 onToggleFavorite = {
                     val next = if (loadedSong.id in state.settings.favoriteSongIds) {

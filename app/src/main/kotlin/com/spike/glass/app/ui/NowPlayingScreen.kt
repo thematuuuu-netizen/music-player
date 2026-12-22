@@ -810,6 +810,8 @@ fun NowPlayingBackdropLayer(
     tokens: AppColorTokens,
     transitionProgressProvider: () -> Float,
     ambientClock: AmbientClock,
+    leafFrozen: Boolean = false,
+    onLeafStatus: ((songId: String, ready: Boolean) -> Unit)? = null,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -908,6 +910,18 @@ fun NowPlayingBackdropLayer(
         if (isCoverReady && backdropSettled) {
             backdrop?.invalidateEntryLenses("coverArrivalSettled")
         }
+    }
+
+    // Phase 9(b): parked-leaf freeze + preload readiness report. While frozen, lyrics-sync
+    // reads a position captured when parking began (no playback-driven recomposition
+    // parked); readiness = final content for THIS song (cover decoded / coverless / lyrics).
+    var frozenPosMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(leafFrozen, song.id) {
+        if (leafFrozen) frozenPosMs = player.positionMs
+    }
+    val leafReadyNow = showLyrics || !coverSrc.hasArt || isCoverReady
+    LaunchedEffect(song.id, leafReadyNow) {
+        onLeafStatus?.invoke(song.id, leafReadyNow)
     }
 
     // Phase 5: haloPhase cannot advance while NP is open (only the library mini stepper
@@ -1021,11 +1035,21 @@ fun NowPlayingBackdropLayer(
         } else if (bgHaloVisible) {
             val baseHaloBrightness = 1.3f
             val haloSpreadRatio = ((activeHaloCfg?.spread ?: 0.40f) / 0.40f).coerceIn(0f, 3.75f)
-            val rawBassBrightnessDelta = (player.bassBrightnessMultiplier - baseHaloBrightness).coerceAtLeast(0f)
-            val gatedBassBrightness = (baseHaloBrightness + rawBassBrightnessDelta * haloSpreadRatio)
-                .coerceIn(0f, baseHaloBrightness * 1.35f)
-            val haloBrightness = (gatedBassBrightness * (activeHaloCfg?.intensity ?: 1f)).coerceAtLeast(0f)
-            val haloBassLift = (player.bassEnergyNormalized * haloSpreadRatio).coerceIn(0f, 3.75f)
+            // Phase 9(b): while parked/entering (leafFrozen) the halo is frozen — player
+            // bass state is not even read, so playback cannot recompose/draw the leaf.
+            val haloBrightness = if (leafFrozen) {
+                baseHaloBrightness * (activeHaloCfg?.intensity ?: 1f)
+            } else {
+                val rawBassBrightnessDelta = (player.bassBrightnessMultiplier - baseHaloBrightness).coerceAtLeast(0f)
+                val gatedBassBrightness = (baseHaloBrightness + rawBassBrightnessDelta * haloSpreadRatio)
+                    .coerceIn(0f, baseHaloBrightness * 1.35f)
+                (gatedBassBrightness * (activeHaloCfg?.intensity ?: 1f)).coerceAtLeast(0f)
+            }
+            val haloBassLift = if (leafFrozen) {
+                0f
+            } else {
+                (player.bassEnergyNormalized * haloSpreadRatio).coerceIn(0f, 3.75f)
+            }
             val haloAlpha = (activeHaloCfg?.intensity ?: 1f).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
@@ -1176,7 +1200,7 @@ fun NowPlayingBackdropLayer(
             if (showLyrics) {
                 SyncedLyricsStage(
                     song = song,
-                    positionMsProvider = { player.positionMs },
+                    positionMsProvider = { if (leafFrozen) frozenPosMs else player.positionMs },
                     fontScale = settings.lyricsFontScale,
                     animStyle = LyricsAnimStyle.fromId(settings.lyricsAnimStyleId),
                     reduceMotion = reduceMotion,
@@ -1249,6 +1273,7 @@ fun NowPlayingGlassOverlay(
     onCollapse: () -> Unit,
     onToggleFavorite: () -> Unit,
     ambientClock: AmbientClock,
+    frozenLiveLeaves: Boolean = false,
 ) {
     val density = LocalDensity.current
     val font = LocalAppFontFamily.current
@@ -1409,9 +1434,17 @@ fun NowPlayingGlassOverlay(
         label = "npCapsuleHarmonyColor",
     )
 
+    // Phase 9(b): parked live-leaf freeze — seek/time/lyrics-sync read a position captured
+    // when parking began (0/s parked draws); ENTERING frame 0 unfreezes to live values.
+    var frozenPositionMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(frozenLiveLeaves) {
+        if (frozenLiveLeaves) frozenPositionMs = player.positionMs
+    }
+    val livePositionMs: () -> Long = { if (frozenLiveLeaves) frozenPositionMs else player.positionMs }
+
     val lyricsLines = LyricsCatalog.rememberLinesFor(song)
     val activeLyricIndex by remember(lyricsLines) {
-        derivedStateOf { LyricsCatalog.activeLineIndex(lyricsLines, player.positionMs) }
+        derivedStateOf { LyricsCatalog.activeLineIndex(lyricsLines, livePositionMs()) }
     }
     val activeLyricLine = if (lyricsLines.isNotEmpty()) {
         lyricsLines.getOrNull(activeLyricIndex.coerceAtLeast(0))?.text
@@ -1858,7 +1891,7 @@ fun NowPlayingGlassOverlay(
                     NowPlayingElapsedTimeText(
                         durationMs = durationMs,
                         scrubbingProgress = scrubbingProgress,
-                        positionSecondsProvider = { player.positionMs / 1000L },
+                        positionSecondsProvider = { livePositionMs() / 1000L },
                         color = secondaryInk,
                         modifier = Modifier.widthIn(min = 42.dp),
                     )
@@ -1893,7 +1926,7 @@ fun NowPlayingGlassOverlay(
                             },
                     ) {
                         Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
-                            val liveProgress = (player.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                            val liveProgress = (livePositionMs().toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                             val shownProgress = scrubbingProgress ?: liveProgress
                             val trackY = size.height * 0.5f
                             val trackH = 4.dp.toPx()
