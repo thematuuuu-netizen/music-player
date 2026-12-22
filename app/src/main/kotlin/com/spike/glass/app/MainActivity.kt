@@ -225,7 +225,7 @@ private class MusicPlayerAppState(
     /** Phase 9(b) preload state machine (see [NpSheetPrepState]). Plain snapshot state:
      *  read by the sheet gate, a11y effect, and prep driver only. */
     var npPrepState by mutableStateOf(NpSheetPrepState.IDLE)
-    var npLeafSongId by mutableStateOf<String?>(null)
+    var npLeafSongId by mutableStateOf<Int?>(null)
     var npLeafReady: Boolean by mutableStateOf(false)
     var npPrepKey: List<Any?>? = null
     var npPrepGen: Int = 0

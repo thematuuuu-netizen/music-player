@@ -811,7 +811,7 @@ fun NowPlayingBackdropLayer(
     transitionProgressProvider: () -> Float,
     ambientClock: AmbientClock,
     leafFrozen: Boolean = false,
-    onLeafStatus: ((songId: String, ready: Boolean) -> Unit)? = null,
+    onLeafStatus: ((songId: Int, ready: Boolean) -> Unit)? = null,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
