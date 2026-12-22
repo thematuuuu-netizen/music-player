@@ -12,6 +12,7 @@ import com.example.liquidglass.GlassMaterial
 import com.example.liquidglass.LiquidGlassView
 import androidx.tracing.trace
 import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 
 /**
  * [LiquidGlassView] wrapper configured for zero background battery drain and Compose gesture
@@ -56,8 +57,50 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
         (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
 
+    /**
+     * Phase 9-fix(capsule): final-position reporting for the mini capsule's first
+     * appearance. Phone-proven (2026-12-22): with reduce motion OFF the mini lens's first
+     * captures happen mid-appear (scale 0.2->1, layout pushed down by the entrance
+     * translation), so QWEA0 samples the emerging rect and the glass keeps that wrong
+     * image until scroll/settle; with reduce motion ON (no entrance offset) the first
+     * backdrop is correct from the start. While [appearFinalOffsetY] > 0 AND only for the
+     * duration of [onDraw], [getLocationOnScreen] reports the location shifted by
+     * -[appearFinalOffsetY] (the entrance translation), i.e. the FINAL position — QWEA0's
+     * screen-offset sample then lands on the settled rect from the very first frame.
+     * Host (FloatingGlassDock) sets it before invalidate while appearing and clears it
+     * (0f) at settle with one sync invalidate. Every other lens keeps 0f (no-op).
+     * Accepted trade-off: during the ~0.53s appear the glass carries the final-position
+     * image frozen; list changes in that window sync at the settle invalidate.
+     */
+    var appearFinalOffsetY: Float = 0f
+    private var inAppearFinalWindow: Boolean = false
+    private var lastReportedY: Int = Int.MIN_VALUE
+
+    override fun getLocationOnScreen(outLocation: IntArray) {
+        super.getLocationOnScreen(outLocation)
+        if (inAppearFinalWindow) {
+            val off = appearFinalOffsetY.roundToInt()
+            if (off != 0) {
+                outLocation[1] -= off
+                lastReportedY = outLocation[1]
+            }
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
-        trace(lazyLabel = { "lens.$lensTraceGroup.draw" }) { super.onDraw(canvas) }
+        val finalOffsetActive = appearFinalOffsetY != 0f
+        if (finalOffsetActive) inAppearFinalWindow = true
+        try {
+            trace(lazyLabel = { "lens.$lensTraceGroup.draw" }) { super.onDraw(canvas) }
+        } finally {
+            inAppearFinalWindow = false
+        }
+        if (finalOffsetActive) {
+            // Phase 9-fix(capsule) proof label: reported (final) window Y for this draw —
+            // appear-start and settle-end draws must report the same Y (error <= 1px).
+            trace(lazyLabel = { "lens.mini.reportY=$lastReportedY" }) { }
+            lastReportedY = Int.MIN_VALUE
+        }
         val key = entryLensKey
         if (key != null && debugEntryLog) {
             val p = entryProgressProvider?.invoke() ?: -1f

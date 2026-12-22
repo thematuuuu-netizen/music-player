@@ -624,6 +624,8 @@ fun FloatingGlassDock(
 
     var tabHostViews by remember { mutableStateOf<TabBarHostViews?>(null) }
     var miniGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+    // Phase 9-fix(capsule): settle-edge latch for the mini lens's final-position reporting.
+    var miniWasAppearing by remember { mutableStateOf(false) }
     var gearGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     var compactGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     val morphGeomTracker = remember { MorphGeomTracker() }
@@ -922,6 +924,22 @@ fun FloatingGlassDock(
                         },
                         update = { glassView ->
                             miniGlassRef = glassView
+                            // Phase 9-fix(capsule): while appearing, report the FINAL position
+                            // (actual locY - miniTyPx entrance translation) during onDraw so
+                            // the first capture already samples the settled rect. Set BEFORE
+                            // any invalidate below. At the settle edge: mode off + exactly
+                            // one sync invalidate (multi-invalidates in one frame coalesce
+                            // into a single draw; the cfg/geom paths below are unchanged).
+                            if (!miniPhysics.isSettled) {
+                                miniWasAppearing = true
+                                glassView.appearFinalOffsetY = miniTyPx
+                            } else if (miniWasAppearing) {
+                                miniWasAppearing = false
+                                glassView.appearFinalOffsetY = 0f
+                                glassView.invalidate()
+                            } else {
+                                glassView.appearFinalOffsetY = 0f
+                            }
                             val cfg = Qwea0GlassConfigs.configKey(
                                 shortSidePx = miniConfigShortSidePx,
                                 isDark = isDark,
