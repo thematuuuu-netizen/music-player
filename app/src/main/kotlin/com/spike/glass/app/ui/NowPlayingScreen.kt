@@ -131,6 +131,7 @@ import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.ArtworkScrimTokens
+import com.spike.glass.design.tokens.CoverlessGradient
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
@@ -924,10 +925,12 @@ fun NowPlayingBackdropLayer(
         onLeafStatus?.invoke(song.id, leafReadyNow)
     }
 
-    // Phase 5: haloPhase cannot advance while NP is open (only the library mini stepper
-    // steps it, inactive under the sheet), so the coverless halo phase is frozen at the
-    // value it had when this song entered NP — no tick collector, no snapshot writes.
-    val bgHaloPhase = remember(song.id) { player.haloPhase }
+    // Coverless halo phase is PINNED to the fixed spec (user rule 2026-12-23): the Phase 5
+    // `remember(song.id) { player.haloPhase }` freeze captured whatever the library clock
+    // had reached at each song's entry, so every coverless song showed a slightly
+    // different gradient — the regression being removed. Pre-Phase-5 the phase was one
+    // continuous clock across songs; now it is one constant (0) for every session.
+    val bgHaloPhase = CoverlessGradient.FIXED_PHASE
 
     val bgBase = Color(tokens.backgroundArgb)
     val strictInk = strictIconInk(isDark)
@@ -1033,7 +1036,7 @@ fun NowPlayingBackdropLayer(
                 )
             }
         } else if (bgHaloVisible) {
-            val baseHaloBrightness = 1.3f
+            val baseHaloBrightness = CoverlessGradient.NP_BRIGHTNESS_BASE
             // Phase 9-fix Build 1: the NP coverless halo is STATIC for the whole session
             // (parked, entering, open, exiting) — brightness pinned at base*intensity and
             // bassLift 0, with NO player bass read at all. The bass values are stale under
@@ -1348,13 +1351,8 @@ fun NowPlayingGlassOverlay(
             if (resolvedCoverIndex != null) src.copy(coverIndex = resolvedCoverIndex) else src
         }
     }
-    val haloCapsuleFamilies = remember {
-        listOf(
-            PaletteColorMath.CapsuleHueFamily(0xFFFF5005L, 0.45f),
-            PaletteColorMath.CapsuleHueFamily(0xFFDBBA95L, 0.30f),
-            PaletteColorMath.CapsuleHueFamily(0xFFD0BCE1L, 0.25f),
-        )
-    }
+    // Fixed coverless spec (single source; exact previous literals/weights).
+    val haloCapsuleFamilies = CoverlessGradient.families
     val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverSrc.hasArt && !showLyrics)
     val coverCapsuleFamilies = CoverLoader.rememberCapsulePalette(coverSrc, coverSrc.hasArt && !showLyrics)
     val isHaloBg = showLyrics || !coverSrc.hasArt
@@ -1380,7 +1378,7 @@ fun NowPlayingGlassOverlay(
             .pauseAdjusted(pauseMistFactor),
         textInk = primaryInk,
     )
-    val targetBgDominantArgb = if (isHaloBg) 0xFFDBBA95L else coverBgPrimaryArgb
+    val targetBgDominantArgb = if (isHaloBg) CoverlessGradient.BG_DOMINANT_ARGB else coverBgPrimaryArgb
     var heldCapsuleFamilies by remember { mutableStateOf(targetCapsuleFamilies) }
     var heldBgDominantArgb by remember { mutableStateOf(targetBgDominantArgb) }
     LaunchedEffect(targetCapsuleFamilies, targetBgDominantArgb) {

@@ -477,3 +477,38 @@ phases are never rolled back.
   shader_compile/cache_miss (nothing >10ms); first-song doFrame ~26.9ms / Drawing
   ~29.2ms or better; `lens.mini.cap` start == end within 1px; steady scroll
   118-120/s avg <=6.5ms; parked `lens.np.draw=0` in scroll; NP entry zero black frames.
+
+## 2026-12-23 — coverless gradient must stay fixed: per-song variance came from a seeded thumb hue + a song-keyed halo phase freeze
+- User rule: switching between coverless songs must NOT change the gradient at all;
+  the orange coverless gradient stays completely fixed (varied coverless colors are a
+  later phase, NOT implemented here).
+- Mechanism (file:line, build `6d6b801`): (1) List/artist thumbs called
+  `CoverLoader.coverlessGradient(songId)` (`CoverLoader.kt:496` pre-fix) — hues seeded
+  per song via `PaletteColorMath.hueFromSeed(songId, 47)` +42, sat/light (0.42/0.36,
+  0.50/0.24): every coverless song got a different thumb gradient BY DESIGN (legacy).
+  (2) NP background halo phase was `remember(song.id) { player.haloPhase }`
+  (`NowPlayingScreen.kt` bgHaloPhase): Phase 5 (`c3412d4`) replaced the pre-Phase-5
+  continuous clock (`rememberSpeedAdjustedPhase(player.haloPhase)`) with a per-song
+  freeze that captures whatever the library halo clock had reached at entry — after
+  library playback advanced it, each coverless song froze at a different phase. That
+  is the regression behind "previously fixed". (3) NP capsule was already stable
+  (fixed halo families 0xFFFF5005/0xFFDBBA95/0xFFD0BCE1 at 0.45/0.30/0.25 + dominant
+  0xFFDBBA95); mini halo phase/brightness are continuous shared clocks (never reset
+  or seeded on track change) so they do not restart on switch — left live, unchanged.
+- Palette discipline: all NP palette entry points already gated coverless off
+  (hasArt / coverBitmap != null) and extract returns null before compute for an empty
+  source; the 186 `computePalette` calls in the 2026-12-23 coverless trace are NOT
+  attributable to coverless paths from code (covered-song compositions in the same
+  session are the remaining suspect — recorded as unproven). Terminally-missing art
+  (`isKnownMissing`) now also short-circuits before decode in both extract functions.
+- Fix: one immutable `CoverlessGradient` spec in design tokens carrying the exact
+  current values (HaloConfig orange hexes, capsule families/weights, fixed phase 0,
+  brightness base 1.3, thumb hues 47/89 with the same sat/light pairs); canonical
+  artwork key collapses coverless (incl. terminally-missing) to a single `coverless`
+  key; NP bg phase pinned to the spec constant; thumbs use the fixed pair keyed on
+  the canonical key. Real-cover palette/harmony behaviour unchanged.
+- Proof: `CoverlessGradientTest` (design unit tests) — 5 distinct coverless songs ->
+  one identical spec + 0 palette computations; cover keys still compute per identity;
+  coverless->cover->coverless returns the exact same spec. Acceptance (phone: rapid
+  coverless switching pixel-identical on capsule/NP; trace: computePalette for
+  coverless = 0) NOT claimed.

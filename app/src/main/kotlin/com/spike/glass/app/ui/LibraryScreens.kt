@@ -117,6 +117,7 @@ import com.spike.glass.app.glass.strictIconInk
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.tokens.AppColorTokens
+import com.spike.glass.design.tokens.CoverlessGradient
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.HaloConfig
@@ -1297,7 +1298,7 @@ private fun ArtistsTabView(
                 CoverLoader.CoverSource(coverIndex = artist.coverIndex, artUri = artist.albumArtUri)
             }
             val portrait = CoverLoader.rememberCoverBitmap(portraitSrc, 160)
-            val grad = remember(artist.id) { CoverLoader.coverlessGradient(artist.id) }
+            val grad = remember(CoverlessGradient.COVERLESS_KEY) { CoverLoader.coverlessGradient() }
             val haloCfg = remember { HaloConfig() }
 
             Column {
@@ -2056,7 +2057,7 @@ fun SongArtworkBox(
 ) {
     val resolvedSrc = coverSource ?: CoverLoader.CoverSource(coverIndex = coverIndex)
     val coverBmp = CoverLoader.rememberCoverBitmap(resolvedSrc, 256)
-    val grad = remember(songId) { CoverLoader.coverlessGradient(songId) }
+    val grad = remember(CoverlessGradient.COVERLESS_KEY) { CoverLoader.coverlessGradient() }
     val haloCfg = remember { HaloConfig() }
     val sizeMod = if (size != null) modifier.size(size) else modifier
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.spike.glass.design.player.PaletteColorMath
+import com.spike.glass.design.tokens.CoverlessGradient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -127,6 +128,25 @@ object CoverLoader {
         return identity == "|" || missingArtCache.get(identity) == true
     }
 
+    /**
+     * Canonical artwork key for gradient/palette effects (user rule 2026-12-23): a real
+     * cover keeps its identity; a coverless source — no art at all OR terminally-missing
+     * art — collapses to the single [CoverlessGradient.COVERLESS_KEY]. Placeholder or
+     * generated art never counts as a cover here: only a decodable real source identity
+     * (asset index / uri pair that is not known-missing) produces a cover key.
+     */
+    fun artworkKey(source: CoverSource): String {
+        if (!source.hasArt || isKnownMissing(source)) {
+            return CoverlessGradient.canonicalKey(null)
+        }
+        val identity = if (source.coverIndex != null) {
+            "asset:${source.coverIndex.coerceIn(0, COVER_COUNT - 1)}"
+        } else {
+            "uri:${source.artUri.orEmpty()}|${source.fallbackContentUri.orEmpty()}"
+        }
+        return CoverlessGradient.canonicalKey(identity)
+    }
+
     fun loadBitmap(context: Context, coverIndex: Int, targetPx: Int = 192): ImageBitmap? {
         val bucket = bucketFor(targetPx)
         val key = "asset:${coverIndex.coerceIn(0, COVER_COUNT - 1)}@$bucket"
@@ -172,6 +192,8 @@ object CoverLoader {
         if (uriIdentity == "|") return null
         val cacheKey = "uri:$uriIdentity"
         paletteCache.get(cacheKey)?.let { return it }
+        // Coverless discipline: terminally-missing art never reaches decode/palette.
+        if (isKnownMissing(source)) return null
 
         val bmp = decodeUriBitmap(context, source.artUri, source.fallbackContentUri, 128) ?: return null
         val triple = computePaletteFromBitmap(bmp)
@@ -208,6 +230,8 @@ object CoverLoader {
         if (uriIdentity == "|") return null
         val cacheKey = "uri:$uriIdentity"
         capsulePaletteCache.get(cacheKey)?.let { return it }
+        // Coverless discipline: terminally-missing art never reaches decode/palette.
+        if (isKnownMissing(source)) return null
 
         val bmp = decodeUriBitmap(context, source.artUri, source.fallbackContentUri, 128) ?: return null
         val families = computeCapsuleHueFamiliesFromBitmap(bmp)
@@ -492,13 +516,17 @@ object CoverLoader {
         return families.sortedByDescending { it.weight }
     }
 
-    /** Deterministic rich gradient colors for coverless songs (used for crisp placeholders). */
-    fun coverlessGradient(songId: Int): Pair<Color, Color> {
-        // MediaStore IDs can be large; multiply in Double, then normalize before Compose HSL.
-        val hueA = PaletteColorMath.hueFromSeed(songId, 47)
-        val hueB = PaletteColorMath.wrapHueDegrees(hueA.toDouble() + 42.0)
-        val first = PaletteColorMath.clampHsl(hueA, 0.42f, 0.36f)
-        val second = PaletteColorMath.clampHsl(hueB, 0.50f, 0.24f)
+    /**
+     * Fixed coverless thumb gradient (user rule 2026-12-23): ONE pair for every coverless
+     * song — the previous seeded-by-songId hues (`hueFromSeed(songId, 47)`, +42) made each
+     * coverless song's gradient slightly different, which is exactly the regression being
+     * removed. Same HSL->Color math and sat/light pairs as before; hues are now the fixed
+     * [CoverlessGradient] constants (47 / 89). No seed parameter exists anymore.
+     */
+    fun coverlessGradient(): Pair<Color, Color> {
+        val spec = CoverlessGradient.spec
+        val first = PaletteColorMath.clampHsl(spec.thumbHueA, spec.thumbSatA, spec.thumbLightA)
+        val second = PaletteColorMath.clampHsl(spec.thumbHueB, spec.thumbSatB, spec.thumbLightB)
         return Color.hsl(first.hueDegrees, first.saturation, first.lightness) to
             Color.hsl(second.hueDegrees, second.saturation, second.lightness)
     }
