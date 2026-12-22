@@ -419,3 +419,28 @@ phases are never rolled back.
   freeze removal). In Build 1 the NP coverless halo is pinned static (base brightness,
   bassLift 0, zero bass reads) parked/entering/open/exiting; slow movement after entry is
   a separate later build. The mini-player halo keeps its live bass behaviour.
+
+## 2026-12-22 — QWEA0 scroll listener lives on the SOURCE's observer; detach it at the wrapper
+- Evidence (QWEA0 v2.0.11 source proof, PR #3 comment 7949014462): LiquidGlassView
+  registers `OnScrollChangedListener { invalidate() }` (unconditional body) on
+  **`backdropSource.viewTreeObserver`** (LiquidGlassView.kt:798, 818-826); it is the only
+  ViewTreeObserver listener in the class, and no pause/disable API exists
+  (`enableDynamicBackground`, :855, is the inverse). Registration reads `backdropSource`
+  directly (`:819`), not the `backdropView` parent-fallback (`:804-805`). Consequence:
+  app-level invalidation scoping CANNOT stop parked-NP redraws on library scroll —
+  Phase 9-fix A's gate killed the app-side paths (trace: backdrop.invalidateEntry=0) yet
+  parked capsule/buttons/pauseMist still drew every scroll frame, because QWEA0
+  invalidates the lens directly, bypassing GlassBackdropState entirely.
+- Rule (Phase 9-fix scroll): when a library registers listeners on the backdrop source's
+  observer, the source object itself is the control point. Wrap the NP source in a
+  MATCH_PARENT FrameLayout at the identical origin whose `getViewTreeObserver()` returns
+  ONE stable detached (floating) observer obtained from a never-attached dummy View —
+  QWEA0's registration lands on an observer the window never dispatches to, at zero
+  geometry cost (sample offset is a getLocationOnScreen top-left difference;
+  GlassLensRenderer.kt:380-385, so a same-origin wrapper is byte-identical). Re-own the
+  lost in-session refresh app-side: ONE session-gated OnScrollChangedListener on the real
+  window observer, registered only while ENTERING/OPEN/EXITING (same prep-state provider
+  as the tick gate) via DisposableEffect so removal is guaranteed on every exit path.
+  Visibility toggles are not a substitute: LiquidGlassView has no visibility overrides
+  and keeps all buffers across INVISIBLE (cleared only on detach `:2321-2327` / resize
+  `:1222-1227`), so INVISIBLE parking would rely on platform draw-skip alone.

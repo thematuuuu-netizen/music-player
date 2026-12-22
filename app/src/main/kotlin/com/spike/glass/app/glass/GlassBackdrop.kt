@@ -1,6 +1,7 @@
 package com.spike.glass.app.glass
 
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.tracing.trace
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableIntState
@@ -83,6 +84,31 @@ class GlassBackdropState(
     /** Phase 9-fix: single source of truth for "NP session active" — a provider reading
      *  the real npPrepState (wired once in MainActivity.onCreate; no mirrored state). */
     var npSessionActiveProvider: () -> Boolean = { false }
+
+    /** Phase 9-fix(scroll): app-owned replacement for QWEA0's internal scroll listener on
+     *  the NP source (neutralized by the source wrapper's detached observer). Registered
+     *  ONLY during a live NP session via the MainActivity DisposableEffect, so leaf-tree
+     *  scroll (lyrics auto-scroll) still refreshes NP glass while OPEN exactly as the
+     *  library listener did; freeze-gated like every ENTRY invalidation. Pairing:
+     *  [registerNpScrollListener] / [unregisterNpScrollListener]. */
+    private val npScrollListener = ViewTreeObserver.OnScrollChangedListener {
+        invalidateEntryLenses("npScroll")
+    }
+
+    private var registeredNpScrollObserver: ViewTreeObserver? = null
+
+    fun registerNpScrollListener(observer: ViewTreeObserver) {
+        if (registeredNpScrollObserver != null) return
+        if (!observer.isAlive) return
+        observer.addOnScrollChangedListener(npScrollListener)
+        registeredNpScrollObserver = observer
+    }
+
+    fun unregisterNpScrollListener() {
+        val observer = registeredNpScrollObserver ?: return
+        if (observer.isAlive) observer.removeOnScrollChangedListener(npScrollListener)
+        registeredNpScrollObserver = null
+    }
 
     /** Phase 6 debug proof (dark-band correlation): debuggable-only invalidateAll timestamps. */
     var debugLogging: Boolean = false

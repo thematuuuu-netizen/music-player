@@ -124,6 +124,25 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
 @Stable
+/**
+ * Phase 9-fix(scroll): FrameLayout wrapper around the NP backdrop leaf returning ONE
+ * stable DETACHED (floating) ViewTreeObserver. QWEA0 v2.0.11 registers its unconditional
+ * OnScrollChangedListener { invalidate() } on `backdropSource.viewTreeObserver`
+ * (LiquidGlassView.kt:798,822-824) — with this wrapper that registration lands on an
+ * observer the window traversal never dispatches to, so library scroll can no longer
+ * invalidate/redraw parked NP lenses (trace-proven per-frame draws, 2026-12-22). The
+ * observer is obtained from a never-attached dummy View (platform floating observer),
+ * created once and returned identically on every call. Geometry is unchanged: the
+ * wrapper is MATCH_PARENT at the sheet origin, so its window location equals the
+ * leaf's and QWEA0's getLocationOnScreen offset math is identical. Session-time scroll
+ * refresh (lyrics) is re-owned app-side by GlassBackdropState's session-gated listener.
+ */
+private class NpBackdropSourceWrapper(context: android.content.Context) : FrameLayout(context) {
+    private val detachedObserver: ViewTreeObserver = View(context).viewTreeObserver
+
+    override fun getViewTreeObserver(): ViewTreeObserver = detachedObserver
+}
+
 /** Phase 9(b): preload/parking state machine for the NP sheet. PREPARING builds the
  *  parked sheet (leaf + overlay compose at translationY=+H, lenses capture once);
  *  READY is parked-frozen with valid textures; ENTERING/OPEN/EXITING are live session. */
@@ -413,6 +432,15 @@ class MainActivity : ComponentActivity() {
         // translated itself now — the sheet carries the single translationY). Parked at
         // origin translationY = +H (one screen below the window) outside transitions.
         val npPreparedBackdropView = ComposeView(this).apply { id = View.generateViewId() }
+        // Phase 9-fix(scroll): the leaf sits inside a detached-observer wrapper at the
+        // sheet origin; the WRAPPER is entryLensSource everywhere (see class doc).
+        val npBackdropSourceWrapper = NpBackdropSourceWrapper(this).apply {
+            id = View.generateViewId()
+            addView(
+                npPreparedBackdropView,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+        }
         val npSheetOverlayView = ComposeView(this).apply { id = View.generateViewId() }
         val npSheetCornerRadiusPx = 28f * resources.displayMetrics.density
         val npSheetView = FrameLayout(this).apply {
@@ -427,7 +455,7 @@ class MainActivity : ComponentActivity() {
             }
             clipToOutline = true
             addView(
-                npPreparedBackdropView,
+                npBackdropSourceWrapper,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
             )
             addView(
@@ -512,12 +540,12 @@ class MainActivity : ComponentActivity() {
             onSystemBarsChanged = { dark -> applySystemBarsTheme(dark) }
         }
         appState = state
-        state.preparedBackdropView = npPreparedBackdropView
+        state.preparedBackdropView = npBackdropSourceWrapper
         state.npSheetView = npSheetView
         // Phase 9-fix: arm the co-moving leaf ONCE at startup so parked NP lenses never
         // capture from the library source before the first tap (same identity afterwards;
         // never cleared or swapped).
-        backdropState.entryLensSource = npPreparedBackdropView
+        backdropState.entryLensSource = npBackdropSourceWrapper
         // Phase 9-fix: session gate reads the REAL npPrepState (single source of truth,
         // no mirrored state): ENTERING/OPEN/EXITING only.
         backdropState.npSessionActiveProvider = {
@@ -958,6 +986,21 @@ private fun BackdropCoordinatorAndContent(
             NpSheetPrepState.ENTERING -> state.npLyricsFlipPending = true
             else -> Unit
         }
+    }
+    // Phase 9-fix(scroll): session-gated app scroll listener on the REAL window observer
+    // (npSheetView's — the same instance the leaf dispatches on). Replacement for QWEA0's
+    // internal listener, detached by NpBackdropSourceWrapper. DisposableEffect guarantees
+    // unregistration on EVERY exit path (session end, abort, back/gesture, config change,
+    // composition disposal); never registered while parked — the provider reads the real
+    // npPrepState, the same session gate npSceneTick uses.
+    DisposableEffect(state.npPrepState) {
+        if (state.backdropState.npSessionActiveProvider()) {
+            val observer = state.npSheetView?.viewTreeObserver
+            if (observer != null) {
+                state.backdropState.registerNpScrollListener(observer)
+            }
+        }
+        onDispose { state.backdropState.unregisterNpScrollListener() }
     }
 
     val npTarget = if (state.nowPlayingOpen && loadedSong != null) 1f else 0f
