@@ -1034,22 +1034,16 @@ fun NowPlayingBackdropLayer(
             }
         } else if (bgHaloVisible) {
             val baseHaloBrightness = 1.3f
-            val haloSpreadRatio = ((activeHaloCfg?.spread ?: 0.40f) / 0.40f).coerceIn(0f, 3.75f)
-            // Phase 9(b): while parked/entering (leafFrozen) the halo is frozen — player
-            // bass state is not even read, so playback cannot recompose/draw the leaf.
-            val haloBrightness = if (leafFrozen) {
-                baseHaloBrightness * (activeHaloCfg?.intensity ?: 1f)
-            } else {
-                val rawBassBrightnessDelta = (player.bassBrightnessMultiplier - baseHaloBrightness).coerceAtLeast(0f)
-                val gatedBassBrightness = (baseHaloBrightness + rawBassBrightnessDelta * haloSpreadRatio)
-                    .coerceIn(0f, baseHaloBrightness * 1.35f)
-                (gatedBassBrightness * (activeHaloCfg?.intensity ?: 1f)).coerceAtLeast(0f)
-            }
-            val haloBassLift = if (leafFrozen) {
-                0f
-            } else {
-                (player.bassEnergyNormalized * haloSpreadRatio).coerceIn(0f, 3.75f)
-            }
+            // Phase 9-fix Build 1: the NP coverless halo is STATIC for the whole session
+            // (parked, entering, open, exiting) — brightness pinned at base*intensity and
+            // bassLift 0, with NO player bass read at all. The bass values are stale under
+            // NP (HaloFrameStepper only steps the mini coverless surface), so switching
+            // frozen->stale at settle (leafFrozen flip) caused a one-frame uniform blink
+            // ~0.5s after entry (trace 2026-12-22, d82f024). No timers/ramps/movement in
+            // this build; slow movement is Build 2, deliberately separate. The mini-player
+            // halo keeps its live bass behaviour untouched.
+            val haloBrightness = baseHaloBrightness * (activeHaloCfg?.intensity ?: 1f)
+            val haloBassLift = 0f
             val haloAlpha = (activeHaloCfg?.intensity ?: 1f).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
