@@ -91,4 +91,19 @@ object CoverlessGradient {
      */
     fun <T> coverlessOrCompute(key: String, computeCoverPalette: () -> T): Any? =
         if (isCoverless(key)) spec else computeCoverPalette()
+
+    /**
+     * Mini-player halo inputs (2026-12-23 round 2): the coverless gradient keeps its
+     * phase MOTION (continuous clock, option A) but carries NO per-song bass influence.
+     * The previous live inputs (`bassBrightnessMultiplier` / `bassEnergyNormalized`)
+     * varied with each song's (synthetic) bass analysis and altered the shader colour
+     * spread (`AgslShaders` strengthVal/bandVal) — removed for coverless only. Covered
+     * songs pass their live values through byte-for-byte (the halo surface isn't even
+     * composed once a cover bitmap exists, so this only matters while art is absent).
+     */
+    fun miniBrightness(coverless: Boolean, liveBrightness: Float): Float =
+        if (coverless) NP_BRIGHTNESS_BASE else liveBrightness
+
+    fun miniBassLift(coverless: Boolean, liveBassLift: Float): Float =
+        if (coverless) 0f else liveBassLift
 }

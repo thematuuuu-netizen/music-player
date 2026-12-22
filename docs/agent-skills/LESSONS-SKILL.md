@@ -512,3 +512,25 @@ phases are never rolled back.
   coverless->cover->coverless returns the exact same spec. Acceptance (phone: rapid
   coverless switching pixel-identical on capsule/NP; trace: computePalette for
   coverless = 0) NOT claimed.
+
+## 2026-12-23 (round 2) — coverless mini halo: bass influence removed, phase motion kept (option A)
+- Phone-REJECTED round 1 (`a3fd084`): NP capsule still changed per coverless song (see
+  next entry) and the mini gradient still varied. User decision round 2: gradient
+  stays MOVING (continuous phase clock), but NO per-song influence; bass is set aside
+  entirely (current brightness/bassLift inputs do not actually react to real bass and
+  are themselves a problem; a proper bass phase comes later, not by keeping this path).
+- Proven (file:line @31d3ee2): `MainActivity.kt:1470-1471` fed
+  `player.bassBrightnessMultiplier` / `player.bassEnergyNormalized` into the mini halo;
+  consumed only coverless (`FloatingGlassDock.kt` halo branch requires
+  `coverBitmap == null`); `bassLift` alters shader colour spread (`AgslShaders.kt:136`
+  strengthVal, `:148` bandVal). Phase (`MainActivity.kt:1469`) is the continuous shared
+  clock, never reset/seeded per song — kept untouched.
+- Fix: `CoverlessGradient.miniBrightness/miniBassLift` gate coverless (miniCoverBitmap
+  == null, the exact consumption condition) to the fixed defaults 1.3 / 0 (dock
+  `MiniPlayerDisplayState` defaults, `FloatingGlassDock.kt:314-316`); covered songs
+  pass live values through byte-for-byte. No new bass reactivity; no bass system
+  deleted (covered path + trackers untouched).
+- Proof: `CoverlessGradientTest.miniHaloInputsAreFixedForCoverlessAndPassthroughForCovered`
+  (5 varying live inputs -> identical fixed pair; covered passthrough exact). The
+  Compose wiring itself cannot run in JVM CI (no local/Android runtime here); the
+  tested functions are the exact decision points the app calls. Phone verdict pending.

@@ -92,6 +92,29 @@ class CoverlessGradientTest {
     }
 
     @Test
+    fun miniHaloInputsAreFixedForCoverlessAndPassthroughForCovered() {
+        // Real input path: MainActivity feeds MiniPlayerDisplayState through
+        // CoverlessGradient.miniBrightness/miniBassLift (coverless = miniCoverBitmap == null,
+        // the exact condition the dock composes the halo under). Phase is NOT gated here:
+        // it stays the continuous clock (motion), excluded from identity by design.
+        val liveBrightness = listOf(1.30f, 1.38f, 1.27f, 1.40f, 1.31f)
+        val liveBass = listOf(0.00f, 0.62f, 0.18f, 0.91f, 0.05f)
+        val coverlessInputs = liveBrightness.indices.map { i ->
+            CoverlessGradient.miniBrightness(coverless = true, liveBrightness[i]) to
+                CoverlessGradient.miniBassLift(coverless = true, liveBass[i])
+        }
+        // 5 distinct coverless songs (varying live bass) -> identical inputs.
+        assertTrue(coverlessInputs.all { it == (1.3f to 0f) })
+        assertEquals(CoverlessGradient.NP_BRIGHTNESS_BASE, coverlessInputs.first().first)
+        // Covered songs: live values pass through byte-for-byte.
+        val coveredInputs = liveBrightness.indices.map { i ->
+            CoverlessGradient.miniBrightness(coverless = false, liveBrightness[i]) to
+                CoverlessGradient.miniBassLift(coverless = false, liveBass[i])
+        }
+        assertEquals(liveBrightness.zip(liveBass), coveredInputs)
+    }
+
+    @Test
     fun specValuesAreTheExactCurrentOrangeValues() {
         val halo = HaloConfig()
         val spec = CoverlessGradient.spec

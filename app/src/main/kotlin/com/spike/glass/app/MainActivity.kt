@@ -115,6 +115,7 @@ import com.spike.glass.design.player.UserPlaylist
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.AppColorPalettes
 import com.spike.glass.design.tokens.AppColorTokens
+import com.spike.glass.design.tokens.CoverlessGradient
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.GlassTab
 import com.spike.glass.design.tokens.MotionStyleChoice
@@ -1467,8 +1468,20 @@ private fun GlassChromeLayer(state: MusicPlayerAppState) {
                             CoverLoader.resolvedArtist(it, state.settings.songArtistOverrides)
                         }.orEmpty(),
                         haloPhase = state.player.haloPhase,
-                        haloBrightness = state.player.bassBrightnessMultiplier,
-                        haloBassLift = state.player.bassEnergyNormalized,
+                        // Coverless mini halo: phase motion stays (continuous clock above),
+                        // but NO per-song bass influence (round-2 user decision: bass set
+                        // aside; the live multiplier/energy varied per song and altered the
+                        // shader colour spread). Fixed 1.3 / 0 while coverless — exactly the
+                        // condition the dock consumes the halo under (coverBitmap == null).
+                        // Covered songs pass their live values through unchanged.
+                        haloBrightness = CoverlessGradient.miniBrightness(
+                            miniCoverBitmap == null,
+                            state.player.bassBrightnessMultiplier,
+                        ),
+                        haloBassLift = CoverlessGradient.miniBassLift(
+                            miniCoverBitmap == null,
+                            state.player.bassEnergyNormalized,
+                        ),
                     ),
                     progressProvider = {
                         val d = state.player.durationMs
