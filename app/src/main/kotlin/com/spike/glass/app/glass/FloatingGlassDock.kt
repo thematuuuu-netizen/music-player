@@ -373,6 +373,10 @@ fun FloatingGlassDock(
     modifier: Modifier = Modifier,
     onMenuClick: (() -> Unit)? = null,
     compactState: DockScrollCompactState? = null,
+    // Staged NP preload: mirror of miniPhysics.isSettled, reported from the existing
+    // AndroidView update below (no new ticker) so the prep driver can defer parked-sheet
+    // composition/capture until the capsule appear has settled.
+    onMiniSettledChanged: (Boolean) -> Unit = {},
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -928,6 +932,7 @@ fun FloatingGlassDock(
                         },
                         update = { glassView ->
                             miniGlassRef = glassView
+                            onMiniSettledChanged(miniPhysics.isSettled)
                             // Phase 9-fix(capsule): while appearing, the lens reports its
                             // FINAL position during onDraw (pivot+press+entrance compensation
                             // in Qwea0GlassHost) so the first capture samples the settled

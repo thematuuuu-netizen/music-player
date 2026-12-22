@@ -474,3 +474,34 @@ phases are never rolled back.
   draw (separate opt-in flag; the dock group is shared) — appear-start and settle-end
   (a=0) draws must report the same x,y within 1px; accepted trade-off: during the ~0.53s
   appear the glass shows the scaled-down image of the final rect, frozen until settle.
+
+## 2026-12-22 — capsule-first staged preload: no parked-sheet work during the appear animation
+- Evidence (user baseline trace, build `a6d905f`): on first song select the capsule
+  appear frame cost doFrame 26.9ms / Drawing 29.2ms (recompose 11.7ms, traversal 14.9ms:
+  Record draw 10.4ms, measure/layout ~4.5ms). The parked NP sheet's FIRST composition
+  (triggered by PREPARING in the prep driver, `MainActivity.kt` driver + SheetOverlayGate
+  materialized) and its first NP lens captures collided with the capsule appear
+  animation. Layout warming at app entry does not address this (the cost is the first
+  composition itself, wherever it lands inside the appear window).
+- Mechanism (implemented, awaiting phone+trace verdict — NOT accepted): song select now
+  enters DEFERRED — the parked sheet does not compose at all (overlay gate closed AND
+  `npPreparedSong` unset, since the leaf composes off it), no backdrop wiring, no
+  capture. On the capsule settle edge (miniPhysics.isSettled mirrored by the dock's
+  existing AndroidView update into app state; the driver previously had NO settle
+  connection, only delay(300)+fling-wait) the stages run on separate frames via the
+  existing frame clock: s1 compose+measure parked skeleton with NP lenses gated
+  (capsule source null, buttons absent), s2 wire backdrop + first capture/draw
+  (`invalidateEntryLenses("np.preload.s2")`), s3 compose NP buttons + bind lyrics.
+  The 5s readiness budget starts at stage 1, not at song select. Trace labels:
+  `np.preload.defer|s1_compose|s2_backdrop|s3_buttons` (NpCapture tag).
+- Fast tap before READY: the entry setter completes s1+s2 by state before ENTERING
+  frame 0 (leaf composes + tap capture in the entry frames as before); s3 may land
+  frames 1-3. Song/theme change while DEFERRED/PREPARING restarts the driver on the new
+  key with stage reset + gen bump — a previous song's READY is never published.
+- Coverless leaves resolve immediately: `leafReadyNow` now also accepts the terminal
+  `CoverLoader.isKnownMissing` (subscribed via a new `coverMissingVersion` bumped on the
+  terminal miss), so no-art songs never wait out the 5s budget.
+- Acceptance criteria (phone + trace, NOT claimed): zero `lens.np.draw` / NP button
+  slices inside the capsule-appear window; appear-window doFrame avg ~6-10ms / Drawing
+  ~6-12ms; s1-s3 each on its own frame (doFrame <=12ms, Drawing <=14ms); zero black
+  frames on entry incl. fast tap and song/theme change while parked.

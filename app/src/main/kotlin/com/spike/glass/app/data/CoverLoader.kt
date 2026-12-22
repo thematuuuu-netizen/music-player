@@ -11,6 +11,7 @@ import android.util.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +43,14 @@ object CoverLoader {
             (value.asAndroidBitmap().byteCount / 1024).coerceAtLeast(1)
     }
     private val missingArtCache = LruCache<String, Boolean>(256)
+
+    /**
+     * Bumped whenever an artwork load terminally misses (or caches are invalidated).
+     * Composables that read [isKnownMissing] also read this so a terminal miss recomposes
+     * them even though no bitmap state changed — coverless leaves then resolve immediately
+     * instead of waiting out a readiness timeout.
+     */
+    val coverMissingVersion = mutableIntStateOf(0)
     private val paletteCache = LruCache<String, Triple<Long, Long, Long>>(32)
 
     const val COVERLESS_OVERRIDE = -1
@@ -152,6 +161,7 @@ object CoverLoader {
         val bmp = decodeUriBitmap(context, source.artUri, source.fallbackContentUri, bucket)
         if (bmp == null) {
             missingArtCache.put(identity, true)
+            coverMissingVersion.intValue++
             return null
         }
         val img = bmp.asImageBitmap()
@@ -232,6 +242,7 @@ object CoverLoader {
     fun invalidateCaches() {
         bitmapCache.evictAll()
         missingArtCache.evictAll()
+        coverMissingVersion.intValue++
         paletteCache.evictAll()
         capsulePaletteCache.evictAll()
     }
