@@ -920,25 +920,34 @@ fun FloatingGlassDock(
 
                     AndroidView(
                         factory = { ctx ->
-                            BatterySafeLiquidGlassView(ctx).also { it.lensTraceGroup = "dock"; miniGlassRef = it }
+                            BatterySafeLiquidGlassView(ctx).also {
+                                it.lensTraceGroup = "dock"
+                                it.emitMiniCapTrace = true
+                                miniGlassRef = it
+                            }
                         },
                         update = { glassView ->
                             miniGlassRef = glassView
-                            // Phase 9-fix(capsule): while appearing, report the FINAL position
-                            // (actual locY - miniTyPx entrance translation) during onDraw so
-                            // the first capture already samples the settled rect. Set BEFORE
-                            // any invalidate below. At the settle edge: mode off + exactly
-                            // one sync invalidate (multi-invalidates in one frame coalesce
-                            // into a single draw; the cfg/geom paths below are unchanged).
+                            // Phase 9-fix(capsule): while appearing, the lens reports its
+                            // FINAL position during onDraw (pivot+press+entrance compensation
+                            // in Qwea0GlassHost) so the first capture samples the settled
+                            // rect. appearActive is EXPLICIT (never value-derived: ty crosses
+                            // zero in overshoot and compensation must stay on, incl. fade-out
+                            // while unsettled). Set BEFORE any invalidate below; settle edge
+                            // clears it + exactly one sync invalidate (same-frame invalidates
+                            // coalesce into one draw; cfg/geom paths below unchanged).
                             if (!miniPhysics.isSettled) {
                                 miniWasAppearing = true
-                                glassView.appearFinalOffsetY = miniTyPx
+                                glassView.appearActive = true
+                                glassView.appearTyPx = miniTyPx
                             } else if (miniWasAppearing) {
                                 miniWasAppearing = false
-                                glassView.appearFinalOffsetY = 0f
+                                glassView.appearActive = false
+                                glassView.appearTyPx = 0f
                                 glassView.invalidate()
                             } else {
-                                glassView.appearFinalOffsetY = 0f
+                                glassView.appearActive = false
+                                glassView.appearTyPx = 0f
                             }
                             val cfg = Qwea0GlassConfigs.configKey(
                                 shortSidePx = miniConfigShortSidePx,

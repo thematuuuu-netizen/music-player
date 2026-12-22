@@ -446,24 +446,31 @@ phases are never rolled back.
   `:1222-1227`), so INVISIBLE parking would rely on platform draw-skip alone.
 
 ## 2026-12-22 — mini capsule first backdrop wrong: first capture sampled the emerging rect
-- Evidence (user phone verdict + confirmation 2026-12-22, build `4fb0e79`): fresh app,
-  first song loads, the newly created mini capsule showed a flat grey backdrop that did
-  not match the list behind it and visibly corrected itself only after scroll/settle.
-  Phone diagnosis confirmed: with **reduce motion ON** the first backdrop is correct from
-  the start. Proven cause: the first captures are taken while the capsule is still
-  appearing — scale sweeping 0.2->1 (`EMERGE_FROM=0.2`,
-  `MiniPlayerVisibilityPhysics.kt:91-96,124`) and layout pushed down by the entrance
-  translation `miniTyPx` (`FloatingGlassDock.kt:837`) — so QWEA0's screen-offset sample
-  (top-left difference, `GlassLensRenderer.kt:380-385`) lands on the emerging rect, and
-  the lens keeps that wrong image until a scroll/settle invalidate. Backdrop-not-ready
-  and NP-sheet contention ruled out on phone.
-- Rule (Phase 9-fix capsule): the first capture must sample the FINAL position. While the
-  mini capsule is appearing, the lens reports its final location during onDraw only
-  (actual getLocationOnScreen minus the entrance translation), set before invalidate;
-  at settle the mode turns off with exactly one sync invalidate. Rejected: invalidate on
-  every animation frame (dozens of heavy captures, still not exact — the sample region
-  itself was wrong, not merely stale).
-- Guard: trace label `lens.mini.reportY=<px>` on every final-position draw — appear-start
-  and settle-end draws must report the same Y (error <= 1px); accepted trade-off: during
-  the ~0.53s appear the glass carries the final-position image frozen until the settle
-  sync.
+- Evidence (user phone verdict + confirmation 2026-12-22, builds `4fb0e79`/`daa8b0c`):
+  fresh app, first song loads, the newly created mini capsule showed a flat grey
+  backdrop that did not match the list behind it and visibly corrected itself only after
+  scroll/settle. Phone diagnosis confirmed: with **reduce motion ON** the first backdrop
+  is correct from the start. `daa8b0c` (Y-only compensation) was phone-REJECTED — capsule
+  still appeared small with dark/wrong backdrop correcting at settle; fresh install
+  (no morph) correct, exit/re-enter new song (morph) wrong. Backdrop-not-ready and
+  NP-sheet contention ruled out on phone.
+- Corrected mechanism (source-verified): the lens view itself is scaled about its CENTER
+  pivot during appear (`glassView.scaleX/scaleY = totalSx`, no pivot override,
+  `FloatingGlassDock.kt:966-969`), so getLocationOnScreen reports a location shifted by
+  (1-s)*pivotX on X and (1-s)*pivotY on Y (at s=0.2: ~0.4w on X, ~0.4h on Y) plus the
+  entrance layout translation `miniTyPx` (`:837`) plus own press translation. QWEA0 reads
+  coordinates ONLY via getLocationOnScreen (`GlassLensRenderer.kt:380-381`) — the hook is
+  on the real read path. Y-only compensation left the X pivot shift and Y pivot shift
+  uncompensated; that residual is the dark/grey backdrop.
+- Rule (Phase 9-fix capsule v2): the first capture must sample the FINAL position. While
+  appearing, during onDraw ONLY, the lens reports actual location minus
+  (pivotX*(1-scaleX)+translationX) on X and (pivotY*(1-scaleY)+translationY+appearTyPx)
+  on Y, gated by an EXPLICIT appearActive flag (never value-derived — ty crosses zero
+  during spring overshoot and compensation must stay on), set before invalidate, cleared
+  at the settle edge with exactly one sync invalidate. Rejected: invalidate on every
+  animation frame (dozens of heavy captures, still not exact — the sample region itself
+  was wrong, not merely stale).
+- Guard: trace label `lens.mini.cap=x,y,w,h s=<scale> ty=<tyPx> a=<0|1>` on EVERY mini
+  draw (separate opt-in flag; the dock group is shared) — appear-start and settle-end
+  (a=0) draws must report the same x,y within 1px; accepted trade-off: during the ~0.53s
+  appear the glass shows the scaled-down image of the final rect, frozen until settle.

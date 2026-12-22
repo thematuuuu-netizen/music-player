@@ -58,47 +58,73 @@ class BatterySafeLiquidGlassView(context: Context) : LiquidGlassView(context) {
     }
 
     /**
-     * Phase 9-fix(capsule): final-position reporting for the mini capsule's first
-     * appearance. Phone-proven (2026-12-22): with reduce motion OFF the mini lens's first
-     * captures happen mid-appear (scale 0.2->1, layout pushed down by the entrance
-     * translation), so QWEA0 samples the emerging rect and the glass keeps that wrong
-     * image until scroll/settle; with reduce motion ON (no entrance offset) the first
-     * backdrop is correct from the start. While [appearFinalOffsetY] > 0 AND only for the
-     * duration of [onDraw], [getLocationOnScreen] reports the location shifted by
-     * -[appearFinalOffsetY] (the entrance translation), i.e. the FINAL position — QWEA0's
-     * screen-offset sample then lands on the settled rect from the very first frame.
-     * Host (FloatingGlassDock) sets it before invalidate while appearing and clears it
-     * (0f) at settle with one sync invalidate. Every other lens keeps 0f (no-op).
-     * Accepted trade-off: during the ~0.53s appear the glass carries the final-position
-     * image frozen; list changes in that window sync at the settle invalidate.
+     * Phase 9-fix(capsule v2): final-position reporting for the mini capsule's first
+     * appearance. daa8b0c was phone-REJECTED: its Y-only (-miniTyPx) compensation was
+     * incomplete — the lens view itself is scaled about its center pivot during appear
+     * (FloatingGlassDock sets glassView.scaleX/scaleY = totalSx, no pivot override, pivot
+     * is center), so the reported location also carries +(1-s)*pivotX on X and
+     * +(1-s)*pivotY on Y (at s=0.2: ~0.4w on X, ~0.4h on Y) plus the view's own press
+     * translation. While [appearActive] and only during [onDraw], [getLocationOnScreen]
+     * subtracts pivot-shift + own translation + entrance ty on BOTH axes, so QWEA0's
+     * screen-offset sample (GlassLensRenderer.kt:380-381, getLocationOnScreen only — the
+     * real read path) lands on the settled rect from frame one. [appearActive] is an
+     * explicit flag set/cleared by the dock — never value-derived: ty crosses zero during
+     * spring overshoot and compensation must stay on. All other lenses keep it false.
+     * Accepted trade-off (unchanged): during ~0.53s appear the glass shows the scaled-down
+     * image of the final rect; first backdrop == final backdrop, no settle correction.
      */
-    var appearFinalOffsetY: Float = 0f
+    var appearActive: Boolean = false
+
+    /** Entrance translation (miniTyPx) passed by the dock — single source of truth. */
+    var appearTyPx: Float = 0f
+
+    /** Separate opt-in for the lens.mini.cap trace label on EVERY mini draw (the "dock"
+     *  trace group is shared with tab/gear lenses, so this is its own flag). */
+    var emitMiniCapTrace: Boolean = false
+
     private var inAppearFinalWindow: Boolean = false
+    private var lastReportedX: Int = Int.MIN_VALUE
     private var lastReportedY: Int = Int.MIN_VALUE
 
     override fun getLocationOnScreen(outLocation: IntArray) {
         super.getLocationOnScreen(outLocation)
-        if (inAppearFinalWindow) {
-            val off = appearFinalOffsetY.roundToInt()
-            if (off != 0) {
-                outLocation[1] -= off
-                lastReportedY = outLocation[1]
-            }
-        }
+        if (!inAppearFinalWindow) return
+        outLocation[0] -= (pivotX * (1f - scaleX) + translationX).roundToInt()
+        outLocation[1] -= (pivotY * (1f - scaleY) + translationY + appearTyPx).roundToInt()
+        lastReportedX = outLocation[0]
+        lastReportedY = outLocation[1]
     }
 
     override fun onDraw(canvas: Canvas) {
-        val finalOffsetActive = appearFinalOffsetY != 0f
-        if (finalOffsetActive) inAppearFinalWindow = true
+        val windowActive = appearActive
+        if (windowActive) inAppearFinalWindow = true
         try {
             trace(lazyLabel = { "lens.$lensTraceGroup.draw" }) { super.onDraw(canvas) }
         } finally {
             inAppearFinalWindow = false
         }
-        if (finalOffsetActive) {
-            // Phase 9-fix(capsule) proof label: reported (final) window Y for this draw —
-            // appear-start and settle-end draws must report the same Y (error <= 1px).
-            trace(lazyLabel = { "lens.mini.reportY=$lastReportedY" }) { }
+        if (emitMiniCapTrace) {
+            // Phase 9-fix(capsule) proof label on EVERY mini draw: reported x,y (after
+            // compensation while appearing; actual location on the settle draw, a=0),
+            // view size, scale, entrance ty. Start vs settle must agree <= 1px.
+            val repX: Int
+            val repY: Int
+            if (windowActive && lastReportedX != Int.MIN_VALUE) {
+                repX = lastReportedX
+                repY = lastReportedY
+            } else {
+                val loc = IntArray(2)
+                super.getLocationOnScreen(loc)
+                repX = loc[0]
+                repY = loc[1]
+            }
+            trace(
+                lazyLabel = {
+                    "lens.mini.cap=$repX,$repY,${width},${height} s=$scaleX " +
+                        "ty=${appearTyPx.roundToInt()} a=${if (windowActive) 1 else 0}"
+                },
+            ) { }
+            lastReportedX = Int.MIN_VALUE
             lastReportedY = Int.MIN_VALUE
         }
         val key = entryLensKey
