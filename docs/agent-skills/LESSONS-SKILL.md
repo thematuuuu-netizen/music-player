@@ -555,3 +555,17 @@ phases are never rolled back.
 - Boundary: during the brief pending-decode window (before the terminal miss lands)
   the latched families can still show for a few frames; steady state is fixed-spec
   and history-independent. Phone verdict pending.
+
+## 2026-12-23 (round 2) — morph slowness: trace labels only, no fix guessed
+- Capsule morph slowness cause remains UNPROVEN (candidates from earlier traces: GC
+  ~310-340ms, notification registration during first-song load, heaviest Drawing
+  ~38-40ms). This commit adds ONLY trace sections so the next labelled trace can
+  attribute every frame >12ms in the first second after click: `click.select`
+  (MainActivity onPlayNow bracket around playSong), `click.setQueue`
+  (AudioPlaybackController.playQueue bracket: queue replace + selectIndexAndPlay),
+  `mini.create` (dock mini lens factory bracket), `mini.settled` (dock settle-edge
+  marker), `np.prep.start` / `np.prep.ready` (prep driver PREPARING / READY markers).
+  No logic, timing, ordering or allocation change beyond the section calls.
+  Preload/parking untouched (the driver already waits out dock motion via its
+  delay/fling gate — not redone here). Slowness fix decided from the labelled
+  trace next round. Phone verdict pending.

@@ -10,6 +10,7 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.tracing.trace
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -919,7 +920,8 @@ fun FloatingGlassDock(
 
                     AndroidView(
                         factory = { ctx ->
-                            BatterySafeLiquidGlassView(ctx).also {
+                            // Trace label only (round-2 attribution): brackets mini lens view creation.
+                            trace("mini.create") { BatterySafeLiquidGlassView(ctx) }.also {
                                 it.lensTraceGroup = "dock"
                                 it.emitMiniCapTrace = true
                                 miniGlassRef = it
@@ -940,6 +942,8 @@ fun FloatingGlassDock(
                                 glassView.appearActive = true
                                 glassView.appearTyPx = miniTyPx
                             } else if (miniWasAppearing) {
+                                // Trace label only (round-2 attribution): settle-edge marker.
+                                trace("mini.settled") { }
                                 miniWasAppearing = false
                                 glassView.appearActive = false
                                 glassView.appearTyPx = 0f

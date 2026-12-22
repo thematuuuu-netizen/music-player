@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
+import androidx.tracing.trace
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -174,10 +175,13 @@ class AudioPlaybackController(
 
     fun playQueue(songs: List<Song>, startIndex: Int = 0) {
         if (songs.isEmpty()) return
-        queue.clear()
-        queue.addAll(songs)
-        val idx = startIndex.coerceIn(0, songs.lastIndex)
-        selectIndexAndPlay(idx)
+        // Trace label only (round-2 attribution): brackets queue replacement + selection.
+        trace("click.setQueue") {
+            queue.clear()
+            queue.addAll(songs)
+            val idx = startIndex.coerceIn(0, songs.lastIndex)
+            selectIndexAndPlay(idx)
+        }
     }
 
     fun playSong(song: Song, libraryContext: List<Song> = SyntheticLibrary.songs) {

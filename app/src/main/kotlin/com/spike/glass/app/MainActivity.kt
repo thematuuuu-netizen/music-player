@@ -934,6 +934,8 @@ private fun BackdropCoordinatorAndContent(
         val prepStartNs = System.nanoTime()
         state.npPrepKey = npPrepKeyInputs
         state.npPrepState = NpSheetPrepState.PREPARING
+        // Trace label only (round-2 attribution): parked-sheet prep begins here.
+        trace("np.prep.start") { }
         state.npPreparedSong = song
         // Non-empty verify: the leaf reports (songId, ready) once its content is final.
         withTimeoutOrNull(5_000L) {
@@ -947,6 +949,8 @@ private fun BackdropCoordinatorAndContent(
             // first drew against the palette fallback while the cover decoded.
             state.backdropState.invalidateEntryLenses("prepare")
             state.npPrepState = NpSheetPrepState.READY
+            // Trace label only (round-2 attribution): parked sheet ready here.
+            trace("np.prep.ready") { }
             if (HaloRenderDebug.debuggable) {
                 android.util.Log.d(
                     "NpCapture",
@@ -1766,7 +1770,7 @@ private fun ModalOverlayLayer(
                     song = song,
                     isFavorite = song.id in state.settings.favoriteSongIds,
                     tokens = tokens,
-                    onPlayNow = { state.player.playSong(song, state.songs) },
+                    onPlayNow = { trace("click.select") { state.player.playSong(song, state.songs) } },
                     onPlayNext = { state.player.playNext(song) },
                     onAddToQueue = { state.player.addToQueue(song) },
                     onToggleFavorite = {
