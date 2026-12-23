@@ -594,3 +594,30 @@ phases are never rolled back.
   shader-compile noise): idle `np.lib.draw` = 0/s before and after capsule;
   scroll 118-120/s; NP entry/exit unchanged; no stale lens backdrop on theme/song
   change, scroll stop, or background return. NOT claimed.
+
+## 2026-12-23 (shader commit 1) — STOPPED by the prompt's parity clause: exact parity is impossible with the offered simplifications (proven from source, no shader shipped)
+- Structure (proven @a875566, `AgslShaders.kt`): `haloHeight` (:70) = 3x `fbm4`
+  (2 warp + 1 main); `main` calls it 3x (h0/hx/hy, :139-142) = 9x fbm4 = 36
+  `noise3d`/pixel (prompt arithmetic confirmed). Surfaces: mini coverless circle
+  (`FloatingGlassDock.kt:1044`), NP background/lyrics halo (`NowPlayingScreen.kt:1060`);
+  same compiled program, uniforms only (colours fixed HaloConfig hexes; phase
+  uParams.z 0..20 continuous; brightness/bassLift per round-2 rules). The separate
+  `CAPSULE_HALO_AGSL` (LiquidumGlassButton) is SDF-based, zero FBM — untouched.
+- Why exact parity is impossible: the COLOUR field is `bandVal(h0)` (main, ~:148):
+  h0 sums fbm4 octaves 0..3 (amps .5/.25/.125/.0625). Any 2-octave replacement
+  changes h0 at every pixel (dropped octave terms, changed warp field), so w1/w2
+  smoothsteps and the Oklab mix differ — amplitude renormalization (x0.9375/0.75)
+  matches range/DC only, not the per-pixel field. A baked 2D tile sampled at animated
+  offsets likewise cannot reproduce the tLoop-driven 3D warp evolution, and tiles repeat.
+- Smallest visible differences (for the user's decision, NOT shipped): (a) offered
+  2x2 renormalized — same large-scale layout/motion, octave-3/4 fine detail lost ->
+  smoother bands (visible on close inspection, esp. sheen texture at 128px buffer);
+  (b) NOT offered, parity-maximal — keep h0 bit-identical, derivatives hx/hy via
+  warp-reuse single fbm4 each (36->20 noise evals): colours/bands/motion bit-identical,
+  only sheen/gain shading differs minutely; but ~44% instruction cut likely leaves
+  compile far above the <=30ms target (305-352ms baseline), so acceptance would fail.
+- Action taken: STOPPED per the prompt's parity clause — no shader change shipped.
+  A LESSONS-only commit records this. Recommendation to user/Helium: choose (a)
+  accepting smoother bands (then measure compile; warm-up conditional per plan), or
+  (b) + accept compile likely still >30ms, or accept a different structural route.
+  Phone verdict pending on whichever is chosen next.
