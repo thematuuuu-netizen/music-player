@@ -621,3 +621,23 @@ phases are never rolled back.
   accepting smoother bands (then measure compile; warm-up conditional per plan), or
   (b) + accept compile likely still >30ms, or accept a different structural route.
   Phone verdict pending on whichever is chosen next.
+
+## 2026-12-23 (shader commit 1, Option A) — HALO_AGSL 4-octave -> 2-octave FBM x1.25, reversible test commit
+- Context: exact parity was proven impossible at `bcc91ba` (colour field is a direct
+  function of the 4-octave h0). The user consciously chose Option A on 2026-12-23 and
+  pre-accepts softer bands / less fine texture. This is a reversible test commit:
+  the phone eye decides whether the softer look stays.
+- Change (only `AgslShaders.kt` HALO_AGSL + this entry): `fbm4` -> `fbm2`, loop
+  `oct < 4` -> `oct < 2`, return `val * 1.25`. Renorm arithmetic: 4-octave amp sum
+  .5+.25+.125+.0625 = .9375; 2-octave .5+.25 = .75; .9375/.75 = 1.25 exactly, which
+  restores both range and mean (noise mean .5). Call structure unchanged (haloHeight
+  3 calls x 3 heights = 9 fbm2 = 18 noise3d/pixel, half of 36). Colours, uniforms,
+  defaults, motion/phase plumbing, CAPSULE_HALO_AGSL, sampler rule: untouched.
+- Revert unit: this single commit on parent `bcc91ba`; `git revert <this-sha>`
+  restores the exact pre-change shader with zero conflicts.
+- Known test impact (reported, not edited — outside the revert unit's file scope):
+  `NowPlayingAndHaloTest.kt:43` asserts the literal `oct < 4` loop and will now fail;
+  the design suite was already red pre-existing (FlickerFixGuardTest invalidate count).
+- Acceptance (phone + trace, NOT claimed): first-morph HALO shader_compile <=30ms,
+  worst Drawing <=16.7ms, morph <=550ms, colours/layout/motion unchanged except
+  softer bands. Colour shift/washout = rejection.
