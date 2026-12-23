@@ -569,3 +569,28 @@ phases are never rolled back.
   Preload/parking untouched (the driver already waits out dock motion via its
   delay/fling gate — not redone here). Slowness fix decided from the labelled
   trace next round. Phone verdict pending.
+
+## 2026-12-23 (build 1) — QWEA0 luminance sampler runs in release: class-name filter broken by R8 rename
+- Evidence (trace + code): idle `np.lib.draw` repeats out-of-frame (~6/s before the
+  capsule, ~12/s after; 307-774ms per trace, max slice 15.4ms; only ~10ms inside the
+  morph window — this is idle smoothness/battery, NOT the morph jump). The app filter
+  in `Qwea0GlassHost.kt:195` matches runnables by class name
+  (`startsWith("com.example.liquidglass.BackdropLuminanceMeter")`, suppressing the
+  meter's 350ms `parent.draw(24x24)` polling, comment :20-21). Release ships with
+  `isMinifyEnabled = true` (`app/build.gradle.kts:29`), so R8 renames the class, the
+  `startsWith` never matches, and every REGULAR LiquidGlassView's sampler stays ON
+  (tab bar + gear always; mini capsule + compact circle after appear; NP capsule once
+  the sheet exists; CLEAR buttons have none).
+- Fix (build 1 of the agreed sequence, this commit only): one rule in
+  `app/proguard-rules.pro` (the file the release build type consumes,
+  `app/build.gradle.kts:31`):
+  `-keepnames class com.example.liquidglass.BackdropLuminanceMeter**`
+  The `**` is required — the filter sees the INNER class
+  `BackdropLuminanceMeter$tick$1`; a plain keep naming only the outer class does not
+  match. No code/filter/dependency/workflow change. Shader path does not consume
+  sampler output, so no appearance change is expected (any stale backdrop on phone
+  rejects and reverts this commit alone).
+- Acceptance (phone + trace, second run without reinstall — first run has
+  shader-compile noise): idle `np.lib.draw` = 0/s before and after capsule;
+  scroll 118-120/s; NP entry/exit unchanged; no stale lens backdrop on theme/song
+  change, scroll stop, or background return. NOT claimed.
