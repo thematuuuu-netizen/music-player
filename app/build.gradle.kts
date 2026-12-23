@@ -38,6 +38,8 @@ android {
             initWith(getByName("release"))
             isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
+            // :design ships only debug/release variants; fall back to its release.
+            matchingFallbacks += listOf("release")
         }
     }
 }
