@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -518,7 +519,12 @@ class AudioPlaybackController(
             context,
             ComponentName(context, PlaybackSessionService::class.java),
         )
-        val future = MediaController.Builder(context, token).buildAsync()
+        val connectionHints = Bundle().apply {
+            putBoolean(PlaybackSessionService.OWN_CONTROLLER_CONNECTION_HINT_KEY, true)
+        }
+        val future = MediaController.Builder(context, token)
+            .setConnectionHints(connectionHints)
+            .buildAsync()
         mediaControllerFuture = future
         future.addListener(
             {

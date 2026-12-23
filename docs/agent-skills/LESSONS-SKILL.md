@@ -642,3 +642,25 @@ phases are never rolled back.
   worst Drawing <=16.7ms, morph <=550ms, colours/layout/motion unchanged except
   softer bands. Colour shift/washout = rejection.
 - 2026-12-23: benchmark variant did not exist in repo (no build type, no profileable manifest, CI release-only); created for profileable CPU stack sampling (release-identical benchmark build type + shell profileable overlay + CI artifact with APK+mapping.txt). Evidence only; phone trace pending.
+
+## 2026-12-23 (commit 1 of fix order) — COMMAND_GET_TIMELINE denied to media notification controller only
+- Evidence: Claude review of `docs/traces/2026-12-23/` (051017, warm shader cache): main thread
+  blocked +32..+233ms after click, ~70ms of it Media3 processing/copying the whole 1000+ queue
+  session-side (MediaItem.fromBundle/Uri parsing/timeline traversal +35..+65ms; timeline update +
+  MediaSession.setQueue +125..+175ms). Codec and class load zero in that window.
+- Change (this commit only): the app MediaController marks itself via connection hints
+  (`com.spike.glass.OWN_CONTROLLER`); `PlaybackSessionService.onConnect` removes
+  `COMMAND_GET_TIMELINE` only for a same-package controller definitely without that marker (the
+  media notification controller). Marked own controller and all external controllers keep the
+  `AcceptedResultBuilder(session, controller)` defaults — exactly today's commands. No other
+  command, queue logic, or notification UI change.
+- Why a marker: no custom `onConnect` existed (default granted everything), and the app controller
+  reads the queue back from the session (`restoreQueueFromSession`
+  `AudioPlaybackController.kt:477-505`, called :540; `hasServiceItem` :623-627) while the
+  notification controller is same-package — package-only stripping would break queue restore.
+  Fail-safe: unreadable/absent hints grant the command.
+- Revert unit: this single commit; `git revert <this-sha>` restores exact prior behaviour.
+- Acceptance NOT claimed: phone must verify queue restore after process kill, notification +
+  lock-screen controls, and trace warm-cache targets (worst Drawing gap in morph <=33ms, was
+  91ms; click->settled <=560ms; Drawing max <=17ms). Any breakage or no morph improvement:
+  revert this commit alone.

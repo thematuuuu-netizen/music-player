@@ -32,6 +32,43 @@ class PlaybackSessionService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
 
+    private val sessionCallback = object : MediaSession.Callback() {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            val hints = controller.connectionHints
+            val isOwnController = try {
+                hints?.getBoolean(
+                    PlaybackSessionService.OWN_CONTROLLER_CONNECTION_HINT_KEY,
+                    false,
+                ) == true
+            } catch (_: Exception) {
+                true
+            }
+            // A same-package controller without our marker is the media notification controller:
+            // deny it the timeline so the platform session does not copy the whole queue to it.
+            // Marked own controller, unreadable hints, and external controllers keep today's
+            // commands exactly, so queue restore through the app controller cannot break.
+            if (
+                controller.packageName == this@PlaybackSessionService.packageName &&
+                hints != null &&
+                !isOwnController
+            ) {
+                val defaultCommands = if (controller.isTrusted) {
+                    MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                } else {
+                    MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS
+                }
+                builder.setAvailablePlayerCommands(
+                    defaultCommands.buildUpon().remove(Player.COMMAND_GET_TIMELINE).build(),
+                )
+            }
+            return builder.build()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val processor = pendingAudioProcessor ?: EqAndBassAudioProcessor(
@@ -82,6 +119,7 @@ class PlaybackSessionService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         session = MediaSession.Builder(this, player)
+            .setCallback(sessionCallback)
             .setSessionActivity(sessionActivity)
             .build()
 
@@ -104,6 +142,9 @@ class PlaybackSessionService : MediaSessionService() {
 
     companion object {
         const val ACTION_OPEN_NOW_PLAYING = "com.spike.glass.app.OPEN_NOW_PLAYING"
+
+        /** App-namespaced connection-hints marker set only on the app's own MediaController. */
+        const val OWN_CONTROLLER_CONNECTION_HINT_KEY = "com.spike.glass.OWN_CONTROLLER"
         private const val REQUEST_OPEN_NOW_PLAYING = 41
         private const val NOTIFICATION_CHANNEL_ID = "music_playback"
 
