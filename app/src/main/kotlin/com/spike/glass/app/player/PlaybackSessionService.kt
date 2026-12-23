@@ -32,7 +32,7 @@ class PlaybackSessionService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
 
-    private val sessionCallback = object : MediaSession.Callback() {
+    private val sessionCallback = object : MediaSession.Callback {
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
