@@ -8,10 +8,13 @@ import android.graphics.Shader
 import android.os.Build
 import android.util.Log
 import androidx.compose.foundation.Canvas
+import androidx.tracing.trace
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -25,6 +28,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.spike.glass.app.perf.AmbientClock
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.design.glass.ShaderRenderMode
 import com.spike.glass.design.physics.PlaybackUiState
@@ -144,6 +148,23 @@ private class HaloBrushCache {
 }
 
 /**
+ * Last-recorded state for the two shared Halo layers. One backdrop draw pass is not the
+ * only pass per frame: every QWEA0 glass view capturing the backdrop re-executes this
+ * Canvas (and a system screenshot replays it again), all with IDENTICAL uniforms. The
+ * old code re-recorded both layers on every pass; now a pass records only when the
+ * uniform set, buffer size or canvas hardware-ness actually changed, and otherwise
+ * replays the existing layer content — same pixels, a fraction of the work.
+ */
+private class HaloRecordState {
+    val uniforms: HaloUniforms = HaloUniforms()
+    var widthPx: Float = 0f
+    var heightPx: Float = 0f
+    var wasHardwareCanvas: Boolean = false
+    var hasRecorded: Boolean = false
+    var lastShaderUsed: Boolean = false
+}
+
+/**
  * Debug-only flicker instrumentation (`KNOWN-BUGS.md` §24). NEVER active in release: counters
  * only advance when [debuggable] is set from `ApplicationInfo.FLAG_DEBUGGABLE` at startup, and
  * the release build never sets it, so the hot path is one volatile read.
@@ -207,6 +228,7 @@ fun AnimatedHaloSurface(
     maxBufferPx: Int = 128,
     section: GradientSectionId? = null,
     configOverride: GradientSectionConfig? = null,
+    alphaScale: Float = 1f,
 ) {
     val tuningController = LocalGradientTuningController.current
     val resolvedCfg = configOverride ?: section?.let { tuningController?.configOf(it) }
@@ -220,6 +242,10 @@ fun AnimatedHaloSurface(
     val intensity = (resolvedCfg?.intensity ?: 1f).coerceAtLeast(0f)
     val softnessNorm = (resolvedCfg?.softness ?: 0.5f).coerceIn(0f, 1f)
     val matteAlpha = intensity.coerceIn(0f, 1f)
+    // Phase 1: surface alpha is applied inside the draw (shader uAlpha / paint alpha),
+    // never as a layer alpha — a persistent alpha<1 on this full-size Canvas made HWUI
+    // allocate a full-screen saveLayer on every pass (window + every glass capture).
+    val effectiveAlpha = (matteAlpha * alphaScale.coerceIn(0f, 1f)).coerceIn(0f, 1f)
 
     val density = LocalDensity.current
     val blurPx = with(density) { blurDp.dp.toPx() }
@@ -240,13 +266,15 @@ fun AnimatedHaloSurface(
     val uniforms = remember { HaloUniforms() }
     val surfaceKey = remember { Any() }
     val brushCache = remember { HaloBrushCache() }
+    val haloRecordState = remember { HaloRecordState() }
     val phaseTracker = remember { HaloPhaseTracker() }
     val effectivePhase = phaseTracker.advance(phase, speedFactor)
 
     Canvas(
-        modifier = modifier.graphicsLayer {
-            alpha = matteAlpha
-            renderEffect = composeBlurEffect
+        modifier = if (composeBlurEffect != null) {
+            modifier.graphicsLayer { renderEffect = composeBlurEffect }
+        } else {
+            modifier
         },
     ) {
         @Suppress("UNUSED_VARIABLE")
@@ -278,20 +306,6 @@ fun AnimatedHaloSurface(
 
         var shaderUsed = false
         if (backdrop != null) {
-            haloBaseLayer.clip = false
-            haloBaseLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
-                // Matte gradient base — never a black rect (§24): if this layer is ever drawn
-                // without its RenderEffect, it must show the matte look, not a black frame.
-                drawRect(
-                    brush = brushCache.baseBrush(
-                        w = haloW.toFloat(),
-                        h = haloH.toFloat(),
-                        haloCfg = haloCfg,
-                        pauseFactor = pauseFactor,
-                        softnessNorm = softnessNorm,
-                    ),
-                )
-            }
             uniforms.widthPx = haloW.toFloat()
             uniforms.heightPx = haloH.toFloat()
             uniforms.color0Argb = PauseColorMath.monoDarkenArgb(haloCfg.color0Argb, pauseFactor)
@@ -309,19 +323,56 @@ fun AnimatedHaloSurface(
             uniforms.grainAmt = 0.032f * grainMul
             uniforms.envAmt = 0.28f
             uniforms.bassLift = baseBassLift * intensity
+            uniforms.uAlpha = effectiveAlpha
 
-            val (mode, fx) = backdrop.shaderHost.buildHaloEffect(
-                surfaceKey = surfaceKey,
-                nativeCanvas = drawContext.canvas.nativeCanvas,
-                uniforms = uniforms,
-                onScheduleFrame2 = { backdrop.scheduleFrame2IfNeeded() },
-            )
-            if (mode == ShaderRenderMode.RUNTIME_SHADER && fx != null) {
-                haloEffectLayer.clip = false
-                haloEffectLayer.renderEffect = fx
-                haloEffectLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
-                    drawLayer(haloBaseLayer)
+            val isHardwareCanvas = drawContext.canvas.nativeCanvas.isHardwareAccelerated
+            val mustRecord = !haloRecordState.hasRecorded ||
+                haloRecordState.widthPx != haloW.toFloat() ||
+                haloRecordState.heightPx != haloH.toFloat() ||
+                haloRecordState.uniforms != uniforms ||
+                haloRecordState.wasHardwareCanvas != isHardwareCanvas
+            if (mustRecord) {
+                haloBaseLayer.clip = false
+                trace("halo.record.base") { haloBaseLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
+                    // Matte gradient base — never a black rect (§24): if this layer is ever drawn
+                    // without its RenderEffect, it must show the matte look, not a black frame.
+                    drawRect(
+                        brush = brushCache.baseBrush(
+                            w = haloW.toFloat(),
+                            h = haloH.toFloat(),
+                            haloCfg = haloCfg,
+                            pauseFactor = pauseFactor,
+                            softnessNorm = softnessNorm,
+                        ),
+                    )
+                } }
+                val (mode, fx) = backdrop.shaderHost.buildHaloEffect(
+                    surfaceKey = surfaceKey,
+                    nativeCanvas = drawContext.canvas.nativeCanvas,
+                    uniforms = uniforms,
+                    onScheduleFrame2 = { backdrop.scheduleFrame2IfNeeded() },
+                )
+                if (mode == ShaderRenderMode.RUNTIME_SHADER && fx != null) {
+                    haloEffectLayer.clip = false
+                    haloEffectLayer.renderEffect = fx
+                    trace("halo.record.effect") { haloEffectLayer.record(this, layoutDirection, IntSize(haloW, haloH)) {
+                        drawLayer(haloBaseLayer)
+                    } }
+                    shaderUsed = true
                 }
+                haloRecordState.uniforms.copyFrom(uniforms)
+                haloRecordState.widthPx = haloW.toFloat()
+                haloRecordState.heightPx = haloH.toFloat()
+                haloRecordState.wasHardwareCanvas = isHardwareCanvas
+                haloRecordState.lastShaderUsed = shaderUsed
+                haloRecordState.hasRecorded = true
+            } else {
+                // Identical uniforms/size/canvas as the last record (e.g. a glass
+                // backdrop-capture pass or a screenshot replay in the same frame):
+                // replay the existing layers instead of re-recording them.
+                shaderUsed = haloRecordState.lastShaderUsed
+            }
+            if (shaderUsed) {
                 scale(
                     scaleX = size.width / haloW.toFloat(),
                     scaleY = size.height / haloH.toFloat(),
@@ -329,7 +380,6 @@ fun AnimatedHaloSurface(
                 ) {
                     drawLayer(haloEffectLayer)
                 }
-                shaderUsed = true
             }
         }
         if (!shaderUsed) {
@@ -337,6 +387,7 @@ fun AnimatedHaloSurface(
             // nulling the shared effect here would expose the recorded base content to every
             // already-recorded drawLayer reference from earlier passes (§24).
             drawRect(
+                alpha = effectiveAlpha,
                 brush = brushCache.fullBrush(
                     w = size.width,
                     h = size.height,
@@ -352,49 +403,43 @@ fun AnimatedHaloSurface(
 
 /**
  * Owns the single shared [AudioPlaybackController.haloPhase] clock while a Halo surface is visible.
- * On pause it continues briefly as the controller eases angular velocity to zero, then stops.
+ * Phase 3: stepping is driven by the shared [AmbientClock] ticks (60 Hz at 120 Hz display)
+ * instead of an owned `withFrameNanos` loop. While paused/offscreen no consumer is registered,
+ * the clock emits nothing, and this coroutine parks on the tick flow at zero frame cost; the
+ * halo freezes at its last phase instead of easing out over frames nobody draws.
  */
 @Composable
 fun HaloFrameStepper(
     active: Boolean,
     player: AudioPlaybackController,
     reduceMotion: Boolean,
+    clock: AmbientClock,
     onTicked: (() -> Unit)? = null,
 ) {
     val haloCfg = remember { HaloConfig() }
-    val isPlaying = player.playbackState == PlaybackUiState.PLAYING
     val shouldRun = active && !reduceMotion
 
-    LaunchedEffect(shouldRun, isPlaying) {
+    LaunchedEffect(shouldRun, clock) {
         if (!shouldRun) {
             player.stopHaloMotion()
             return@LaunchedEffect
         }
-        var lastNs = 0L
-        var accumSec = 0.0
-        var keepStepping = true
-        while (keepStepping) {
-            withFrameNanos { ns ->
-                if (lastNs == 0L) {
-                    lastNs = ns
-                } else {
-                    val dt = ((ns - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
-                    lastNs = ns
-                    accumSec += dt
-                    if (accumSec >= 1.0 / 30.0) {
-                        val stillMoving = player.stepHaloFrame(
-                            dtSec = accumSec,
-                            uSpeed = haloCfg.uSpeed,
-                            rangeMin = haloCfg.rangeMin,
-                            rangeMax = haloCfg.rangeMax,
-                            reduceMotion = reduceMotion,
-                        )
-                        onTicked?.invoke()
-                        accumSec = 0.0
-                        if (!isPlaying && !stillMoving) keepStepping = false
-                    }
-                }
-            }
+        var lastTickNs = clock.tickNanos
+        while (isActive) {
+            val tickNs = snapshotFlow { clock.tickNanos }.first { it != lastTickNs }
+            val gapNs = tickNs - lastTickNs
+            lastTickNs = tickNs
+            if (gapNs <= 0L || gapNs > 100_000_000L) continue
+            val playingNow = player.playbackState == PlaybackUiState.PLAYING
+            val stillMoving = player.stepHaloFrame(
+                dtSec = gapNs / 1_000_000_000.0,
+                uSpeed = haloCfg.uSpeed,
+                rangeMin = haloCfg.rangeMin,
+                rangeMax = haloCfg.rangeMax,
+                reduceMotion = reduceMotion,
+            )
+            onTicked?.invoke()
+            if (!playingNow && !stillMoving) break
         }
     }
 }

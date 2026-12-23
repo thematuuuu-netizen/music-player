@@ -33,6 +33,7 @@ class HaloUniforms(
     var grainAmt: Float = 0f,
     var envAmt: Float = 0f,
     var bassLift: Float = 0f,
+    var uAlpha: Float = 1f,
 ) {
     fun copyFrom(other: HaloUniforms) {
         widthPx = other.widthPx
@@ -52,6 +53,7 @@ class HaloUniforms(
         grainAmt = other.grainAmt
         envAmt = other.envAmt
         bassLift = other.bassLift
+        uAlpha = other.uAlpha
     }
 
     override fun equals(other: Any?): Boolean {
@@ -73,7 +75,8 @@ class HaloUniforms(
             brightness == other.brightness &&
             grainAmt == other.grainAmt &&
             envAmt == other.envAmt &&
-            bassLift == other.bassLift
+            bassLift == other.bassLift &&
+            uAlpha == other.uAlpha
     }
 
     override fun hashCode(): Int {
@@ -94,6 +97,7 @@ class HaloUniforms(
         result = 31 * result + grainAmt.hashCode()
         result = 31 * result + envAmt.hashCode()
         result = 31 * result + bassLift.hashCode()
+        result = 31 * result + uAlpha.hashCode()
         return result
     }
 }
@@ -200,6 +204,7 @@ class HardwareShaderHost(
                 Math.toRadians(u.rotZDeg.toDouble()).toFloat(),
             )
             shader.setFloatUniform("uLight", u.brightness, u.grainAmt, u.envAmt, u.bassLift)
+            shader.setFloatUniform("uAlpha", u.uAlpha)
             return AndroidRenderEffect.createRuntimeShaderEffect(shader, "uBase")
         }
     }

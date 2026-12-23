@@ -65,12 +65,6 @@ class MiniPlayerVisibilityPhysics(
         fadeSpring.target = target
     }
 
-    fun snapVisible(visible: Boolean) {
-        targetVisible = visible
-        val target = if (visible) 1.0 else 0.0
-        emergeSpring.snap(target)
-        fadeSpring.snap(target)
-    }
 
     fun tick(dtSeconds: Double): Boolean {
         val dt = dtSeconds.coerceIn(0.0, 0.1)

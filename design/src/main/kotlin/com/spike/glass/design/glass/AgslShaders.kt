@@ -13,7 +13,8 @@ object AgslShaders {
      * Animated 3-colour 3D displaced plane Halo (`§6` + `shadergradient/SKILL.md` + `KNOWN-BUGS §6`).
      * Exact user parameters: plane, #ff5005/#dbba95/#d0bce1, uStrength 2.4, uDensity 0.5,
      * brightness 1.3 (+<=8% bass), uSpeed 0.2, range 0..20, distance 1.96, azimuth 180, polar 90,
-     * pos (-1.4,0,0), rot (0,10,50), FOV 90, perceptual Oklab mixing, 4-octave FBM + domain warp.
+     * pos (-1.4,0,0), rot (0,10,50), FOV 90, perceptual Oklab mixing, 2-octave FBM
+     * (amplitude-renormalized x1.25, user Option A 2026-12-23) + domain warp.
      */
     const val HALO_AGSL: String = """
         uniform shader uBase;
@@ -24,6 +25,7 @@ object AgslShaders {
         uniform float4 uParams;  // x: uStrength (2.4), y: uDensity (0.5), z: phase (0..20), w: uSpeed (0.2)
         uniform float4 uView;    // x: distance (1.96), y: fovRad (1.5708), z: posX (-1.4), w: rotZRad (0.8727)
         uniform float4 uLight;   // x: brightness (1.3 * bassBoost), y: grainAmt, z: envAmt, w: bassLift
+        uniform float uAlpha;    // premultiplied surface alpha (Phase 1: alpha lives in the shader, never on a layer)
 
         float hash31(float3 p) {
             p = fract(p * 0.1031);
@@ -54,24 +56,27 @@ object AgslShaders {
             return mix(nxy0, nxy1, u.z);
         }
 
-        float fbm4(float3 p) {
+        // 2-octave FBM (was 4-octave; user Option A, 2026-12-23): amplitude
+        // renormalized x1.25 = 0.9375/0.75 (4-octave amp sum / 2-octave amp sum), so
+        // the field keeps the same mean and range; bands are softer by choice.
+        float fbm2(float3 p) {
             float val = 0.0;
             float amp = 0.5;
             float3 cur = p;
-            for (int oct = 0; oct < 4; oct++) {
+            for (int oct = 0; oct < 2; oct++) {
                 val += amp * noise3d(cur);
                 cur = cur * 2.02 + float3(17.1, 31.7, 11.3);
                 amp *= 0.5;
             }
-            return val;
+            return val * 1.25;
         }
 
         float haloHeight(float2 planeP, float tVal, float densityVal, float strengthVal) {
             float3 coord = float3(planeP * densityVal, tVal);
-            float wx = fbm4(coord + float3(0.0, 0.0, tVal * 0.25));
-            float wy = fbm4(coord + float3(5.2, 1.3, -tVal * 0.20));
+            float wx = fbm2(coord + float3(0.0, 0.0, tVal * 0.25));
+            float wy = fbm2(coord + float3(5.2, 1.3, -tVal * 0.20));
             float3 warped = coord + float3(wx - 0.5, wy - 0.5, 0.0) * 1.35;
-            float h = fbm4(warped);
+            float h = fbm2(warped);
             return h * strengthVal;
         }
 
@@ -116,7 +121,6 @@ object AgslShaders {
         }
 
         half4 main(float2 fragCoord) {
-            half4 baseRef = uBase.eval(float2(0.5));
             float2 safeSize = max(uSize, float2(1.0));
             float2 ndc = (fragCoord / safeSize) * 2.0 - 1.0;
             float aspect = safeSize.x / safeSize.y;
@@ -170,7 +174,8 @@ object AgslShaders {
             float grain = (fract(sin(grainSeed) * 43758.5453) - 0.5) * uLight.y;
             outSrgb = clamp(outSrgb + grain, 0.0, 1.0);
 
-            return half4(outSrgb + float3(baseRef.a * 0.0), 1.0);
+            float surfA = clamp(uAlpha, 0.0, 1.0);
+            return half4(outSrgb * surfA, surfA);
         }
     """
 

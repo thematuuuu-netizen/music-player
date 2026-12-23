@@ -2,6 +2,7 @@ package com.spike.glass.app.glass
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -15,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,6 +82,16 @@ fun LiquidumGlassButton(
     tintOverride: Color? = null,
     enabled: Boolean = true,
     pressLight: Boolean = false,
+    // Phase 7: NP-entry prepared background source (resting coordinates); null = live backdrop.
+    backdropSourceOverride: View? = null,
+    // Phase 8: stable key for the p=0 entry-capture registry + debug offset log. Set only
+    // together with [backdropSourceOverride]; cleared in update when the override goes away.
+    entryLensKey: String? = null,
+    entryProgressProvider: (() -> Float)? = null,
+    // Phase 9-fix: explicit tick source for the deliberate scene-tick snapshot read below.
+    // Library buttons leave this null (backdrop.sceneDrawTick); NP buttons pass
+    // backdrop.npSceneTick so library scroll can never recompose the parked NP tree.
+    sceneTick: MutableIntState? = null,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -130,7 +142,11 @@ fun LiquidumGlassButton(
     }
 
     DisposableEffect(backdrop, runningTicker) {
-        val endMotion = if (runningTicker) backdrop?.beginAnimationMotion() else null
+        val endMotion = if (runningTicker) {
+            backdrop?.beginAnimationMotion(
+                scope = if (backdropSourceOverride != null) LensScope.ENTRY else LensScope.LIBRARY,
+            )
+        } else null
         onDispose { endMotion?.invoke() }
     }
 
@@ -224,7 +240,7 @@ fun LiquidumGlassButton(
         @Suppress("UNUSED_VARIABLE")
         val tickRead = animTick
         @Suppress("UNUSED_VARIABLE")
-        val sceneRead = backdrop?.sceneDrawTick?.intValue ?: 0
+        val sceneRead = (sceneTick ?: backdrop?.sceneDrawTick)?.intValue ?: 0
         val driftXPx = pressPhysics.driftXDp * pxPerDp
         val driftYPx = pressPhysics.driftYDp * pxPerDp
         val sX = pressPhysics.scaleX
@@ -259,18 +275,31 @@ fun LiquidumGlassButton(
             AndroidView(
                 factory = { ctx ->
                     BatterySafeLiquidGlassView(ctx).also { glassView ->
+                        glassView.lensTraceGroup = "button"
                         glassViewRef = glassView
                     }
                 },
                 update = { glassView ->
                     glassViewRef = glassView
+                    val resolvedBackdropSource = backdropSourceOverride ?: backdrop?.backdropView
+                    // Phase 8: arm the entry-capture signal/log only while capturing against
+                    // the prepared source (entry session); steady draws stay silent.
+                    val armedKey = entryLensKey
+                    glassView.lensScopeEntry = backdropSourceOverride != null
+                    if (backdropSourceOverride != null && armedKey != null) {
+                        glassView.entryLensKey = armedKey
+                        glassView.entryProgressProvider = entryProgressProvider
+                    } else {
+                        glassView.entryLensKey = null
+                        glassView.entryProgressProvider = null
+                    }
                     val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = shortSidePx,
                         isDark = isDark,
                         reduceTransparency = reduceTransparency,
                         isForeground = backdrop?.isForeground ?: true,
                         isDynamic = backdrop?.isDynamicActive ?: false,
-                        backdropSource = backdrop?.backdropView,
+                        backdropSource = resolvedBackdropSource,
                     )
                     if (glassView.appliedConfigKey != cfg) {
                         glassView.appliedConfigKey = cfg
@@ -281,7 +310,7 @@ fun LiquidumGlassButton(
                             reduceTransparency = reduceTransparency,
                             isForeground = backdrop?.isForeground ?: true,
                             isDynamic = backdrop?.isDynamicActive ?: false,
-                            backdropSource = backdrop?.backdropView,
+                            backdropSource = resolvedBackdropSource,
                         )
                         glassView.invalidate()
                     }

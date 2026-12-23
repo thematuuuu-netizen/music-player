@@ -1,13 +1,5 @@
 package com.spike.glass.app.ui
-import android.graphics.Bitmap
 import androidx.compose.runtime.key
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.lerp
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -21,13 +13,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.sqrt
 
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -482,132 +469,6 @@ internal fun gradientSectionColor(
     )
 }
 
-internal fun gradientBlurModifier(blurAmount: Float, bounded: Boolean = false): Modifier {
-    val clamped = blurAmount.coerceIn(0f, 1f)
-    if (clamped <= 0.005f) return Modifier
-    val radiusDp = (clamped * 48f).dp
-    return Modifier.blur(
-        radius = radiusDp,
-        edgeTreatment = if (bounded) BlurredEdgeTreatment.Rectangle else BlurredEdgeTreatment.Unbounded,
-    )
-}
-
-internal fun animatedGradientConfig(cfg: GradientSectionConfig, timeSec: Float): GradientSectionConfig {
-    val spd = cfg.speed.coerceIn(0f, 3f)
-    if (spd <= 0.005f || timeSec == 0f) return cfg
-    val t = timeSec * spd
-    return cfg.copy(
-        centerX = (cfg.centerX + sin(t * 0.85f).toFloat() * 0.14f).coerceIn(0f, 1f),
-        centerY = (cfg.centerY + cos(t * 0.67f).toFloat() * 0.12f).coerceIn(0f, 1f),
-        angleDeg = normalizeHue(cfg.angleDeg + t * 28f),
-        spread = (cfg.spread * (1f + sin(t * 0.92f).toFloat() * 0.14f)).coerceIn(0.15f, 1.5f),
-        softness = (cfg.softness + sin(t * 0.73f).toFloat() * 0.08f).coerceIn(0.1f, 1f),
-    )
-}
-
-internal class PixelGradientBuffer {
-    private var bitmap: Bitmap? = null
-    private var pixels: IntArray = IntArray(0)
-
-    fun render(cols: Int, rows: Int, colorAt: (nx: Float, ny: Float) -> Color): ImageBitmap {
-        val safeCols = cols.coerceIn(4, 56)
-        val safeRows = rows.coerceIn(4, 96)
-        val needed = safeCols * safeRows
-        var bmp = bitmap
-        if (bmp == null || bmp.width != safeCols || bmp.height != safeRows) {
-            bmp = Bitmap.createBitmap(safeCols, safeRows, Bitmap.Config.ARGB_8888)
-            bitmap = bmp
-        }
-        if (pixels.size != needed) {
-            pixels = IntArray(needed)
-        }
-        val invCols = 1f / safeCols.toFloat()
-        val invRows = 1f / safeRows.toFloat()
-        var idx = 0
-        for (ry in 0 until safeRows) {
-            val ny = (ry + 0.5f) * invRows
-            for (cx in 0 until safeCols) {
-                val nx = (cx + 0.5f) * invCols
-                pixels[idx++] = colorAt(nx, ny).toArgb()
-            }
-        }
-        bmp.setPixels(pixels, 0, safeCols, 0, 0, safeCols, safeRows)
-        return bmp.asImageBitmap()
-    }
-}
-
-internal fun sampleColorStops(t: Float, stops: Array<Pair<Float, Color>>): Color {
-    if (stops.isEmpty()) return Color.Transparent
-    if (t <= stops.first().first) return stops.first().second
-    if (t >= stops.last().first) return stops.last().second
-    for (i in 0 until stops.lastIndex) {
-        val (p0, c0) = stops[i]
-        val (p1, c1) = stops[i + 1]
-        if (t <= p1) {
-            val span = (p1 - p0).coerceAtLeast(0.0001f)
-            return lerp(c0, c1, ((t - p0) / span).coerceIn(0f, 1f))
-        }
-    }
-    return stops.last().second
-}
-
-internal fun sampleLinearGradientSegment(
-    nx: Float,
-    ny: Float,
-    w: Float,
-    h: Float,
-    startX: Float,
-    startY: Float,
-    endX: Float,
-    endY: Float,
-    stops: Array<Pair<Float, Color>>,
-): Color {
-    val vx = endX - startX
-    val vy = endY - startY
-    val lenSq = (vx * vx + vy * vy).coerceAtLeast(1f)
-    val px = nx * w - startX
-    val py = ny * h - startY
-    val t = ((px * vx + py * vy) / lenSq).coerceIn(0f, 1f)
-    return sampleColorStops(t, stops)
-}
-
-internal fun sampleRadialGradientStops(
-    nx: Float,
-    ny: Float,
-    w: Float,
-    h: Float,
-    centerX: Float,
-    centerY: Float,
-    radius: Float,
-    stops: Array<Pair<Float, Color>>,
-): Color {
-    val px = (nx - centerX) * w
-    val py = (ny - centerY) * h
-    val t = (hypot(px, py) / radius.coerceAtLeast(1f)).coerceIn(0f, 1f)
-    return sampleColorStops(t, stops)
-}
-
-internal fun DrawScope.drawPixelatedGradient(
-    buffer: PixelGradientBuffer,
-    pixelSize: Float,
-    colorAt: (nx: Float, ny: Float) -> Color,
-) {
-    val w = size.width
-    val h = size.height
-    if (w <= 1f || h <= 1f) return
-    val p = pixelSize.coerceIn(0f, 1f)
-    val cellPx = max(2f, (2f + p * 44f) * density)
-    val cols = (w / cellPx).roundToInt().coerceIn(4, 56)
-    val rows = (h / cellPx).roundToInt().coerceIn(4, 96)
-    val image = buffer.render(cols, rows, colorAt)
-    drawImage(
-        image = image,
-        dstOffset = IntOffset.Zero,
-        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-        filterQuality = FilterQuality.None,
-    )
-}
-
 private val GRADIENT_PRESET_HUES = listOf(
     208f, // Sky
     238f, // Indigo
@@ -672,9 +533,6 @@ class GradientTuningController(context: Context) {
 
     val hasAnyEnabled: Boolean
         get() = GradientSectionId.entries.any { sectionsMap[it]?.enabled == true }
-
-    val activeEnabledCount: Int
-        get() = GradientSectionId.entries.count { sectionsMap[it]?.enabled == true }
 
     val openBubbleCount: Int
         get() = GradientSectionId.entries.count { sectionsMap[it]?.bubbleOpen == true }
@@ -1063,61 +921,6 @@ class GradientTuningController(context: Context) {
     }
 }
 
-/**
- * Non-blocking overlay hosting:
- *  - A compact draggable floating `FX` hub pill with multi-page section picker.
- *  - One independent floating bubble or expanded multi-page tuning panel per open gradient section.
- */
-@Composable
-fun GradientTuningBubblesOverlay(
-    controller: GradientTuningController,
-    isDark: Boolean,
-    tokens: AppColorTokens,
-    showHubPill: Boolean = true,
-    modifier: Modifier = Modifier,
-) {
-    val openConfigs = controller.allConfigs()
-        .filter { it.bubbleOpen }
-        .sortedBy { it.zOrder }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        val density = LocalDensity.current
-        val padPx = with(density) { 10.dp.toPx() }
-        val containerW = constraints.maxWidth.toFloat()
-        val containerH = constraints.maxHeight.toFloat()
-
-        openConfigs.forEach { cfg ->
-            GradientFloatingSectionItem(
-                config = cfg,
-                controller = controller,
-                isDark = isDark,
-                tokens = tokens,
-                containerWidthPx = containerW,
-                containerHeightPx = containerH,
-                edgePadPx = padPx,
-                modifier = Modifier.zIndex(cfg.zOrder.toFloat()),
-            )
-        }
-
-        if (showHubPill) {
-            GradientHubLauncher(
-                controller = controller,
-                isDark = isDark,
-                tokens = tokens,
-                containerWidthPx = containerW,
-                containerHeightPx = containerH,
-                edgePadPx = padPx,
-                modifier = Modifier.zIndex(10000f),
-            )
-        }
-    }
-}
-
 @Composable
 private fun GradientPowerButton(
     enabled: Boolean,
@@ -1159,534 +962,6 @@ private fun GradientPowerButton(
                 fontWeight = FontWeight.Bold,
             ),
         )
-    }
-}
-
-@Composable
-private fun GradientHubLauncher(
-    controller: GradientTuningController,
-    isDark: Boolean,
-    tokens: AppColorTokens,
-    containerWidthPx: Float,
-    containerHeightPx: Float,
-    edgePadPx: Float,
-    modifier: Modifier = Modifier,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb).copy(alpha = if (isDark) 0.95f else 0.97f)
-    val cardSubtle = Color(tokens.surfaceArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val accent = Color(tokens.accentArgb)
-    val onAccent = Color(tokens.onAccentArgb)
-    val divider = Color(tokens.dividerArgb)
-
-    var anchorSize by remember { mutableStateOf(IntSize.Zero) }
-    val availW = (containerWidthPx - anchorSize.width - edgePadPx * 2f).coerceAtLeast(0f)
-    val availH = (containerHeightPx - anchorSize.height - edgePadPx * 2f).coerceAtLeast(0f)
-    val offsetX = (edgePadPx + controller.hubXFraction * availW).roundToInt()
-    val offsetY = (edgePadPx + controller.hubYFraction * availH).roundToInt()
-
-    val latestAvailW by rememberUpdatedState(availW)
-    val latestAvailH by rememberUpdatedState(availH)
-
-    val allConfigs = controller.allConfigs()
-    val enabledConfigs = allConfigs.filter { it.enabled }
-    val expandLeft = controller.hubXFraction > 0.45f
-    val expandUp = controller.hubYFraction > 0.62f
-
-    Column(
-        horizontalAlignment = if (expandLeft) Alignment.End else Alignment.Start,
-        modifier = modifier
-            .offset { IntOffset(offsetX, offsetY) }
-            .onSizeChanged { anchorSize = it },
-    ) {
-        if (expandUp && controller.hubMenuOpen) {
-            GradientHubStripCard(
-                controller = controller,
-                isDark = isDark,
-                tokens = tokens,
-                surface = surface,
-                cardSubtle = cardSubtle,
-                textPrimary = textPrimary,
-                textSecondary = textSecondary,
-                accent = accent,
-                onAccent = onAccent,
-                divider = divider,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier
-                .shadow(
-                    elevation = 10.dp,
-                    shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.16f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.46f else 0.22f),
-                )
-                .clip(CircleShape)
-                .background(surface)
-                .border(
-                    width = 1.dp,
-                    color = if (controller.hubMenuOpen || enabledConfigs.isNotEmpty()) accent.copy(alpha = 0.55f) else divider,
-                    shape = CircleShape,
-                )
-                .pointerInput(controller) {
-                    detectDragGestures(
-                        onDragStart = { controller.beginInteraction() },
-                        onDragEnd = {
-                            controller.persistHubPosition()
-                            controller.endInteraction()
-                        },
-                        onDragCancel = {
-                            controller.persistHubPosition()
-                            controller.endInteraction()
-                        },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        val maxW = latestAvailW
-                        val maxH = latestAvailH
-                        val nextX = if (maxW > 1f) {
-                            ((controller.hubXFraction * maxW + dragAmount.x) / maxW).coerceIn(0f, 1f)
-                        } else {
-                            controller.hubXFraction
-                        }
-                        val nextY = if (maxH > 1f) {
-                            ((controller.hubYFraction * maxH + dragAmount.y) / maxH).coerceIn(0f, 1f)
-                        } else {
-                            controller.hubYFraction
-                        }
-                        controller.setHubPosition(nextX, nextY, persist = false)
-                    }
-                }
-                .clickable { controller.toggleHubMenu() }
-                .padding(horizontal = 13.dp, vertical = 9.dp),
-        ) {
-            Canvas(modifier = Modifier.size(12.dp)) {
-                val stroke = 1.7.dp.toPx()
-                drawCircle(
-                    color = textSecondary,
-                    radius = size.minDimension * 0.44f,
-                    style = Stroke(width = stroke),
-                )
-                drawCircle(
-                    color = if (enabledConfigs.isNotEmpty()) accent else textSecondary,
-                    radius = size.minDimension * 0.18f,
-                )
-            }
-            BasicText(
-                text = "FX ${enabledConfigs.size}",
-                maxLines = 1,
-                style = TextStyle(
-                    fontFamily = font,
-                    color = textPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-            )
-        }
-
-        if (!expandUp && controller.hubMenuOpen) {
-            Spacer(modifier = Modifier.height(10.dp))
-            GradientHubStripCard(
-                controller = controller,
-                isDark = isDark,
-                tokens = tokens,
-                surface = surface,
-                cardSubtle = cardSubtle,
-                textPrimary = textPrimary,
-                textSecondary = textSecondary,
-                accent = accent,
-                onAccent = onAccent,
-                divider = divider,
-            )
-        }
-    }
-}
-
-@Composable
-private fun GradientHubStripCard(
-    controller: GradientTuningController,
-    isDark: Boolean,
-    tokens: AppColorTokens,
-    surface: Color,
-    cardSubtle: Color,
-    textPrimary: Color,
-    textSecondary: Color,
-    accent: Color,
-    onAccent: Color,
-    divider: Color,
-) {
-    val font = LocalAppFontFamily.current
-    val categories = GradientCategory.entries
-    val pageIdx = controller.hubPageIndex.coerceIn(0, categories.lastIndex)
-    val currentCategory = categories[pageIdx]
-    val pageConfigs = controller.configsForCategory(currentCategory)
-    val subtle = Color(tokens.surfaceSubtleArgb)
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier
-            .width(288.dp)
-            .shadow(
-                elevation = 14.dp,
-                shape = RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp),
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.46f else 0.18f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.54f else 0.24f),
-            )
-            .clip(RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-            .background(surface)
-            .border(1.dp, divider, RoundedCornerShape(DesignTokens.RADIUS_LG_DP.dp))
-            .padding(14.dp),
-    ) {
-        // Header with page count & Hide button
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            BasicText(
-                text = "Gradients",
-                style = TextStyle(
-                    fontFamily = font,
-                    color = textPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                modifier = Modifier.weight(1f),
-            )
-            BasicText(
-                text = "${pageIdx + 1}/${categories.size}",
-                style = TextStyle(
-                    fontFamily = font,
-                    color = textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-            )
-            MiniBubbleActionChip(
-                label = "Hide",
-                container = cardSubtle,
-                contentColor = textSecondary,
-                onClick = { controller.closeHubMenu() },
-            )
-        }
-
-        // Multi-page category switcher
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            categories.forEachIndexed { idx, cat ->
-                val selected = idx == pageIdx
-                MiniBubbleActionChip(
-                    label = cat.label,
-                    container = if (selected) accent else cardSubtle,
-                    contentColor = if (selected) onAccent else textSecondary,
-                    modifier = Modifier.weight(1f),
-                    onClick = { controller.setHubPage(idx) },
-                )
-            }
-        }
-
-        // Gradient rows for the active page
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            pageConfigs.forEach { cfg ->
-                val swatch = gradientSectionColor(cfg, isDark, 1f, controller.colorRichness).let {
-                    if (cfg.saturation < 0.05f) accent else it
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (cfg.bubbleOpen) accent.copy(alpha = if (isDark) 0.16f else 0.09f)
-                            else cardSubtle,
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (cfg.bubbleOpen) accent.copy(alpha = 0.42f) else Color.Transparent,
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        .clickable { controller.toggleSectionBubble(cfg.id) }
-                        .padding(horizontal = 9.dp, vertical = 8.dp),
-                ) {
-                    GradientPowerButton(
-                        enabled = cfg.enabled,
-                        swatch = swatch,
-                        isDark = isDark,
-                        textSecondary = textSecondary,
-                        subtleBg = subtle,
-                        contentDescription = "Turn ${cfg.id.label} ${if (cfg.enabled) "off" else "on"}",
-                        onClick = { controller.setSectionEnabled(cfg.id, !cfg.enabled) },
-                    )
-                    BasicText(
-                        text = cfg.id.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            fontFamily = font,
-                            color = textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = if (cfg.bubbleOpen) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                    BasicText(
-                        text = if (cfg.bubbleOpen) "Hide" else "Tune",
-                        style = TextStyle(
-                            fontFamily = font,
-                            color = if (cfg.bubbleOpen) accent else textSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                }
-            }
-        }
-
-        // Page navigation & batch controls
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            MiniBubbleActionChip(
-                label = "Show Pg",
-                container = accent,
-                contentColor = onAccent,
-                modifier = Modifier.weight(1f),
-                onClick = { controller.openPageBubblesCollapsed(currentCategory) },
-            )
-            MiniBubbleActionChip(
-                label = "Hide All",
-                container = cardSubtle,
-                contentColor = textPrimary,
-                modifier = Modifier.weight(1f),
-                onClick = { controller.closeAllBubbles() },
-            )
-            MiniBubbleActionChip(
-                label = "Reset Pg",
-                container = cardSubtle,
-                contentColor = textSecondary,
-                modifier = Modifier.weight(1f),
-                onClick = { controller.resetPageSections(currentCategory) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun GradientFloatingSectionItem(
-    config: GradientSectionConfig,
-    controller: GradientTuningController,
-    isDark: Boolean,
-    tokens: AppColorTokens,
-    containerWidthPx: Float,
-    containerHeightPx: Float,
-    edgePadPx: Float,
-    modifier: Modifier = Modifier,
-) {
-    var itemSize by remember { mutableStateOf(IntSize.Zero) }
-    val availW = (containerWidthPx - itemSize.width - edgePadPx * 2f).coerceAtLeast(0f)
-    val availH = (containerHeightPx - itemSize.height - edgePadPx * 2f).coerceAtLeast(0f)
-    val offsetX = (edgePadPx + config.bubbleXFraction * availW).roundToInt()
-    val offsetY = (edgePadPx + config.bubbleYFraction * availH).roundToInt()
-
-    val latestConfig by rememberUpdatedState(config)
-    val latestAvailW by rememberUpdatedState(availW)
-    val latestAvailH by rememberUpdatedState(availH)
-
-    val onDragStart = {
-        controller.bringToFront(config.id)
-        controller.beginInteraction()
-    }
-    val onDragEndOrCancel = {
-        controller.persistSection(config.id)
-        controller.endInteraction()
-    }
-    val onDragDelta: (Offset) -> Unit = { dragAmount ->
-        val maxW = latestAvailW
-        val maxH = latestAvailH
-        val cur = latestConfig
-        val nextX = if (maxW > 1f) {
-            ((cur.bubbleXFraction * maxW + dragAmount.x) / maxW).coerceIn(0f, 1f)
-        } else {
-            cur.bubbleXFraction
-        }
-        val nextY = if (maxH > 1f) {
-            ((cur.bubbleYFraction * maxH + dragAmount.y) / maxH).coerceIn(0f, 1f)
-        } else {
-            cur.bubbleYFraction
-        }
-        controller.setBubblePosition(config.id, nextX, nextY, persist = false)
-    }
-
-    val boxModifier = modifier
-        .offset { IntOffset(offsetX, offsetY) }
-        .onSizeChanged { itemSize = it }
-
-    if (!config.expanded) {
-        GradientCollapsedBubble(
-            config = config,
-            isDark = isDark,
-            tokens = tokens,
-            onDragStart = onDragStart,
-            onDragDelta = onDragDelta,
-            onDragEndOrCancel = onDragEndOrCancel,
-            onExpand = { controller.setSectionExpanded(config.id, true) },
-            onToggleEnabled = {
-                controller.bringToFront(config.id)
-                controller.setSectionEnabled(config.id, !config.enabled)
-            },
-            onHide = { controller.closeSectionBubble(config.id) },
-            modifier = boxModifier,
-        )
-    } else {
-        val density = LocalDensity.current
-        val maxPanelWidthDp = with(density) { (containerWidthPx - edgePadPx * 2f).coerceAtLeast(220f).toDp() }
-        val maxPanelHeightDp = with(density) { (containerHeightPx - edgePadPx * 2f).coerceAtLeast(240f).toDp() }
-        GradientExpandedPanel(
-            config = config,
-            controller = controller,
-            isDark = isDark,
-            tokens = tokens,
-            maxWidthDp = minOf(316.dp, maxPanelWidthDp),
-            maxHeightDp = minOf(540.dp, maxPanelHeightDp),
-            onDragStart = onDragStart,
-            onDragDelta = onDragDelta,
-            onDragEndOrCancel = onDragEndOrCancel,
-            onMinimize = { controller.setSectionExpanded(config.id, false) },
-            onHide = { controller.closeSectionBubble(config.id) },
-            modifier = boxModifier,
-        )
-    }
-}
-
-@Composable
-private fun GradientCollapsedBubble(
-    config: GradientSectionConfig,
-    isDark: Boolean,
-    tokens: AppColorTokens,
-    onDragStart: () -> Unit,
-    onDragDelta: (Offset) -> Unit,
-    onDragEndOrCancel: () -> Unit,
-    onExpand: () -> Unit,
-    onToggleEnabled: () -> Unit,
-    onHide: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val font = LocalAppFontFamily.current
-    val surface = Color(tokens.surfaceElevatedArgb).copy(alpha = if (isDark) 0.94f else 0.97f)
-    val subtle = Color(tokens.surfaceSubtleArgb)
-    val textPrimary = Color(tokens.textPrimaryArgb)
-    val textSecondary = Color(tokens.textSecondaryArgb)
-    val divider = Color(tokens.dividerArgb)
-    val accent = Color(tokens.accentArgb)
-    val swatch = gradientSectionColor(
-        config, isDark, 1f,
-        LocalGradientTuningController.current?.colorRichness ?: 1f,
-    ).let {
-        if (config.saturation < 0.05f) accent else it
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        modifier = modifier
-            .shadow(
-                elevation = 10.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.16f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.22f),
-            )
-            .clip(CircleShape)
-            .background(surface)
-            .border(
-                width = if (config.enabled) 1.5.dp else 1.dp,
-                color = if (config.enabled) swatch.copy(alpha = 0.72f) else divider,
-                shape = CircleShape,
-            )
-            .pointerInput(config.id) {
-                detectDragGestures(
-                    onDragStart = { onDragStart() },
-                    onDragEnd = onDragEndOrCancel,
-                    onDragCancel = onDragEndOrCancel,
-                ) { change, dragAmount ->
-                    change.consume()
-                    onDragDelta(dragAmount)
-                }
-            }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-    ) {
-        GradientPowerButton(
-            enabled = config.enabled,
-            swatch = swatch,
-            isDark = isDark,
-            textSecondary = textSecondary,
-            subtleBg = subtle,
-            contentDescription = "Turn ${config.id.label} ${if (config.enabled) "off" else "on"}",
-            onClick = onToggleEnabled,
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onExpand)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-        ) {
-            BasicText(
-                text = config.id.shortLabel,
-                maxLines = 1,
-                style = TextStyle(
-                    fontFamily = font,
-                    color = if (config.enabled) textPrimary else textSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-            )
-            BasicText(
-                text = "${(config.intensity * 100f).roundToInt()}%",
-                maxLines = 1,
-                style = TextStyle(
-                    fontFamily = font,
-                    color = if (config.enabled) swatch else textSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
-        }
-
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .height(24.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(subtle)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = "Hide ${config.id.label} bubble"
-                }
-                .clickable(onClick = onHide)
-                .padding(horizontal = 7.dp),
-        ) {
-            BasicText(
-                text = "Hide",
-                maxLines = 1,
-                style = TextStyle(
-                    fontFamily = font,
-                    color = textSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-            )
-        }
     }
 }
 
@@ -2632,7 +1907,11 @@ fun TopRightPersistentChrome(
         !reduceMotion &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-    if (!visible && (animAlpha <= 0.002f || hideSearchForMerge)) return
+    // While the merge surface owns the button's spot, stay COMPOSED at alpha 0 instead of
+    // returning/unmounting: unmounting destroys the QWEA0 AndroidView, and the remount at
+    // morph-end (factory + first capture) is exactly the closing blink. The hand-off back
+    // is then a pure alpha swap on an already-mounted, already-configured view.
+    if (!visible && animAlpha <= 0.002f && !hideSearchForMerge) return
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.MIN_TOUCH_SPACING_DP.dp),
@@ -2720,10 +1999,16 @@ fun SearchOverlayPanel(
     val useLiquidMerge = !reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val isListScrolling = listState.isScrollInProgress
     val isTransitioning = (visible && openProgress < 0.998f) || (!visible && openProgress > 0.002f)
-    val isMergeActive = useLiquidMerge && (visible || openProgress > 0.015f)
+    // Stay merge-active until the progress reaches (virtually) zero so the closing morph
+    // lands EXACTLY on the search button rect before the hand-off swap; swapping at 0.015
+    // left a visible position/backdrop pop at the end of every close.
+    val isMergeActive = useLiquidMerge && (visible || openProgress > 0.0005f)
 
     var unifiedGlassView by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     var quickSongsBackdropView by remember { mutableStateOf<FrameLayout?>(null) }
+
+    // Last applied morph-shape key for the unified glass view (Layer 3 update gate below).
+    var lastSearchGlassShapeKey by remember { mutableIntStateOf(0) }
 
     // Done button immediate micro-interaction state (button-level press light + swell/stretch/drag)
     val donePressPhysics = remember { GlassPressPhysics(76.0, DesignTokens.MIN_TOUCH_TARGET_DP.toDouble()) }.apply {
@@ -2779,16 +2064,22 @@ fun SearchOverlayPanel(
         }
     }
 
-    DisposableEffect(isMergeActive) {
+    // Publish the morph state SYNCHRONOUSLY during composition (guarded, writes once per
+    // change) instead of from a DisposableEffect: effects run after the frame commits, so
+    // the persistent button hid one presented frame BEFORE the morph surface appeared
+    // (opening blink) and reappeared one frame AFTER it vanished (closing blink). The
+    // button (glassOverlayView) and this panel (backdropContentView) are sibling windows;
+    // a same-frame snapshot write is the only hand-off both sides can present together.
+    if (SearchMorphAnchor.morphActive != isMergeActive) {
         SearchMorphAnchor.morphActive = isMergeActive
-        if (!isMergeActive) {
-            SearchMorphAnchor.capsuleReady = false
-        }
+    }
+    if (!isMergeActive && SearchMorphAnchor.capsuleReady) {
+        SearchMorphAnchor.capsuleReady = false
+    }
+    DisposableEffect(Unit) {
         onDispose {
-            if (isMergeActive) {
-                SearchMorphAnchor.morphActive = false
-                SearchMorphAnchor.capsuleReady = false
-            }
+            SearchMorphAnchor.morphActive = false
+            SearchMorphAnchor.capsuleReady = false
         }
     }
     DisposableEffect(backdrop, isTransitioning, isListScrolling, anyPressTicker) {
@@ -2912,9 +2203,12 @@ fun SearchOverlayPanel(
     val hasSplitMorph = searchBtnLocal != null && doneLocal != null
     val hasRestRects = capLocal != null && doneLocal != null
 
-    DisposableEffect(isMergeActive, hasSearchMorph, hasSplitMorph) {
-        SearchMorphAnchor.capsuleReady = isMergeActive && hasSearchMorph && hasSplitMorph
-        onDispose {}
+    // Same synchronous publish as morphActive above: capsuleReady must flip in the SAME
+    // frame the morph rects become available, or the button and the morph surface are
+    // both visible (double glass) / both hidden (blink) for one presented frame.
+    val capsuleReadyNow = isMergeActive && hasSearchMorph && hasSplitMorph
+    if (SearchMorphAnchor.capsuleReady != capsuleReadyNow) {
+        SearchMorphAnchor.capsuleReady = capsuleReadyNow
     }
 
     // Updated State references for the live sibling ComposeView hosting Quick Songs + bg scrim.
@@ -2947,9 +2241,15 @@ fun SearchOverlayPanel(
     val latestOnToggleFavorite by rememberUpdatedState(onToggleFavorite)
     val latestOnOpenSongMore by rememberUpdatedState(onOpenSongMore)
 
-    // Keep one stable backdrop source throughout the overlay transition so QWEA0 never
-    // rebinds/flashes mid-morph when scrimAlpha crosses 0.99f.
-    val effectiveGlassBackdrop = quickSongsBackdropView ?: backdropSource
+    // ONE stable backdrop source for the whole morph: the Quick Songs backing view ONLY.
+    // The old `quickSongsBackdropView ?: backdropSource` applied a null/fallback source on
+    // the first frame(s) (the fallback param is never passed by the sole caller) and then
+    // REBOUND the QWEA0 view to the Quick Songs view mid-morph — grabbing a NEW backdrop
+    // and flashing. Layer 3 now applies nothing while this is still null, so the first
+    // source the glass view ever sees is the final one for the entire morph. The
+    // `backdropSource` parameter is kept for signature compatibility and is deliberately
+    // no longer used as a morph-time fallback.
+    val effectiveGlassBackdrop = quickSongsBackdropView
     val isForeground = backdrop?.isForeground ?: true
     val isDynamicGlass = isMergeActive || isListScrolling || anyPressTicker || (backdrop?.isDynamicActive ?: false)
 
@@ -3191,6 +2491,31 @@ fun SearchOverlayPanel(
             factory = { ctx ->
                 BatterySafeLiquidGlassView(ctx).also { view ->
                     markGlassViewPassThrough(view)
+                    // Never apply a null/fallback backdrop: the first source this view
+                    // sees must be the final Quick Songs backing view (see above).
+                    if (effectiveGlassBackdrop != null) {
+                        applyUnifiedSearchGlass(
+                            view = view,
+                            shortSidePx = glassShortSidePx,
+                            isDark = isDark,
+                            reduceTransparency = effectiveReduceTransparency,
+                            isForeground = isForeground,
+                            isDynamic = isDynamicGlass,
+                            backdropSource = effectiveGlassBackdrop,
+                        )
+                    }
+                    unifiedGlassView = view
+                }
+            },
+            update = { view ->
+                unifiedGlassView = view
+                val glassBackdropSource = effectiveGlassBackdrop
+                if (glassBackdropSource == null) {
+                    // Quick Songs backing view not created yet: stay invisible and
+                    // UNCONFIGURED so the first applied backdropSource is the final
+                    // one — no mid-morph rebind, no new-backdrop grab, no flash.
+                    view.alpha = 0f
+                } else {
                     applyUnifiedSearchGlass(
                         view = view,
                         shortSidePx = glassShortSidePx,
@@ -3198,144 +2523,151 @@ fun SearchOverlayPanel(
                         reduceTransparency = effectiveReduceTransparency,
                         isForeground = isForeground,
                         isDynamic = isDynamicGlass,
-                        backdropSource = effectiveGlassBackdrop,
+                        backdropSource = glassBackdropSource,
                     )
-                    unifiedGlassView = view
-                }
-            },
-            update = { view ->
-                unifiedGlassView = view
-                applyUnifiedSearchGlass(
-                    view = view,
-                    shortSidePx = glassShortSidePx,
-                    isDark = isDark,
-                    reduceTransparency = effectiveReduceTransparency,
-                    isForeground = isForeground,
-                    isDynamic = isDynamicGlass,
-                    backdropSource = effectiveGlassBackdrop,
-                )
 
-                val glassAlpha = if (useLiquidMerge && hasSearchMorph) {
-                    if (SearchMorphAnchor.morphActive) 1f else 0f
-                } else {
-                    scrimAlpha
-                }
-                view.alpha = glassAlpha
+                    // Alpha is driven by the morph lifecycle itself (isMergeActive captured
+                    // from this composition), not by a cross-view anchor flag: the surface
+                    // is fully opaque from the first shaped frame until the progress lands
+                    // on exactly zero, then the already-mounted search button swaps in.
+                    val glassAlpha = if (useLiquidMerge && hasSearchMorph && isMergeActive) 1f else scrimAlpha
+                    view.alpha = glassAlpha
 
-                // Slight vertical plumpness mid-morph (elastic liquid droplet feel)
-                val midPlumpPx = morphMidPulse * 1.6f * densityPx
+                    // Slight vertical plumpness mid-morph (elastic liquid droplet feel)
+                    val midPlumpPx = morphMidPulse * 1.6f * densityPx
 
-                // Primary shape: Search button circle -> Search capsule (+ live press swell/drift)
-                when {
-                    useLiquidMerge && hasSearchMorph -> {
-                        val b = searchBtnLocal!!
-                        val c = capLocal!!
-                        // Left edge reaches smoothly outward while right edge lingers briefly near
-                        // the Done body so both shapes split from / merge into one molten circle.
-                        val leftP = morphLerp(openProgress, morphSmoothstep(0f, 0.78f, tClamped), 0.38f)
-                        val rightP = morphSmoothstep(0.14f, 0.90f, tClamped)
-                        val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
+                    // Primary shape: Search button circle -> Search capsule (+ live press swell/drift)
+                    when {
+                        useLiquidMerge && hasSearchMorph -> {
+                            val b = searchBtnLocal!!
+                            val c = capLocal!!
+                            // Left edge reaches smoothly outward while right edge lingers briefly near
+                            // the Done body so both shapes split from / merge into one molten circle.
+                            val leftP = morphLerp(openProgress, morphSmoothstep(0f, 0.78f, tClamped), 0.38f)
+                            val rightP = morphSmoothstep(0.14f, 0.90f, tClamped)
+                            val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
 
-                        var rawLeft = morphLerp(b.left, c.left, leftP)
-                        var rawRight = morphLerp(b.right, c.right, rightP)
-                        var rawTop = morphLerp(b.top, c.top, vertP) - midPlumpPx
-                        var rawBottom = morphLerp(b.bottom, c.bottom, vertP) + midPlumpPx
+                            var rawLeft = morphLerp(b.left, c.left, leftP)
+                            var rawRight = morphLerp(b.right, c.right, rightP)
+                            var rawTop = morphLerp(b.top, c.top, vertP) - midPlumpPx
+                            var rawBottom = morphLerp(b.bottom, c.bottom, vertP) + midPlumpPx
 
-                        // Apply Search capsule press/drag deformation smoothly around its center
-                        val cx = (rawLeft + rawRight) * 0.5f + capDriftXPx
-                        val cy = (rawTop + rawBottom) * 0.5f + capDriftYPx
-                        val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * capSX
-                        val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * capSY
-                        rawLeft = cx - hw
-                        rawRight = cx + hw
-                        rawTop = cy - hh
-                        rawBottom = cy + hh
+                            // Apply Search capsule press/drag deformation smoothly around its center
+                            val cx = (rawLeft + rawRight) * 0.5f + capDriftXPx
+                            val cy = (rawTop + rawBottom) * 0.5f + capDriftYPx
+                            val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * capSX
+                            val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * capSY
+                            rawLeft = cx - hw
+                            rawRight = cx + hw
+                            rawTop = cy - hh
+                            rawBottom = cy + hh
 
-                        val left = rawLeft.coerceAtMost(rawRight - 2f)
-                        val right = rawRight.coerceAtLeast(left + 2f)
-                        val top = rawTop.coerceAtMost(rawBottom - 2f)
-                        val bottom = rawBottom.coerceAtLeast(top + 2f)
-                        val corner = minOf(right - left, bottom - top) / 2f
-                        view.setPrimaryShape(RectF(left, top, right, bottom), corner)
-                    }
-                    capLocal != null -> {
-                        val cx = (capLocal.left + capLocal.right) * 0.5f + capDriftXPx
-                        val cy = (capLocal.top + capLocal.bottom) * 0.5f + capDriftYPx
-                        val hw = (capLocal.width * 0.5f).coerceAtLeast(1f) * capSX
-                        val hh = (capLocal.height * 0.5f).coerceAtLeast(1f) * capSY
-                        val corner = minOf(hw, hh)
-                        view.setPrimaryShape(
-                            RectF(cx - hw, cy - hh, cx + hw, cy + hh),
-                            corner,
-                        )
-                    }
-                    else -> {
-                        view.setPrimaryShape(RectF(0f, 0f, 1f, 1f), 1f)
-                    }
-                }
-
-                // Secondary shape: splits from Search circle -> Done glass capsule (+ live press swell/drift)
-                when {
-                    useLiquidMerge && hasSplitMorph -> {
-                        val m = searchBtnLocal!!
-                        val d = doneLocal!!
-                        val doneLeftP = morphSmoothstep(0.16f, 0.92f, tClamped)
-                        val doneRightP = morphSmoothstep(0f, 0.85f, tClamped)
-                        val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
-
-                        var rawLeft = morphLerp(m.left, d.left, doneLeftP)
-                        var rawRight = morphLerp(m.right, d.right, doneRightP)
-                        var rawTop = morphLerp(m.top, d.top, vertP) - midPlumpPx * 0.8f
-                        var rawBottom = morphLerp(m.bottom, d.bottom, vertP) + midPlumpPx * 0.8f
-
-                        // Apply Done button immediate press/drag deformation around its center
-                        val cx = (rawLeft + rawRight) * 0.5f + doneDriftXPx
-                        val cy = (rawTop + rawBottom) * 0.5f + doneDriftYPx
-                        val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * doneSX
-                        val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * doneSY
-                        rawLeft = cx - hw
-                        rawRight = cx + hw
-                        rawTop = cy - hh
-                        rawBottom = cy + hh
-
-                        val left = rawLeft.coerceAtMost(rawRight - 2f)
-                        val right = rawRight.coerceAtLeast(left + 2f)
-                        val top = rawTop.coerceAtMost(rawBottom - 2f)
-                        val bottom = rawBottom.coerceAtLeast(top + 2f)
-                        val corner = minOf(right - left, bottom - top) / 2f
-
-                        // Strong viscous metaball bridge peaking mid-morph, zero at both rest ends
-                        val bridgePeak = sin((tClamped / 0.88f).coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f)
-                        val smoothingPx = if (hasSearchMorph && tClamped > 0.004f && tClamped < 0.90f) {
-                            (bridgePeak * (0.65f + 0.35f * bridgePeak) * 36f * densityPx).coerceIn(0f, 180f)
-                        } else {
-                            0f
+                            val left = rawLeft.coerceAtMost(rawRight - 2f)
+                            val right = rawRight.coerceAtLeast(left + 2f)
+                            val top = rawTop.coerceAtMost(rawBottom - 2f)
+                            val bottom = rawBottom.coerceAtLeast(top + 2f)
+                            val corner = minOf(right - left, bottom - top) / 2f
+                            view.setPrimaryShape(RectF(left, top, right, bottom), corner)
                         }
-                        view.setSecondaryShape(
-                            rect = RectF(left, top, right, bottom),
-                            cornerRadiusPx = corner,
-                            smoothing = smoothingPx,
-                        )
+                        capLocal != null -> {
+                            val cx = (capLocal.left + capLocal.right) * 0.5f + capDriftXPx
+                            val cy = (capLocal.top + capLocal.bottom) * 0.5f + capDriftYPx
+                            val hw = (capLocal.width * 0.5f).coerceAtLeast(1f) * capSX
+                            val hh = (capLocal.height * 0.5f).coerceAtLeast(1f) * capSY
+                            val corner = minOf(hw, hh)
+                            view.setPrimaryShape(
+                                RectF(cx - hw, cy - hh, cx + hw, cy + hh),
+                                corner,
+                            )
+                        }
+                        else -> {
+                            view.setPrimaryShape(RectF(0f, 0f, 1f, 1f), 1f)
+                        }
                     }
-                    doneLocal != null -> {
-                        val cx = (doneLocal.left + doneLocal.right) * 0.5f + doneDriftXPx
-                        val cy = (doneLocal.top + doneLocal.bottom) * 0.5f + doneDriftYPx
-                        val hw = (doneLocal.width * 0.5f).coerceAtLeast(1f) * doneSX
-                        val hh = (doneLocal.height * 0.5f).coerceAtLeast(1f) * doneSY
-                        val corner = minOf(hw, hh)
-                        view.setSecondaryShape(
-                            rect = RectF(cx - hw, cy - hh, cx + hw, cy + hh),
-                            cornerRadiusPx = corner,
-                            smoothing = 0f,
-                        )
-                    }
-                    else -> {
-                        view.setSecondaryShape(null, 999f, 0f)
-                    }
-                }
 
-                if (hasRestRects || hasSearchMorph) {
-                    view.invalidate()
+                    // Secondary shape: splits from Search circle -> Done glass capsule (+ live press swell/drift)
+                    when {
+                        useLiquidMerge && hasSplitMorph -> {
+                            val m = searchBtnLocal!!
+                            val d = doneLocal!!
+                            val doneLeftP = morphSmoothstep(0.16f, 0.92f, tClamped)
+                            val doneRightP = morphSmoothstep(0f, 0.85f, tClamped)
+                            val vertP = morphLerp(openProgress, morphSmoothstep(0f, 0.85f, tClamped), 0.4f)
+
+                            var rawLeft = morphLerp(m.left, d.left, doneLeftP)
+                            var rawRight = morphLerp(m.right, d.right, doneRightP)
+                            var rawTop = morphLerp(m.top, d.top, vertP) - midPlumpPx * 0.8f
+                            var rawBottom = morphLerp(m.bottom, d.bottom, vertP) + midPlumpPx * 0.8f
+
+                            // Apply Done button immediate press/drag deformation around its center
+                            val cx = (rawLeft + rawRight) * 0.5f + doneDriftXPx
+                            val cy = (rawTop + rawBottom) * 0.5f + doneDriftYPx
+                            val hw = ((rawRight - rawLeft) * 0.5f).coerceAtLeast(1f) * doneSX
+                            val hh = ((rawBottom - rawTop) * 0.5f).coerceAtLeast(1f) * doneSY
+                            rawLeft = cx - hw
+                            rawRight = cx + hw
+                            rawTop = cy - hh
+                            rawBottom = cy + hh
+
+                            val left = rawLeft.coerceAtMost(rawRight - 2f)
+                            val right = rawRight.coerceAtLeast(left + 2f)
+                            val top = rawTop.coerceAtMost(rawBottom - 2f)
+                            val bottom = rawBottom.coerceAtLeast(top + 2f)
+                            val corner = minOf(right - left, bottom - top) / 2f
+
+                            // Strong viscous metaball bridge peaking mid-morph, zero at both rest ends
+                            val bridgePeak = sin((tClamped / 0.88f).coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f)
+                            val smoothingPx = if (hasSearchMorph && tClamped > 0.004f && tClamped < 0.90f) {
+                                (bridgePeak * (0.65f + 0.35f * bridgePeak) * 36f * densityPx).coerceIn(0f, 180f)
+                            } else {
+                                0f
+                            }
+                            view.setSecondaryShape(
+                                rect = RectF(left, top, right, bottom),
+                                cornerRadiusPx = corner,
+                                smoothing = smoothingPx,
+                            )
+                        }
+                        doneLocal != null -> {
+                            val cx = (doneLocal.left + doneLocal.right) * 0.5f + doneDriftXPx
+                            val cy = (doneLocal.top + doneLocal.bottom) * 0.5f + doneDriftYPx
+                            val hw = (doneLocal.width * 0.5f).coerceAtLeast(1f) * doneSX
+                            val hh = (doneLocal.height * 0.5f).coerceAtLeast(1f) * doneSY
+                            val corner = minOf(hw, hh)
+                            view.setSecondaryShape(
+                                rect = RectF(cx - hw, cy - hh, cx + hw, cy + hh),
+                                cornerRadiusPx = corner,
+                                smoothing = 0f,
+                            )
+                        }
+                        else -> {
+                            view.setSecondaryShape(null, 999f, 0f)
+                        }
+                    }
+
+                    // Invalidate only when the applied shape/alpha actually changed (or
+                    // the Quick Songs list is scrolling beneath the glass). The old
+                    // unconditional invalidate ran on EVERY recomposition of this panel —
+                    // per keystroke and per press-tick frame at rest — forcing a full
+                    // QWEA0 backdrop capture each time for zero visual change.
+                    var shapeKey = glassAlpha.toBits()
+                    shapeKey = shapeKey * 31 + openProgress.toBits()
+                    shapeKey = shapeKey * 31 + capSX.toBits()
+                    shapeKey = shapeKey * 31 + capSY.toBits()
+                    shapeKey = shapeKey * 31 + capDriftXPx.toBits()
+                    shapeKey = shapeKey * 31 + capDriftYPx.toBits()
+                    shapeKey = shapeKey * 31 + doneSX.toBits()
+                    shapeKey = shapeKey * 31 + doneSY.toBits()
+                    shapeKey = shapeKey * 31 + doneDriftXPx.toBits()
+                    shapeKey = shapeKey * 31 + doneDriftYPx.toBits()
+                    shapeKey = shapeKey * 31 + morphMidPulse.toBits()
+                    shapeKey = shapeKey * 31 + (if (hasSearchMorph) 1 else 0)
+                    shapeKey = shapeKey * 31 + (if (hasSplitMorph) 1 else 0)
+                    shapeKey = shapeKey * 31 + (if (hasRestRects) 1 else 0)
+                    if (shapeKey != lastSearchGlassShapeKey || isListScrolling) {
+                        lastSearchGlassShapeKey = shapeKey
+                        view.invalidate()
+                    }
                 }
             },
             onRelease = { view ->

@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.tracing.trace
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -54,16 +55,17 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -106,16 +108,19 @@ import com.spike.glass.app.data.LyricsCatalog
 import com.spike.glass.app.data.Song
 import com.spike.glass.app.glass.AnimatedHaloSurface
 import com.spike.glass.app.glass.BatterySafeLiquidGlassView
+import com.spike.glass.app.glass.LensScope
 import com.spike.glass.app.glass.CAPSULE_HALO_IN_SPRING
 import com.spike.glass.app.glass.CAPSULE_HALO_OUT_SPRING
 import com.spike.glass.app.glass.CapsulePressHaloRenderer
-import com.spike.glass.app.glass.HaloFrameStepper
 import com.spike.glass.app.glass.LiquidumGlassButton
 import com.spike.glass.app.glass.LiquidumPressIconButton
 import com.spike.glass.app.glass.LocalGlassBackdrop
 import com.spike.glass.app.glass.LocalGlassThemeEnv
 import com.spike.glass.app.glass.Qwea0GlassConfigs
 import com.spike.glass.app.glass.strictIconInk
+import com.spike.glass.app.perf.AmbientClock
+import com.spike.glass.app.perf.ambientTickNanos
+import com.spike.glass.app.perf.rememberAmbientConsumer
 import com.spike.glass.app.icons.AppIcons
 import com.spike.glass.app.player.AudioPlaybackController
 import com.spike.glass.design.player.PaletteColorMath
@@ -126,6 +131,7 @@ import com.spike.glass.design.physics.GlassPressPhysics
 import com.spike.glass.design.physics.PlaybackUiState
 import com.spike.glass.design.tokens.AppColorTokens
 import com.spike.glass.design.tokens.ArtworkScrimTokens
+import com.spike.glass.design.tokens.CoverlessGradient
 import com.spike.glass.design.tokens.DesignTokens
 import com.spike.glass.design.tokens.LyricsAnimStyle
 import com.spike.glass.design.tokens.RepeatMode
@@ -137,6 +143,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -157,8 +165,6 @@ private const val NP_CAPSULE_ANGLE_DEG_PER_SEC = 28f
 private const val NP_CAPSULE_HARMONY_EASE_MS = 550
 private const val NP_CAPSULE_DEFAULT_HUE = 194f
 private const val NP_CAPSULE_DEFAULT_SAT = 0.71f
-private val NP_CAPSULE_HALO_PALETTE = Triple(0xFFff5005L, 0xFFd0bce1L, 0xFFdbba95L)
-
 /** `§4`: eases one gradient palette colour toward dark monochrome as the pause factor rises. */
 private fun Color.pauseAdjusted(factor: Float): Color =
     if (factor <= 0f) {
@@ -179,6 +185,7 @@ private fun computePauseMistAlpha(pauseFactor: Float, dimmedBgTopColor: Color, t
 
 /** Soft diffuse white vapour under text only (no box/scrim/outline); skipped while playing. */
 private fun Modifier.pauseMistUnderText(mistAlpha: Float): Modifier = this.drawBehind {
+    trace("np.pauseMist") {
     val a = mistAlpha.coerceIn(0f, 1f)
     if (a <= 0.004f) return@drawBehind
     val w = size.width
@@ -208,6 +215,7 @@ private fun Modifier.pauseMistUnderText(mistAlpha: Float): Modifier = this.drawB
     drawVapourPuff(cx = w * 0.50f, cy = h * 0.62f, rx = w * 0.68f, ry = h * 0.92f, peakAlpha = a * 0.44f)
     drawVapourPuff(cx = w * 0.30f, cy = h * 0.56f, rx = w * 0.46f, ry = h * 0.72f, peakAlpha = a * 0.24f)
     drawVapourPuff(cx = w * 0.70f, cy = h * 0.56f, rx = w * 0.46f, ry = h * 0.72f, peakAlpha = a * 0.24f)
+    }
 }
 
 private fun pauseMistTextShadow(mistAlpha: Float): Shadow? {
@@ -235,17 +243,6 @@ private fun mapSpreadAnchored(
         val t = ((s - defaultSpread) / (1.50f - defaultSpread).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
         defaultOut + (maxOut - defaultOut) * t
     }
-}
-
-private fun scaledHaloBassLift(rawBassLift: Float, cfg: GradientSectionConfig?): Float {
-    if (cfg == null) return rawBassLift
-    // Keep pre-Phase-2 NP_COVERLESS_BG spread anchor (0.65f) so Bass Lift ratio stays unchanged.
-    val baseSpread = if (cfg.id == GradientSectionId.NP_COVERLESS_BG) {
-        0.65f
-    } else {
-        cfg.id.defaultSpread.coerceAtLeast(0.15f)
-    }
-    return (rawBassLift * (cfg.spread / baseSpread)).coerceAtLeast(0f)
 }
 
 /** Applies realtime RenderEffect blur when `blurAmount > 0`; returns `this` unchanged when off. */
@@ -295,6 +292,11 @@ private fun cellDither(col: Int, row: Int): Float {
 }
 
 private class PixelBitmapCache {
+    // Key of the last pixel field committed into [bitmap]. One Canvas draw pass is not
+    // the only pass per frame (QWEA0 glass captures and screenshot replays re-execute
+    // it with identical inputs), so identical inputs must not recompute up to
+    // 128x192 samples + setPixels on every pass.
+    var lastPixelKey: Long = Long.MIN_VALUE
     var cols: Int = 0
     var rows: Int = 0
     var pixels: IntArray = IntArray(0)
@@ -320,121 +322,153 @@ private class PixelBitmapCache {
     }
 }
 
-/**
- * Smoothly integrates [basePhase] deltas scaled by live [speed] so adjusting speed in Chrome
- * immediately speeds up, slows down, or freezes (`speed == 0f`) the Halo with no phase jump.
- */
-@Composable
-private fun rememberSpeedAdjustedPhase(
-    basePhase: Float,
-    speed: Float,
-    active: Boolean,
-    reduceMotion: Boolean,
-): Float {
-    val safeSpeed = speed.coerceAtLeast(0f)
-    var accumulatedPhase by remember { mutableFloatStateOf(basePhase) }
-    val currentBasePhase by rememberUpdatedState(basePhase)
-    val currentSpeed by rememberUpdatedState(safeSpeed)
-
-    LaunchedEffect(active, reduceMotion) {
-        var lastBase = currentBasePhase
-        if (!active || reduceMotion) return@LaunchedEffect
-        while (true) {
-            withFrameNanos {
-                val now = currentBasePhase
-                val delta = now - lastBase
-                lastBase = now
-                if (delta in 0f..10f && delta > 0f && currentSpeed > 0f) {
-                    accumulatedPhase += delta * currentSpeed
-                }
-            }
+private fun gradientPixelKey(
+    w: Float,
+    h: Float,
+    cols: Int,
+    rows: Int,
+    p0: Float,
+    p1: Float,
+    p2: Float,
+    p3: Float,
+    p4: Float,
+    stops: Array<Pair<Float, Color>>?,
+): Long {
+    var k = w.toBits().toLong()
+    k = k * 31 + h.toBits()
+    k = k * 31 + cols
+    k = k * 31 + rows
+    k = k * 31 + p0.toBits()
+    k = k * 31 + p1.toBits()
+    k = k * 31 + p2.toBits()
+    k = k * 31 + p3.toBits()
+    k = k * 31 + p4.toBits()
+    k = k * 31 + (stops?.size ?: 0)
+    if (stops != null) {
+        for ((pos, color) in stops) {
+            k = k * 31 + pos.toBits()
+            k = k * 31 + color.value.toLong()
         }
     }
-    return accumulatedPhase
+    return k
 }
 
 /**
- * Continuous phase driver for analytic gradients (`NP_COVER_BG`, scrims, capsule).
- * Exits immediately when `speed <= 0.004f`, paused, offscreen, or `reduceMotion` is on.
+ * Brush cache for the non-pixel gradient paths: `Brush.linearGradient/radialGradient`
+ * built a fresh brush (and shader) on every draw pass of every capture. The cached
+ * brush is reused only on an exact field-for-field match of stops + geometry.
  */
-@Composable
-private fun rememberSpeedPhase(
-    speed: Float,
-    active: Boolean,
-    reduceMotion: Boolean,
-    onFrameTick: (() -> Unit)? = null,
-): Float {
-    val safeSpeed = speed.coerceAtLeast(0f)
-    var phase by remember { mutableFloatStateOf(0f) }
-    val currentSpeed by rememberUpdatedState(safeSpeed)
-    val currentOnFrameTick by rememberUpdatedState(onFrameTick)
+private class GradientBrushCache {
+    private var lastStops: Array<Pair<Float, Color>>? = null
+    private var lastP0 = 0f
+    private var lastP1 = 0f
+    private var lastP2 = 0f
+    private var lastP3 = 0f
+    private var brush: Brush? = null
 
-    LaunchedEffect(active, reduceMotion, safeSpeed > 0.004f) {
-        if (!active || reduceMotion || safeSpeed <= 0.004f) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            withFrameNanos { ns ->
-                val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                lastNs = ns
-                if (dt > 0f) {
-                    phase = (phase + dt * currentSpeed * 0.9f) % (2.0 * PI).toFloat()
-                    currentOnFrameTick?.invoke()
-                }
-            }
+    private fun matches(
+        stops: Array<Pair<Float, Color>>,
+        p0: Float, p1: Float, p2: Float, p3: Float,
+    ): Boolean {
+        val cachedStops = lastStops ?: return false
+        if (brush == null) return false
+        if (lastP0 != p0 || lastP1 != p1 || lastP2 != p2 || lastP3 != p3) return false
+        if (cachedStops.size != stops.size) return false
+        for (i in stops.indices) {
+            if (cachedStops[i] != stops[i]) return false
         }
+        return true
     }
-    return phase
+
+    private fun store(
+        stops: Array<Pair<Float, Color>>,
+        p0: Float, p1: Float, p2: Float, p3: Float,
+        fresh: Brush,
+    ): Brush {
+        lastStops = stops.copyOf()
+        lastP0 = p0
+        lastP1 = p1
+        lastP2 = p2
+        lastP3 = p3
+        brush = fresh
+        return fresh
+    }
+
+    fun linear(
+        stops: Array<Pair<Float, Color>>,
+        startX: Float, startY: Float, endX: Float, endY: Float,
+    ): Brush {
+        if (matches(stops, startX, startY, endX, endY)) return brush!!
+        return store(
+            stops, startX, startY, endX, endY,
+            Brush.linearGradient(
+                colorStops = stops,
+                start = Offset(startX, startY),
+                end = Offset(endX, endY),
+            ),
+        )
+    }
+
+    fun radial(
+        stops: Array<Pair<Float, Color>>,
+        centerX: Float, centerY: Float, radius: Float,
+    ): Brush {
+        if (matches(stops, centerX, centerY, radius, 0f)) return brush!!
+        return store(
+            stops, centerX, centerY, radius, 0f,
+            Brush.radialGradient(
+                colorStops = stops,
+                center = Offset(centerX, centerY),
+                radius = radius,
+            ),
+        )
+    }
 }
 
 /**
- * Ping-pong angle driver for `NP_INNER_CAPSULE` (0..360..0 with no wrap snap).
- * Runs while active and foreground regardless of play/pause; stops when `reduceMotion` is on,
- * offscreen, backgrounded, or `speed <= 0.004f`. Returns a draw-phase getter so reading the angle
- * inside `Canvas` does not recompose `NowPlayingGlassOverlay` per frame.
+ * Phase 4: same wall-clock phase formula as the angle provider but WITHOUT the trace section.
+ * The capsule draw reads the tick twice per frame (traced angle provider + this mid-stop);
+ * reusing the identical tick value untraced keeps exactly one `ambient.src.capsule` section
+ * per tick (was ~2x tick rate: 718 updates / 4 s at a ~90/s tick, 2026-12-21 19:23 trace).
+ * Call ONLY from the capsule draw-phase stops provider, same draw as the traced angle read.
  */
-@Composable
-private fun rememberPingPongAngleState(
-    initialAngleDeg: Float,
-    speed: Float,
-    active: Boolean,
-    reduceMotion: Boolean,
-): () -> Float {
-    val clampedInitial = initialAngleDeg.coerceIn(0f, 360f)
-    val angleState = remember { mutableFloatStateOf(clampedInitial) }
-    val dirState = remember { mutableFloatStateOf(1f) }
-    val safeSpeed = if (speed.isFinite()) speed.coerceAtLeast(0f) else 0f
-    val currentSpeed by rememberUpdatedState(safeSpeed)
+private fun ambientGradientPhaseRadAt(effectiveTickNs: Long, speed: Float): Float {
+    val tSec = effectiveTickNs / 1_000_000_000.0
+    return ((tSec * speed * 0.9) % (2.0 * PI)).toFloat()
+}
 
-    LaunchedEffect(clampedInitial) {
-        angleState.floatValue = clampedInitial
-        dirState.floatValue = 1f
-    }
+/**
+ * Phase 5 pure ping-pong angle for `NP_INNER_CAPSULE`: 0..360..0 with no wrap snap, as a
+ * function of an EFFECTIVE tick time (real tick minus accumulated entry-freeze duration).
+ * The caller supplies the tick read: traced via `ambientTickNanos` in steady state, or the
+ * stored frozen effective tick during the sheet transition (no clock read, no subscription).
+ */
+private fun pingPongAngleDegAt(effectiveTickNs: Long, initialAngleDeg: Float, speed: Float): Float {
+    val tSec = effectiveTickNs / 1_000_000_000.0
+    val unfolded = (initialAngleDeg.toDouble() + tSec * speed * NP_CAPSULE_ANGLE_DEG_PER_SEC) % 720.0
+    return (if (unfolded <= 360.0) unfolded else 720.0 - unfolded).toFloat()
+}
 
-    LaunchedEffect(active, reduceMotion, safeSpeed > 0.004f) {
-        if (!active || reduceMotion || safeSpeed <= 0.004f) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            withFrameNanos { ns ->
-                val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                lastNs = ns
-                val step = dt * currentSpeed * NP_CAPSULE_ANGLE_DEG_PER_SEC
-                if (step > 0f && step.isFinite()) {
-                    val span = 360f
-                    val cycle = 2f * span
-                    val unfolded = if (dirState.floatValue >= 0f) angleState.floatValue else cycle - angleState.floatValue
-                    val pos = (unfolded + step) % cycle
-                    if (pos <= span) {
-                        angleState.floatValue = pos
-                        dirState.floatValue = 1f
-                    } else {
-                        angleState.floatValue = cycle - pos
-                        dirState.floatValue = -1f
-                    }
-                }
-            }
-        }
-    }
-    return remember(angleState) { { angleState.floatValue } }
+/**
+ * Phase 9 capsule gradient phase state (Helium rule kept): the phase time is ACCUMULATIVE
+ * (phase += speed*dt per ambient tick, dt from tick-to-tick deltas) — never an absolute
+ * clock read — so entry freeze, settle resume, and song changes cannot jump. Frozen while
+ * the sheet translates; resumes rest+150 ms after settle with a 600 ms smoothstep speed
+ * ramp; re-arms (delay only) on seek-drag/capsule-press; resets to 0 at exit completion.
+ * [accumulatedPhaseNs] is snapshot state read only in draw-phase providers.
+ */
+private class CapsuleFreezeState {
+    var transitioning: Boolean = false
+    var accumulatedPhaseNs: Long by mutableLongStateOf(0L)
+    var resumeAtTickNs: Long = 0L
+}
+
+private const val CAPSULE_RESUME_DELAY_NS = 150_000_000L
+private const val CAPSULE_RESUME_RAMP_NS = 600_000_000L
+
+private fun smoothstep01(x: Double): Double {
+    val t = x.coerceIn(0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 }
 
 /**
@@ -481,6 +515,7 @@ private fun VerticalGradientSurface(
 ) {
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
+    val brushCache = remember { GradientBrushCache() }
     val clampedPixel = pixelAmount.coerceIn(0f, 1f)
 
     Box(modifier = modifier.gradientBlur(blurAmount, maxBlurDp)) {
@@ -510,17 +545,21 @@ private fun VerticalGradientSurface(
                 val vy = endY - startY
                 val invLenSq = 1f / (vx * vx + vy * vy).coerceAtLeast(1f)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
-                for (r in 0 until pixelCache.rows) {
-                    val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
-                    val rowOffset = r * pixelCache.cols
-                    for (c in 0 until pixelCache.cols) {
-                        val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
-                        val baseT = ((px - startX) * vx + (py - startY) * vy) * invLenSq
-                        val t = (baseT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
-                        pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, startX, startY, endX, endY, clampedPixel, colorStops)
+                if (pixelKey != pixelCache.lastPixelKey) trace("np.gradient.pixel.vertical") {
+                    for (r in 0 until pixelCache.rows) {
+                        val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
+                        val rowOffset = r * pixelCache.cols
+                        for (c in 0 until pixelCache.cols) {
+                            val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
+                            val baseT = ((px - startX) * vx + (py - startY) * vy) * invLenSq
+                            val t = (baseT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                            pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                        }
                     }
+                    pixelCache.commit()
+                    pixelCache.lastPixelKey = pixelKey
                 }
-                pixelCache.commit()
                 drawImage(
                     image = image,
                     dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
@@ -528,11 +567,7 @@ private fun VerticalGradientSurface(
                 )
             } else {
                 drawRect(
-                    brush = Brush.linearGradient(
-                        colorStops = colorStops,
-                        start = androidx.compose.ui.geometry.Offset(startX, startY),
-                        end = androidx.compose.ui.geometry.Offset(endX, endY),
-                    ),
+                    brush = brushCache.linear(colorStops, startX, startY, endX, endY),
                 )
             }
         }
@@ -542,6 +577,7 @@ private fun VerticalGradientSurface(
 @Composable
 private fun LinearGradientSurface(
     colorStops: Array<Pair<Float, Color>>,
+    colorStopsProvider: (() -> Array<Pair<Float, Color>>)? = null,
     angleDeg: Float,
     spread: Float,
     blurAmount: Float,
@@ -557,6 +593,7 @@ private fun LinearGradientSurface(
 ) {
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
+    val brushCache = remember { GradientBrushCache() }
     val clampedPixel = pixelAmount.coerceIn(0f, 1f)
 
     Box(modifier = modifier.gradientBlur(blurAmount, maxBlurDp)) {
@@ -571,6 +608,8 @@ private fun LinearGradientSurface(
             val halfSpan = (sqrt(w * w + h * h) * 0.5f * spread.coerceIn(0.15f, 1.5f)).coerceAtLeast(1f)
             val cx = w * (0.5f + (centerX - defaultCenterX))
             val cy = h * (0.5f + (centerY - defaultCenterY))
+            // Phase 3: stops provider runs HERE, in draw — the shared tick is read only in draw.
+            val drawStops = colorStopsProvider?.invoke() ?: colorStops
             if (clampedPixel > 0.004f) {
                 val cellPx = (pixelCellSizeDp(clampedPixel, maxCellDp) * density.density).coerceAtLeast(2f)
                 val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
@@ -578,17 +617,21 @@ private fun LinearGradientSurface(
                 val (pixels, image) = pixelCache.ensure(cols, rows)
                 val invSpan = 1f / (2f * halfSpan)
                 val ditherAmt = 0.04f + 0.09f * clampedPixel
-                for (r in 0 until pixelCache.rows) {
-                    val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h - cy
-                    val rowOffset = r * pixelCache.cols
-                    for (c in 0 until pixelCache.cols) {
-                        val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w - cx
-                        val rawT = (px * dx + py * dy + halfSpan) * invSpan
-                        val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
-                        pixels[rowOffset + c] = sampleColorStops(colorStops, t).toArgb()
+                val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, cx, cy, halfSpan, activeAngleDeg, clampedPixel, drawStops)
+                if (pixelKey != pixelCache.lastPixelKey) trace("np.gradient.pixel.linear") {
+                    for (r in 0 until pixelCache.rows) {
+                        val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h - cy
+                        val rowOffset = r * pixelCache.cols
+                        for (c in 0 until pixelCache.cols) {
+                            val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w - cx
+                            val rawT = (px * dx + py * dy + halfSpan) * invSpan
+                            val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                            pixels[rowOffset + c] = sampleColorStops(drawStops, t).toArgb()
+                        }
                     }
+                    pixelCache.commit()
+                    pixelCache.lastPixelKey = pixelKey
                 }
-                pixelCache.commit()
                 drawImage(
                     image = image,
                     dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
@@ -599,11 +642,7 @@ private fun LinearGradientSurface(
                 val start = Offset(center.x - dx * halfSpan, center.y - dy * halfSpan)
                 val end = Offset(center.x + dx * halfSpan, center.y + dy * halfSpan)
                 drawRect(
-                    brush = Brush.linearGradient(
-                        colorStops = colorStops,
-                        start = start,
-                        end = end,
-                    ),
+                    brush = brushCache.linear(drawStops, start.x, start.y, end.x, end.y),
                 )
             }
         }
@@ -629,20 +668,24 @@ private fun HaloPixelMosaicOverlay(
         val cols = ceil(w / cellPx).toInt().coerceIn(1, 128)
         val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
         val (pixels, image) = pixelCache.ensure(cols, rows)
-        for (r in 0 until pixelCache.rows) {
-            val rowOffset = r * pixelCache.cols
-            for (c in 0 until pixelCache.cols) {
-                val d = cellDither(c, r)
-                val shadeAlpha = (if (d >= 0f) d * 0.34f else (-d) * 0.40f) * clampedPixel
-                val shadeColor = if (d >= 0f) {
-                    Color.White.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
-                } else {
-                    Color.Black.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
+        val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, clampedPixel, 0f, 0f, 0f, 0f, null)
+        if (pixelKey != pixelCache.lastPixelKey) trace("np.halo.pixelMosaic") {
+            for (r in 0 until pixelCache.rows) {
+                val rowOffset = r * pixelCache.cols
+                for (c in 0 until pixelCache.cols) {
+                    val d = cellDither(c, r)
+                    val shadeAlpha = (if (d >= 0f) d * 0.34f else (-d) * 0.40f) * clampedPixel
+                    val shadeColor = if (d >= 0f) {
+                        Color.White.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
+                    } else {
+                        Color.Black.copy(alpha = shadeAlpha.coerceIn(0f, 1f))
+                    }
+                    pixels[rowOffset + c] = shadeColor.toArgb()
                 }
-                pixels[rowOffset + c] = shadeColor.toArgb()
             }
+            pixelCache.commit()
+            pixelCache.lastPixelKey = pixelKey
         }
-        pixelCache.commit()
         drawImage(
             image = image,
             dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
@@ -676,6 +719,7 @@ private fun HaloTintOverlay(
     if (cfg.saturation <= 0.004f || cfg.intensity <= 0.004f) return
     val density = LocalDensity.current
     val pixelCache = remember { PixelBitmapCache() }
+    val brushCache = remember { GradientBrushCache() }
     val clampedPixel = cfg.pixelSize.coerceIn(0f, 1f)
 
     Canvas(modifier = modifier) {
@@ -705,19 +749,23 @@ private fun HaloTintOverlay(
             val rows = ceil(h / cellPx).toInt().coerceIn(1, 192)
             val (pixels, image) = pixelCache.ensure(cols, rows)
             val ditherAmt = 0.04f + 0.09f * clampedPixel
-            for (r in 0 until pixelCache.rows) {
-                val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
-                val dy = py - cy
-                val rowOffset = r * pixelCache.cols
-                for (c in 0 until pixelCache.cols) {
-                    val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
-                    val dx = px - cx
-                    val rawT = sqrt(dx * dx + dy * dy) / radius
-                    val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
-                    pixels[rowOffset + c] = sampleColorStops(stops, t).toArgb()
+            val pixelKey = gradientPixelKey(w, h, pixelCache.cols, pixelCache.rows, cx, cy, radius, clampedPixel, 0f, stops)
+            if (pixelKey != pixelCache.lastPixelKey) trace("np.halo.tintPixel") {
+                for (r in 0 until pixelCache.rows) {
+                    val py = ((r + 0.5f) / pixelCache.rows.toFloat()) * h
+                    val dy = py - cy
+                    val rowOffset = r * pixelCache.cols
+                    for (c in 0 until pixelCache.cols) {
+                        val px = ((c + 0.5f) / pixelCache.cols.toFloat()) * w
+                        val dx = px - cx
+                        val rawT = sqrt(dx * dx + dy * dy) / radius
+                        val t = (rawT + cellDither(c, r) * ditherAmt).coerceIn(0f, 1f)
+                        pixels[rowOffset + c] = sampleColorStops(stops, t).toArgb()
+                    }
                 }
+                pixelCache.commit()
+                pixelCache.lastPixelKey = pixelKey
             }
-            pixelCache.commit()
             drawImage(
                 image = image,
                 dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
@@ -725,11 +773,7 @@ private fun HaloTintOverlay(
             )
         } else {
             drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = stops,
-                    center = Offset(cx, cy),
-                    radius = radius,
-                ),
+                brush = brushCache.radial(stops, cx, cy, radius),
             )
         }
     }
@@ -755,6 +799,7 @@ enum class NowPlayingSheet {
  * OFF = gradient actually skipped/not drawn, ON = drawn with live parameter overrides including
  * realtime `blurAmount`, `pixelAmount`, and `speed` (off = removed).
  */
+
 @Composable
 fun NowPlayingBackdropLayer(
     song: Song,
@@ -764,7 +809,10 @@ fun NowPlayingBackdropLayer(
     settings: AppSettingsState,
     reduceMotion: Boolean,
     tokens: AppColorTokens,
-    transitionProgress: Float,
+    transitionProgressProvider: () -> Float,
+    ambientClock: AmbientClock,
+    leafFrozen: Boolean = false,
+    onLeafStatus: ((songId: Int, ready: Boolean) -> Unit)? = null,
 ) {
     val backdrop = LocalGlassBackdrop.current
     val themeEnv = LocalGlassThemeEnv.current
@@ -806,7 +854,6 @@ fun NowPlayingBackdropLayer(
     val coverBgStrength = coverBgCfg?.intensity ?: 1.0f
     val coverBgBlur = coverBgCfg?.blurAmount ?: 0f
     val coverBgPixel = coverBgCfg?.pixelSize ?: 0f
-    val coverBgSpeed = coverBgCfg?.speed ?: 0f
 
     val topScrimEnabled = showHaloBackdrop && (topScrimCfg?.enabled ?: true)
     val topScrimAlpha = topScrimCfg?.intensity ?: (
@@ -818,7 +865,6 @@ fun NowPlayingBackdropLayer(
     )
     val topScrimBlur = topScrimCfg?.blurAmount ?: 0f
     val topScrimPixel = topScrimCfg?.pixelSize ?: 0f
-    val topScrimSpeed = topScrimCfg?.speed ?: 0f
 
     val bottomScrimEnabled = showHaloBackdrop && (bottomScrimCfg?.enabled ?: true)
     val bottomScrimAlpha = bottomScrimCfg?.intensity ?: (
@@ -830,57 +876,65 @@ fun NowPlayingBackdropLayer(
     )
     val bottomScrimBlur = bottomScrimCfg?.blurAmount ?: 0f
     val bottomScrimPixel = bottomScrimCfg?.pixelSize ?: 0f
-    val bottomScrimSpeed = bottomScrimCfg?.speed ?: 0f
 
     val activeHaloBlur = activeHaloCfg?.blurAmount ?: 0f
     val activeHaloPixel = activeHaloCfg?.pixelSize ?: 0f
-    val activeHaloSpeed = activeHaloCfg?.speed ?: 1f
 
 
-    val activeMotionWindow = isPlaying && !reduceMotion && isForeground && transitionProgress > 0.05f
-    val coverBgSpeedActive = isCoverReady && coverBgEnabled && coverBgStrength > 0.004f && coverBgSpeed > 0.004f
-    val topScrimSpeedActive = topScrimEnabled && topScrimAlpha > 0.004f && topScrimSpeed > 0.004f
-    val bottomScrimSpeedActive = bottomScrimEnabled && bottomScrimAlpha > 0.004f && bottomScrimSpeed > 0.004f
-    val animateHalo = bgHaloVisible && activeMotionWindow
-    val animateStaticBackdrop = (coverBgSpeedActive || topScrimSpeedActive || bottomScrimSpeedActive) && activeMotionWindow
-    val animateBackdrop = animateHalo || animateStaticBackdrop
+    // Phase 4/5: coverBg/top/bottomScrim `speed` settings are intentionally inert for the
+    // NP background surfaces (static by design; config defaults unchanged).
 
-    DisposableEffect(backdrop, animateBackdrop) {
-        val endMotion = if (animateBackdrop) backdrop?.beginAnimationMotion() else null
-        onDispose { endMotion?.invoke() }
+    // Phase 4: background gradients (cover-bg, scrims, coverless halo) are STATIC by design —
+    // the rotating gradient exists only on the big NP capsule. They draw once per song/state
+    // change and never subscribe to the ambient tick (no tick consumers, no draw-phase tick
+    // reads). The NP halo stepper is gone: haloPhase now advances only from the library
+    // mini-player stepper, which is inactive while NP is open, so the speed-adjusted halo
+    // phase below freezes at its accumulated value with zero snapshot writes.
+    //
+    // Backdrop invalidation likewise no longer rides the tick. Through the kept 33.3 ms gate
+    // it fires only on real backdrop changes: throughout the sheet entry/exit transition
+    // (forced captures, including while paused) and when the cover bitmap arrives. Steady
+    // state emits zero backdrop.invalidateAll.
+    // Phase 9: the entry-capture collector is DELETED — the sheet is co-moving, so NP
+    // lenses sample this background correctly at any p (sample = L in sheet coords) and
+    // recapture is frozen during translation. The settled edge survives only to time the
+    // cover-arrival texture swap: if the cover lands mid-entry (cold decode), lenses keep
+    // the fallback capture until settle, then recapture ENTRY scope once (clean capture).
+    val currentTransitionProgress by rememberUpdatedState(transitionProgressProvider)
+    var backdropSettled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { currentTransitionProgress() }.collect { p ->
+            backdropSettled = p >= 0.999f
+        }
+    }
+    LaunchedEffect(song.id, isCoverReady, backdropSettled) {
+        if (isCoverReady && backdropSettled) {
+            backdrop?.invalidateEntryLenses("coverArrivalSettled")
+        }
     }
 
-    val invalidateTick: (() -> Unit) = remember(backdrop) { { backdrop?.invalidateAllGlassViews() } }
-    HaloFrameStepper(
-        active = bgHaloVisible && isForeground && transitionProgress > 0.05f,
-        player = player,
-        reduceMotion = reduceMotion,
-        onTicked = invalidateTick,
-    )
-    val coverBgSpeedPhase = rememberSpeedPhase(
-        speed = coverBgSpeed,
-        active = coverBgSpeedActive && activeMotionWindow,
-        reduceMotion = reduceMotion,
-        onFrameTick = if (!animateHalo && coverBgSpeedActive) invalidateTick else null,
-    )
-    val topScrimSpeedPhase = rememberSpeedPhase(
-        speed = topScrimSpeed,
-        active = topScrimSpeedActive && activeMotionWindow,
-        reduceMotion = reduceMotion,
-        onFrameTick = if (!animateHalo && !coverBgSpeedActive && topScrimSpeedActive) invalidateTick else null,
-    )
-    val bottomScrimSpeedPhase = rememberSpeedPhase(
-        speed = bottomScrimSpeed,
-        active = bottomScrimSpeedActive && activeMotionWindow,
-        reduceMotion = reduceMotion,
-        onFrameTick = if (!animateHalo && !coverBgSpeedActive && !topScrimSpeedActive && bottomScrimSpeedActive) invalidateTick else null,
-    )
-    val bgHaloPhase = rememberSpeedAdjustedPhase(
-        basePhase = player.haloPhase,
-        speed = activeHaloSpeed,
-        active = bgHaloVisible && activeMotionWindow,
-        reduceMotion = reduceMotion,
-    )
+    // Phase 9(b): parked-leaf freeze + preload readiness report. While frozen, lyrics-sync
+    // reads a position captured when parking began (no playback-driven recomposition
+    // parked); readiness = final content for THIS song (cover decoded / coverless / lyrics).
+    var frozenPosMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(leafFrozen, song.id) {
+        if (leafFrozen) frozenPosMs = player.positionMs
+    }
+    // Terminally-missing art resolves the leaf immediately as coverless (never waits
+    // out the prep budget); reading coverMissingVersion subscribes to the flip.
+    @Suppress("UNUSED_VARIABLE") val coverMissingVer = CoverLoader.coverMissingVersion.intValue
+    val leafReadyNow = showLyrics || !coverSrc.hasArt ||
+        CoverLoader.isKnownMissing(coverSrc) || isCoverReady
+    LaunchedEffect(song.id, leafReadyNow) {
+        onLeafStatus?.invoke(song.id, leafReadyNow)
+    }
+
+    // Coverless halo phase is PINNED to the fixed spec (user rule 2026-12-23): the Phase 5
+    // `remember(song.id) { player.haloPhase }` freeze captured whatever the library clock
+    // had reached at each song's entry, so every coverless song showed a slightly
+    // different gradient — the regression being removed. Pre-Phase-5 the phase was one
+    // continuous clock across songs; now it is one constant (0) for every session.
+    val bgHaloPhase = CoverlessGradient.FIXED_PHASE
 
     val bgBase = Color(tokens.backgroundArgb)
     val strictInk = strictIconInk(isDark)
@@ -888,13 +942,15 @@ fun NowPlayingBackdropLayer(
     val subtextInk = strictInk.copy(alpha = 0.72f)
     val accent = Color(tokens.accentArgb)
 
+    // Phase 2: entry animates with clip (expanding rounded shape) + translationY only.
+    // The previous layer-alpha fade made every LiquidGlassLens backdrop-capture pass
+    // allocate a full-screen saveLayer (26/frame during entry); at steady state the
+    // layer is omitted entirely.
+    // Phase 9: no graphicsLayer here — the NpSheet parent FrameLayout carries the sheet
+    // translation (synchronous per animation frame) and the rounded-corner outline clip.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                translationY = (1f - transitionProgress) * size.height
-                alpha = transitionProgress.coerceIn(0f, 1f)
-            }
             .background(bgBase),
     ) {
         if (isCoverReady) {
@@ -971,15 +1027,11 @@ fun NowPlayingBackdropLayer(
                 } else {
                     0.50f
                 }
-                val midStop = if (coverBgSpeed > 0.004f) {
-                    (baseMidStop + sin(coverBgSpeedPhase) * 0.12f).coerceIn(0.06f, 0.94f)
-                } else {
-                    baseMidStop
-                }
+                // Phase 4: static background — drawn once per song/state change, never per tick.
                 VerticalGradientSurface(
                     colorStops = arrayOf(
                         0f to topColor,
-                        midStop to midColor,
+                        baseMidStop to midColor,
                         1f to bottomColor,
                     ),
                     blurAmount = coverBgBlur,
@@ -988,13 +1040,17 @@ fun NowPlayingBackdropLayer(
                 )
             }
         } else if (bgHaloVisible) {
-            val baseHaloBrightness = 1.3f
-            val haloSpreadRatio = ((activeHaloCfg?.spread ?: 0.40f) / 0.40f).coerceIn(0f, 3.75f)
-            val rawBassBrightnessDelta = (player.bassBrightnessMultiplier - baseHaloBrightness).coerceAtLeast(0f)
-            val gatedBassBrightness = (baseHaloBrightness + rawBassBrightnessDelta * haloSpreadRatio)
-                .coerceIn(0f, baseHaloBrightness * 1.35f)
-            val haloBrightness = (gatedBassBrightness * (activeHaloCfg?.intensity ?: 1f)).coerceAtLeast(0f)
-            val haloBassLift = (player.bassEnergyNormalized * haloSpreadRatio).coerceIn(0f, 3.75f)
+            val baseHaloBrightness = CoverlessGradient.NP_BRIGHTNESS_BASE
+            // Phase 9-fix Build 1: the NP coverless halo is STATIC for the whole session
+            // (parked, entering, open, exiting) — brightness pinned at base*intensity and
+            // bassLift 0, with NO player bass read at all. The bass values are stale under
+            // NP (HaloFrameStepper only steps the mini coverless surface), so switching
+            // frozen->stale at settle (leafFrozen flip) caused a one-frame uniform blink
+            // ~0.5s after entry (trace 2026-12-22, d82f024). No timers/ramps/movement in
+            // this build; slow movement is Build 2, deliberately separate. The mini-player
+            // halo keeps its live bass behaviour untouched.
+            val haloBrightness = baseHaloBrightness * (activeHaloCfg?.intensity ?: 1f)
+            val haloBassLift = 0f
             val haloAlpha = (activeHaloCfg?.intensity ?: 1f).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
@@ -1008,9 +1064,8 @@ fun NowPlayingBackdropLayer(
                     reduceMotion = reduceMotion,
                     pauseFactor = pauseFactor,
                     maxBufferPx = haloMaxBufferPxForPixel(activeHaloPixel),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(haloAlpha),
+                    alphaScale = haloAlpha,
+                    modifier = Modifier.fillMaxSize(),
                 )
                 if (activeHaloCfg != null) {
                     HaloTintOverlay(
@@ -1057,18 +1112,15 @@ fun NowPlayingBackdropLayer(
             }
             val topSoft = (topScrimCfg?.softness ?: 0.55f).coerceIn(0.10f, 0.95f)
             val baseTopMid = (topEnd * topSoft).coerceIn(0.02f, (topEnd - 0.02f).coerceAtLeast(0.02f))
-            val topMid = if (topScrimSpeed > 0.004f) {
-                (baseTopMid + sin(topScrimSpeedPhase) * (topEnd * 0.22f))
-                    .coerceIn(0.02f, (topEnd - 0.02f).coerceAtLeast(0.02f))
-            } else {
-                baseTopMid
-            }
+            val topScrimTopColor = topScrimColor.copy(alpha = topScrimAlpha.coerceIn(0f, 1f))
+            val topScrimMidColor = topScrimColor.copy(
+                alpha = (topScrimAlpha * (0.25f + 0.35f * topSoft)).coerceIn(0f, 1f),
+            )
+            // Phase 4: static background — drawn once per song/state change, never per tick.
             VerticalGradientSurface(
                 colorStops = arrayOf(
-                    0f to topScrimColor.copy(alpha = topScrimAlpha.coerceIn(0f, 1f)),
-                    topMid to topScrimColor.copy(
-                        alpha = (topScrimAlpha * (0.25f + 0.35f * topSoft)).coerceIn(0f, 1f),
-                    ),
+                    0f to topScrimTopColor,
+                    baseTopMid to topScrimMidColor,
                     topEnd to Color.Transparent,
                 ),
                 blurAmount = topScrimBlur,
@@ -1114,19 +1166,16 @@ fun NowPlayingBackdropLayer(
                 (bottomStart + 0.02f).coerceAtMost(0.98f),
                 0.98f,
             )
-            val bottomMid = if (bottomScrimSpeed > 0.004f) {
-                (baseBottomMid + sin(bottomScrimSpeedPhase) * (bottomHeight * 0.22f))
-                    .coerceIn((bottomStart + 0.02f).coerceAtMost(0.98f), 0.98f)
-            } else {
-                baseBottomMid
-            }
+            val bottomScrimTopColor = bottomScrimColor.copy(alpha = bottomScrimAlpha.coerceIn(0f, 1f))
+            val bottomScrimMidColor = bottomScrimColor.copy(
+                alpha = (bottomScrimAlpha * (0.25f + 0.35f * bottomSoft)).coerceIn(0f, 1f),
+            )
+            // Phase 4: static background — drawn once per song/state change, never per tick.
             VerticalGradientSurface(
                 // Stops in gradient-direction order so default 270 deg (upward) anchors opaque scrim at bottom.
                 colorStops = arrayOf(
-                    0f to bottomScrimColor.copy(alpha = bottomScrimAlpha.coerceIn(0f, 1f)),
-                    (1f - bottomMid) to bottomScrimColor.copy(
-                        alpha = (bottomScrimAlpha * (0.25f + 0.35f * bottomSoft)).coerceIn(0f, 1f),
-                    ),
+                    0f to bottomScrimTopColor,
+                    (1f - baseBottomMid) to bottomScrimMidColor,
                     (1f - bottomStart) to Color.Transparent,
                 ),
                 blurAmount = bottomScrimBlur,
@@ -1152,7 +1201,7 @@ fun NowPlayingBackdropLayer(
             if (showLyrics) {
                 SyncedLyricsStage(
                     song = song,
-                    positionMsProvider = { player.positionMs },
+                    positionMsProvider = { if (leafFrozen) frozenPosMs else player.positionMs },
                     fontScale = settings.lyricsFontScale,
                     animStyle = LyricsAnimStyle.fromId(settings.lyricsAnimStyleId),
                     reduceMotion = reduceMotion,
@@ -1221,9 +1270,11 @@ fun NowPlayingGlassOverlay(
     player: AudioPlaybackController,
     reduceMotion: Boolean,
     tokens: AppColorTokens,
-    transitionProgress: Float,
+    transitionProgressProvider: () -> Float,
     onCollapse: () -> Unit,
     onToggleFavorite: () -> Unit,
+    ambientClock: AmbientClock,
+    frozenLiveLeaves: Boolean = false,
 ) {
     val density = LocalDensity.current
     val font = LocalAppFontFamily.current
@@ -1252,44 +1303,71 @@ fun NowPlayingGlassOverlay(
     val capsuleBlur = capsuleCfg?.blurAmount ?: 0f
     val capsulePixel = capsuleCfg?.pixelSize ?: 0f
     val capsuleSpeed = capsuleCfg?.speed ?: 0f
-    val capsuleSpeedPhase = rememberSpeedPhase(
-        speed = capsuleSpeed,
-        active = capsuleCfg != null &&
-            capsuleCfg.enabled &&
-            capsuleCfg.intensity > 0.004f &&
-            isPlaying &&
-            !reduceMotion &&
-            isForeground &&
-            transitionProgress > 0.001f,
-        reduceMotion = reduceMotion,
+    // Phase 9: settled-edge flag (collected below) gating the tick consumer.
+    var sheetHome by remember { mutableStateOf(false) }
+    // Phase 3: capsule gradient phase + ping-pong angle ride the shared tick, read only in
+    // the draw-phase providers at the LinearGradientSurface below. Consumer requires playing
+    // (paused surface freezes at its last phase; ticks/s = 0 while paused).
+    // Phase 9: consumer only while the sheet is (nearly) home — parked sheets at p~0 must
+    // never tick/draw (0/s acceptance); the phase loop below gates on the same condition.
+    val capsuleAmbientActive = capsuleCfg != null &&
+        capsuleCfg.enabled &&
+        capsuleCfg.intensity > 0.004f &&
+        capsuleSpeed > 0.004f &&
+        isPlaying &&
+        !reduceMotion &&
+        isForeground &&
+        sheetHome
+    rememberAmbientConsumer(
+        ambientClock,
+        "capsule",
+        capsuleAmbientActive,
     )
-    val capsuleAngleProvider = rememberPingPongAngleState(
-        initialAngleDeg = capsuleCfg?.angleDeg ?: 208f,
-        speed = capsuleSpeed,
-        active = capsuleCfg != null &&
-            capsuleCfg.enabled &&
-            capsuleCfg.intensity > 0.004f &&
-            !reduceMotion &&
-            isForeground &&
-            transitionProgress > 0.001f,
-        reduceMotion = reduceMotion,
-    )
+    // (Overlay presence itself is gated on progress > 0.001 in MainActivity composition —
+    // no composition read of the raw progress value here.)
 
+    // Phase 9 entry handling, collected off-composition from the spring value: gradient
+    // freeze edges only (emerge/quarter gates deleted — buttons are stuck to the sheet).
+    val capsuleFreeze = remember { CapsuleFreezeState() }
+    val currentTransition by rememberUpdatedState(transitionProgressProvider)
+    LaunchedEffect(ambientClock, capsuleFreeze) {
+        var wasTransitioning = false
+        snapshotFlow { currentTransition() }.collect { p ->
+            sheetHome = p >= 0.999f
+            val transitioning = p > 0.001f && p < 0.999f
+            if (transitioning && !wasTransitioning) {
+                capsuleFreeze.transitioning = true
+            } else if (!transitioning && wasTransitioning) {
+                capsuleFreeze.transitioning = false
+                // Resume rest+150 ms after settle; speed ramps in the tick loop below.
+                capsuleFreeze.resumeAtTickNs = ambientClock.tickNanos + CAPSULE_RESUME_DELAY_NS
+            }
+            if (p <= 0.001f) {
+                // Exit completed (or parked): reset accumulative phase + ramp (spec: reset exit).
+                capsuleFreeze.accumulatedPhaseNs = 0L
+                capsuleFreeze.resumeAtTickNs = 0L
+            }
+            wasTransitioning = transitioning
+        }
+    }
     val coverSrc = remember(song.id, resolvedCoverIndex, songCoverOverrides) {
         CoverLoader.resolvedCoverSource(song, songCoverOverrides).let { src ->
             if (resolvedCoverIndex != null) src.copy(coverIndex = resolvedCoverIndex) else src
         }
     }
-    val haloCapsuleFamilies = remember {
-        listOf(
-            PaletteColorMath.CapsuleHueFamily(0xFFFF5005L, 0.45f),
-            PaletteColorMath.CapsuleHueFamily(0xFFDBBA95L, 0.30f),
-            PaletteColorMath.CapsuleHueFamily(0xFFD0BCE1L, 0.25f),
-        )
-    }
-    val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, coverSrc.hasArt && !showLyrics)
-    val coverCapsuleFamilies = CoverLoader.rememberCapsulePalette(coverSrc, coverSrc.hasArt && !showLyrics)
-    val isHaloBg = showLyrics || !coverSrc.hasArt
+    // Fixed coverless spec (single source; exact previous literals/weights).
+    val haloCapsuleFamilies = CoverlessGradient.families
+    // Round-2 coverless classification (wires CoverLoader.artworkKey into the real
+    // path): a local file whose URI exists but has no embedded art is COVERLESS once
+    // the terminal miss is known — previously `hasArt` alone treated it as covered,
+    // palette stayed null, and the capsule kept the PREVIOUS song's latched harmony
+    // families (history-dependent colours). Reading coverMissingVersion subscribes
+    // this overlay to the terminal-miss flip.
+    @Suppress("UNUSED_VARIABLE") val coverMissingVer = CoverLoader.coverMissingVersion.intValue
+    val coverPalette = CoverLoader.rememberCoverPalette(coverSrc, CoverLoader.hasUsableArt(coverSrc) && !showLyrics)
+    val coverCapsuleFamilies = CoverLoader.rememberCapsulePalette(coverSrc, CoverLoader.hasUsableArt(coverSrc) && !showLyrics)
+    val isHaloBg = showLyrics ||
+        CoverlessGradient.isCoverless(CoverLoader.artworkKey(coverSrc))
     val capsuleGradController = LocalGradientTuningController.current
     val autoColorDetect = capsuleGradController?.autoColorDetect ?: true
     val colorRichness = (capsuleGradController?.colorRichness ?: 1.0f).coerceIn(0.5f, 1.5f)
@@ -1312,7 +1390,7 @@ fun NowPlayingGlassOverlay(
             .pauseAdjusted(pauseMistFactor),
         textInk = primaryInk,
     )
-    val targetBgDominantArgb = if (isHaloBg) 0xFFDBBA95L else coverBgPrimaryArgb
+    val targetBgDominantArgb = if (isHaloBg) CoverlessGradient.BG_DOMINANT_ARGB else coverBgPrimaryArgb
     var heldCapsuleFamilies by remember { mutableStateOf(targetCapsuleFamilies) }
     var heldBgDominantArgb by remember { mutableStateOf(targetBgDominantArgb) }
     LaunchedEffect(targetCapsuleFamilies, targetBgDominantArgb) {
@@ -1360,27 +1438,23 @@ fun NowPlayingGlassOverlay(
         label = "npCapsuleHarmonyColor",
     )
 
+    // Phase 9(b): parked live-leaf freeze — seek/time/lyrics-sync read a position captured
+    // when parking began (0/s parked draws); ENTERING frame 0 unfreezes to live values.
+    var frozenPositionMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(frozenLiveLeaves) {
+        if (frozenLiveLeaves) frozenPositionMs = player.positionMs
+    }
+    val livePositionMs: () -> Long = { if (frozenLiveLeaves) frozenPositionMs else player.positionMs }
+
     val lyricsLines = LyricsCatalog.rememberLinesFor(song)
     val activeLyricIndex by remember(lyricsLines) {
-        derivedStateOf { LyricsCatalog.activeLineIndex(lyricsLines, player.positionMs) }
+        derivedStateOf { LyricsCatalog.activeLineIndex(lyricsLines, livePositionMs()) }
     }
     val activeLyricLine = if (lyricsLines.isNotEmpty()) {
         lyricsLines.getOrNull(activeLyricIndex.coerceAtLeast(0))?.text
     } else {
         null
     }
-
-    // Liquidum `_BarMotion` emerge spring for the 3 CLEAR glass buttons (top-left Exit, bottom-left Lyrics, bottom-right Music Settings)
-    val clearButtonsScale by animateFloatAsState(
-        targetValue = if (transitionProgress > 0.25f) 1f else 0.2f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.7f, stiffness = 400f),
-        label = "npClearScale",
-    )
-    val clearButtonsAlpha by animateFloatAsState(
-        targetValue = if (transitionProgress > 0.25f) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.91f, stiffness = 182f),
-        label = "npClearAlpha",
-    )
 
     // Liquidum `GlassPressPhysics` on the Now Playing REGULAR capsule
     val capsulePress = remember { GlassPressPhysics(360.0, 210.0) }
@@ -1410,8 +1484,43 @@ fun NowPlayingGlassOverlay(
     }
 
     DisposableEffect(backdrop, capsuleTicker) {
-        val endMotion = if (capsuleTicker) backdrop?.beginAnimationMotion() else null
+        val endMotion = if (capsuleTicker) {
+            backdrop?.beginAnimationMotion(scope = LensScope.ENTRY)
+        } else null
         onDispose { endMotion?.invoke() }
+    }
+
+    // Phase 9 accumulative phase advance (HaloFrameStepper tick pattern): phase += dt*ramp
+    // per ambient tick, ONLY while fully open (p>=0.999 — parked sheets never advance or
+    // redraw), frozen during translation/drag/press (re-arm extends the resume delay).
+    val capsuleGradientActive = capsuleCfg != null &&
+        capsuleCfg.enabled &&
+        capsuleCfg.intensity > 0.004f &&
+        capsuleSpeed > 0.004f &&
+        isPlaying &&
+        isForeground
+    LaunchedEffect(capsuleGradientActive, ambientClock, capsuleFreeze) {
+        if (!capsuleGradientActive) return@LaunchedEffect
+        var lastTickNs = ambientClock.tickNanos
+        while (isActive) {
+            val tickNs = snapshotFlow { ambientClock.tickNanos }.first { it != lastTickNs }
+            val dtNs = (tickNs - lastTickNs).coerceIn(0L, 100_000_000L)
+            lastTickNs = tickNs
+            if (scrubbingProgress != null || capsuleTicker) {
+                capsuleFreeze.resumeAtTickNs = tickNs + CAPSULE_RESUME_DELAY_NS
+            }
+            if (!capsuleFreeze.transitioning &&
+                scrubbingProgress == null &&
+                !capsuleTicker &&
+                currentTransition() >= 0.999f
+            ) {
+                val sinceResume = tickNs - capsuleFreeze.resumeAtTickNs
+                if (sinceResume >= 0L) {
+                    val ramp = smoothstep01(sinceResume / CAPSULE_RESUME_RAMP_NS.toDouble())
+                    capsuleFreeze.accumulatedPhaseNs += (dtNs * ramp).toLong()
+                }
+            }
+        }
     }
 
     LaunchedEffect(capsuleTicker) {
@@ -1430,13 +1539,10 @@ fun NowPlayingGlassOverlay(
         }
     }
 
+    // Phase 9: no graphicsLayer here — the NpSheet parent carries translation + outline clip.
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                translationY = (1f - transitionProgress) * size.height
-                alpha = transitionProgress.coerceIn(0f, 1f)
-            }
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(vertical = 8.dp),
@@ -1448,17 +1554,17 @@ fun NowPlayingGlassOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 4.dp),
         ) {
+            // Phase 9: buttons are stuck to sheet positions — no emerge scale, no
+            // quarter composition gate (composed with the sheet, parked or open).
             Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .graphicsLayer {
-                        scaleX = clearButtonsScale
-                        scaleY = clearButtonsScale
-                        alpha = clearButtonsAlpha.coerceIn(0f, 1f)
-                    },
+                modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 LiquidumGlassButton(
                     pressLight = true,
+                    backdropSourceOverride = backdrop?.entryLensSource,
+                    sceneTick = backdrop?.npSceneTick,
+                    entryLensKey = "np.exit",
+                    entryProgressProvider = transitionProgressProvider,
                     icon = AppIcons.ChevronDown,
                     contentDescription = "Exit Now Playing",
                     buttonWidth = 48.dp,
@@ -1511,8 +1617,13 @@ fun NowPlayingGlassOverlay(
         // 2. Middle-Bottom 88% Width REGULAR QWEA0 Glass Capsule
         @Suppress("UNUSED_VARIABLE")
         val cTick = capsuleTick
+        // Phase 9-fix: NP capsule rides npSceneTick (session-only), never sceneDrawTick —
+        // library scroll must not recompose the parked sheet.
         @Suppress("UNUSED_VARIABLE")
-        val sceneVer = backdrop?.sceneDrawTick?.intValue ?: 0
+        val sceneVer = backdrop?.npSceneTick?.intValue ?: 0
+        // Phase 8: snapshot read so entryLensSource flips (tap arm / NP-close release)
+        // recompose this scope and the capsule update below re-resolves its source.
+        @Suppress("UNUSED_VARIABLE") val entrySrc = backdrop?.entryLensSource
         val pxPerDp = density.density
         val pressSx = 1f + (capsulePress.scaleX - 1f) * NP_CAPSULE_SCALE_RESPONSE
         val pressSy = 1f + (capsulePress.scaleY - 1f) * NP_CAPSULE_SCALE_RESPONSE
@@ -1584,17 +1695,29 @@ fun NowPlayingGlassOverlay(
 
             AndroidView(
                 factory = { ctx ->
-                    BatterySafeLiquidGlassView(ctx).also { npCapsuleGlassRef = it }
+                    BatterySafeLiquidGlassView(ctx).also {
+                        it.lensTraceGroup = "np"
+                        it.lensScopeEntry = true
+                        npCapsuleGlassRef = it
+                        it.entryLensKey = "np.capsule"
+                        it.entryProgressProvider = transitionProgressProvider
+                    }
                 },
                 update = { glassView ->
                     npCapsuleGlassRef = glassView
+                    // Phase 9: source is ALWAYS the co-moving NP leaf (no swap at settle);
+                    // fallback to the live backdrop only while the sheet host is absent.
+                    val npSource = backdrop?.entryLensSource ?: backdrop?.backdropView
+                    glassView.lensScopeEntry = true
+                    glassView.entryLensKey = "np.capsule"
+                    glassView.entryProgressProvider = transitionProgressProvider
                     val cfg = Qwea0GlassConfigs.configKey(
                         shortSidePx = capsuleHeightPx.toFloat().coerceAtLeast(120f),
                         isDark = isDark,
                         reduceTransparency = reduceTransparency,
                         isForeground = backdrop?.isForeground ?: true,
                         isDynamic = backdrop?.isDynamicActive ?: false,
-                        backdropSource = backdrop?.backdropView,
+                        backdropSource = npSource,
                     )
                     if (glassView.appliedConfigKey != cfg) {
                         glassView.appliedConfigKey = cfg
@@ -1605,7 +1728,7 @@ fun NowPlayingGlassOverlay(
                             reduceTransparency = reduceTransparency,
                             isForeground = backdrop?.isForeground ?: true,
                             isDynamic = backdrop?.isDynamicActive ?: false,
-                            backdropSource = backdrop?.backdropView,
+                            backdropSource = npSource,
                         )
                         glassView.cornerRadius = 28f * pxPerDp
                         glassView.invalidate()
@@ -1623,21 +1746,31 @@ fun NowPlayingGlassOverlay(
                 val baseCol = animatedCapsuleBaseColor.copy(alpha = capsuleCfg.intensity.coerceIn(0f, 1f))
                 val sheenBase = lerp(baseCol, Color.White, (0.28f * capsuleCfg.softness).coerceIn(0f, 0.5f))
                 val baseMidStop = (0.26f + capsuleCfg.softness * 0.44f).coerceIn(0.12f, 0.88f)
-                val midStop = if (capsuleSpeed > 0.004f) {
-                    (baseMidStop + sin(capsuleSpeedPhase) * 0.14f).coerceIn(0.08f, 0.92f)
-                } else {
-                    baseMidStop
-                }
+                val sheenColor = sheenBase.copy(
+                    alpha = (capsuleCfg.intensity * (0.34f + capsuleCfg.softness * 0.30f)).coerceIn(0f, 1f),
+                )
+                val tailColor = baseCol.copy(
+                    alpha = (capsuleCfg.intensity * 0.10f * capsuleCfg.softness).coerceIn(0f, 1f),
+                )
+                // Phase 3: moving mid-stop + ping-pong angle computed in draw from the shared tick.
                 LinearGradientSurface(
                     colorStops = arrayOf(
                         0f to baseCol,
-                        midStop to sheenBase.copy(
-                            alpha = (capsuleCfg.intensity * (0.34f + capsuleCfg.softness * 0.30f)).coerceIn(0f, 1f),
-                        ),
-                        1f to baseCol.copy(
-                            alpha = (capsuleCfg.intensity * 0.10f * capsuleCfg.softness).coerceIn(0f, 1f),
-                        ),
+                        baseMidStop to sheenColor,
+                        1f to tailColor,
                     ),
+                    colorStopsProvider = if (capsuleSpeed > 0.004f) {
+                        {
+                            // Phase 9: untraced accumulative-phase read (the angle provider
+                            // owns the one traced read); constant while frozen/parked.
+                            val effTick = capsuleFreeze.accumulatedPhaseNs
+                            val m = (baseMidStop + sin(ambientGradientPhaseRadAt(effTick, capsuleSpeed)) * 0.14f)
+                                .coerceIn(0.08f, 0.92f)
+                            arrayOf(0f to baseCol, m to sheenColor, 1f to tailColor)
+                        }
+                    } else {
+                        null
+                    },
                     angleDeg = capsuleCfg.angleDeg,
                     spread = capsuleCfg.spread,
                     blurAmount = capsuleBlur,
@@ -1648,7 +1781,21 @@ fun NowPlayingGlassOverlay(
                     defaultCenterY = 0.42f,
                     maxBlurDp = 28f,
                     maxCellDp = 28f,
-                    angleDegProvider = capsuleAngleProvider,
+                    angleDegProvider = if (capsuleSpeed > 0.004f) {
+                        {
+                            // Phase 9: traced accumulative-phase read (marker kept). Frozen
+                            // during translation (no advance), ramped resume after settle.
+                            trace("ambient.src.capsule") {
+                                pingPongAngleDegAt(
+                                    capsuleFreeze.accumulatedPhaseNs,
+                                    capsuleCfg.angleDeg,
+                                    capsuleSpeed,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
@@ -1728,6 +1875,10 @@ fun NowPlayingGlassOverlay(
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
                         LiquidumGlassButton(
                             pressLight = true,
+                            backdropSourceOverride = backdrop?.entryLensSource,
+                    sceneTick = backdrop?.npSceneTick,
+                            entryLensKey = "np.like",
+                            entryProgressProvider = transitionProgressProvider,
                             icon = if (isFavorite) AppIcons.Heart else AppIcons.HeartOutline,
                             contentDescription = if (isFavorite) "Unlike" else "Like",
                             buttonWidth = 48.dp,
@@ -1748,7 +1899,7 @@ fun NowPlayingGlassOverlay(
                     NowPlayingElapsedTimeText(
                         durationMs = durationMs,
                         scrubbingProgress = scrubbingProgress,
-                        positionSecondsProvider = { player.positionMs / 1000L },
+                        positionSecondsProvider = { livePositionMs() / 1000L },
                         color = secondaryInk,
                         modifier = Modifier.widthIn(min = 42.dp),
                     )
@@ -1783,7 +1934,7 @@ fun NowPlayingGlassOverlay(
                             },
                     ) {
                         Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
-                            val liveProgress = (player.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                            val liveProgress = (livePositionMs().toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                             val shownProgress = scrubbingProgress ?: liveProgress
                             val trackY = size.height * 0.5f
                             val trackH = 4.dp.toPx()
@@ -1832,6 +1983,10 @@ fun NowPlayingGlassOverlay(
                     TransportStateDotSlot(active = player.shuffleEnabled, dotColor = strictInk) {
                         LiquidumGlassButton(
                             pressLight = true,
+                            backdropSourceOverride = backdrop?.entryLensSource,
+                    sceneTick = backdrop?.npSceneTick,
+                            entryLensKey = "np.shuffle",
+                            entryProgressProvider = transitionProgressProvider,
                             icon = AppIcons.Shuffle,
                             contentDescription = if (player.shuffleEnabled) "Shuffle on" else "Shuffle off",
                             buttonWidth = 48.dp,
@@ -1875,6 +2030,10 @@ fun NowPlayingGlassOverlay(
                     ) {
                         LiquidumGlassButton(
                             pressLight = true,
+                            backdropSourceOverride = backdrop?.entryLensSource,
+                    sceneTick = backdrop?.npSceneTick,
+                            entryLensKey = "np.repeat",
+                            entryProgressProvider = transitionProgressProvider,
                             icon = AppIcons.Repeat,
                             contentDescription = when (player.repeatMode) {
                                 RepeatMode.OFF -> "Repeat off"
@@ -1898,15 +2057,14 @@ fun NowPlayingGlassOverlay(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 14.dp)
-                .graphicsLayer {
-                    scaleX = clearButtonsScale
-                    scaleY = clearButtonsScale
-                    alpha = clearButtonsAlpha.coerceIn(0f, 1f)
-                },
+                .padding(horizontal = 24.dp, vertical = 14.dp),
         ) {
             LiquidumGlassButton(
                 pressLight = true,
+                backdropSourceOverride = backdrop?.entryLensSource,
+                        sceneTick = backdrop?.npSceneTick,
+                entryLensKey = "np.lyrics",
+                entryProgressProvider = transitionProgressProvider,
                 icon = AppIcons.Lyrics,
                 contentDescription = if (showLyrics) "Hide lyrics" else "Show lyrics",
                 buttonWidth = 50.dp,
@@ -1917,6 +2075,10 @@ fun NowPlayingGlassOverlay(
             )
             LiquidumGlassButton(
                 pressLight = true,
+                backdropSourceOverride = backdrop?.entryLensSource,
+                        sceneTick = backdrop?.npSceneTick,
+                entryLensKey = "np.settings",
+                entryProgressProvider = transitionProgressProvider,
                 icon = AppIcons.Settings,
                 contentDescription = "Music Settings",
                 buttonWidth = 50.dp,
@@ -2109,19 +2271,20 @@ private fun SyncedLyricsStage(
                 label = "lyricAlpha",
             )
             val baseSp = if (isActive) 22f * fontScale else 17f * fontScale
+            val baseLineColor = if (isActive) textColor else subtextColor
+            val lineColor = baseLineColor.copy(alpha = (baseLineColor.alpha * animAlpha).coerceIn(0f, 1f))
 
             BasicText(
                 text = line.text,
                 style = TextStyle(
                     fontFamily = font,
-                    color = if (isActive) textColor else subtextColor,
+                    color = lineColor,
                     fontSize = baseSp.sp,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                     lineHeight = (baseSp * 1.3f).sp,
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .alpha(animAlpha)
                     .defaultMinSize(minHeight = DesignTokens.MIN_TOUCH_TARGET_DP.dp)
                     .clip(RoundedCornerShape(DesignTokens.RADIUS_SM_DP.dp))
                     .clickable { onSeekTo(line.timeMs) }

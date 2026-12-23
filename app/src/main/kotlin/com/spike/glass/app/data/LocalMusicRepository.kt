@@ -13,12 +13,6 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.spike.glass.design.player.PlaybackTimeFormat
 
-enum class AudioPermissionState {
-    NOT_REQUESTED,
-    GRANTED,
-    DENIED,
-}
-
 data class LocalLibrarySnapshot(
     val songs: List<Song>,
     val albums: List<Album>,

@@ -10,6 +10,7 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.tracing.trace
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -624,6 +625,7 @@ fun FloatingGlassDock(
 
     var tabHostViews by remember { mutableStateOf<TabBarHostViews?>(null) }
     var miniGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
+    var miniWasAppearing by remember { mutableStateOf(false) }
     var gearGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     var compactGlassRef by remember { mutableStateOf<BatterySafeLiquidGlassView?>(null) }
     val morphGeomTracker = remember { MorphGeomTracker() }
@@ -918,10 +920,38 @@ fun FloatingGlassDock(
 
                     AndroidView(
                         factory = { ctx ->
-                            BatterySafeLiquidGlassView(ctx).also { miniGlassRef = it }
+                            // Trace label only (round-2 attribution): brackets mini lens view creation.
+                            trace("mini.create") { BatterySafeLiquidGlassView(ctx) }.also {
+                                it.lensTraceGroup = "dock"
+                                it.emitMiniCapTrace = true
+                                miniGlassRef = it
+                            }
                         },
                         update = { glassView ->
                             miniGlassRef = glassView
+                            // Backdrop fix (from a6d905f): while appearing, the lens reports
+                            // its FINAL position during onDraw (pivot+press+entrance
+                            // compensation in Qwea0GlassHost) so the first capture samples
+                            // the settled rect. appearActive is EXPLICIT
+                            // (!miniPhysics.isSettled — never value-derived: ty crosses zero
+                            // in overshoot and compensation must stay on, incl. fade-out
+                            // while unsettled). Set BEFORE any invalidate below; settle
+                            // edge clears it + exactly one sync invalidate.
+                            if (!miniPhysics.isSettled) {
+                                miniWasAppearing = true
+                                glassView.appearActive = true
+                                glassView.appearTyPx = miniTyPx
+                            } else if (miniWasAppearing) {
+                                // Trace label only (round-2 attribution): settle-edge marker.
+                                trace("mini.settled") { }
+                                miniWasAppearing = false
+                                glassView.appearActive = false
+                                glassView.appearTyPx = 0f
+                                glassView.invalidate()
+                            } else {
+                                glassView.appearActive = false
+                                glassView.appearTyPx = 0f
+                            }
                             val cfg = Qwea0GlassConfigs.configKey(
                                 shortSidePx = miniConfigShortSidePx,
                                 isDark = isDark,
@@ -1162,6 +1192,7 @@ fun FloatingGlassDock(
                     factory = { ctx ->
                         val initialVis = if (navBarAlpha > 0.005f) View.VISIBLE else View.INVISIBLE
                         val rootGlass = BatterySafeLiquidGlassView(ctx).apply {
+                            lensTraceGroup = "dock"
                             isClickable = false
                             isLongClickable = false
                             isFocusable = false
@@ -1182,6 +1213,7 @@ fun FloatingGlassDock(
                             }
                         }
                         val droplet = BatterySafeLiquidGlassView(ctx).apply {
+                            lensTraceGroup = "dock"
                             isClickable = false
                             isLongClickable = false
                             isFocusable = false
@@ -1560,7 +1592,7 @@ fun FloatingGlassDock(
 
                     AndroidView(
                         factory = { ctx ->
-                            BatterySafeLiquidGlassView(ctx).also { compactGlassRef = it }
+                            BatterySafeLiquidGlassView(ctx).also { it.lensTraceGroup = "dock"; compactGlassRef = it }
                         },
                         update = { glassView ->
                             compactGlassRef = glassView
@@ -1747,7 +1779,7 @@ fun FloatingGlassDock(
 
                 AndroidView(
                     factory = { ctx ->
-                        BatterySafeLiquidGlassView(ctx).also { gearGlassRef = it }
+                        BatterySafeLiquidGlassView(ctx).also { it.lensTraceGroup = "dock"; gearGlassRef = it }
                     },
                     update = { glassView ->
                         gearGlassRef = glassView

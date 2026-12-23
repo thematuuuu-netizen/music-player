@@ -11,14 +11,17 @@ import android.util.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.spike.glass.design.player.PaletteColorMath
+import com.spike.glass.design.tokens.CoverlessGradient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -34,8 +37,21 @@ import kotlin.math.max
  * Coverless tracks return `null` so the animated Halo fills their circular/square artwork slots.
  */
 object CoverLoader {
-    private val bitmapCache = LruCache<String, ImageBitmap>(48)
+    // Byte-sized (32 MB): the old entry-count cap of 48 allowed 48 x 768px bitmaps
+    // (~113 MB) to accumulate while scrolling a large library.
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(32 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.asAndroidBitmap().byteCount / 1024).coerceAtLeast(1)
+    }
     private val missingArtCache = LruCache<String, Boolean>(256)
+
+    /**
+     * Bumped whenever an artwork load terminally misses (or caches are invalidated).
+     * Composables classifying cover-vs-coverless read this so a terminal miss flips them
+     * to the coverless path on recomposition — a local file with no embedded art stops
+     * being treated as covered (round-2 fix; previously nothing signalled the flip).
+     */
+    val coverMissingVersion = mutableIntStateOf(0)
     private val paletteCache = LruCache<String, Triple<Long, Long, Long>>(32)
 
     const val COVERLESS_OVERRIDE = -1
@@ -121,6 +137,28 @@ object CoverLoader {
         return identity == "|" || missingArtCache.get(identity) == true
     }
 
+    /**
+     * Canonical artwork key for gradient/palette effects (user rule 2026-12-23): a real
+     * cover keeps its identity; a coverless source — no art at all OR terminally-missing
+     * art — collapses to the single [CoverlessGradient.COVERLESS_KEY]. Placeholder or
+     * generated art never counts as a cover here: only a decodable real source identity
+     * (asset index / uri pair that is not known-missing) produces a cover key.
+     */
+    fun artworkKey(source: CoverSource): String {
+        val identity = when {
+            source.coverIndex != null -> "asset:${source.coverIndex.coerceIn(0, COVER_COUNT - 1)}"
+            source.hasArt -> "uri:${source.artUri.orEmpty()}|${source.fallbackContentUri.orEmpty()}"
+            else -> null
+        }
+        // Delegates to the pure design classifier (unit-tested there): URI existence
+        // alone is not artwork — terminally-missing art is coverless.
+        return CoverlessGradient.artworkKey(source.hasArt, isKnownMissing(source), identity)
+    }
+
+    /** Usable real art right now: has a source AND it is not terminally missing. */
+    fun hasUsableArt(source: CoverSource): Boolean =
+        source.hasArt && !isKnownMissing(source)
+
     fun loadBitmap(context: Context, coverIndex: Int, targetPx: Int = 192): ImageBitmap? {
         val bucket = bucketFor(targetPx)
         val key = "asset:${coverIndex.coerceIn(0, COVER_COUNT - 1)}@$bucket"
@@ -146,6 +184,7 @@ object CoverLoader {
         val bmp = decodeUriBitmap(context, source.artUri, source.fallbackContentUri, bucket)
         if (bmp == null) {
             missingArtCache.put(identity, true)
+            coverMissingVersion.intValue++
             return null
         }
         val img = bmp.asImageBitmap()
@@ -166,6 +205,8 @@ object CoverLoader {
         if (uriIdentity == "|") return null
         val cacheKey = "uri:$uriIdentity"
         paletteCache.get(cacheKey)?.let { return it }
+        // Coverless discipline: terminally-missing art never reaches decode/palette.
+        if (isKnownMissing(source)) return null
 
         val bmp = decodeUriBitmap(context, source.artUri, source.fallbackContentUri, 128) ?: return null
         val triple = computePaletteFromBitmap(bmp)
@@ -202,6 +243,8 @@ object CoverLoader {
         if (uriIdentity == "|") return null
         val cacheKey = "uri:$uriIdentity"
         capsulePaletteCache.get(cacheKey)?.let { return it }
+        // Coverless discipline: terminally-missing art never reaches decode/palette.
+        if (isKnownMissing(source)) return null
 
         val bmp = decodeUriBitmap(context, source.artUri, source.fallbackContentUri, 128) ?: return null
         val families = computeCapsuleHueFamiliesFromBitmap(bmp)
@@ -226,6 +269,7 @@ object CoverLoader {
     fun invalidateCaches() {
         bitmapCache.evictAll()
         missingArtCache.evictAll()
+        coverMissingVersion.intValue++
         paletteCache.evictAll()
         capsulePaletteCache.evictAll()
     }
@@ -486,13 +530,17 @@ object CoverLoader {
         return families.sortedByDescending { it.weight }
     }
 
-    /** Deterministic rich gradient colors for coverless songs (used for crisp placeholders). */
-    fun coverlessGradient(songId: Int): Pair<Color, Color> {
-        // MediaStore IDs can be large; multiply in Double, then normalize before Compose HSL.
-        val hueA = PaletteColorMath.hueFromSeed(songId, 47)
-        val hueB = PaletteColorMath.wrapHueDegrees(hueA.toDouble() + 42.0)
-        val first = PaletteColorMath.clampHsl(hueA, 0.42f, 0.36f)
-        val second = PaletteColorMath.clampHsl(hueB, 0.50f, 0.24f)
+    /**
+     * Fixed coverless thumb gradient (user rule 2026-12-23): ONE pair for every coverless
+     * song — the previous seeded-by-songId hues (`hueFromSeed(songId, 47)`, +42) made each
+     * coverless song's gradient slightly different, which is exactly the regression being
+     * removed. Same HSL->Color math and sat/light pairs as before; hues are now the fixed
+     * [CoverlessGradient] constants (47 / 89). No seed parameter exists anymore.
+     */
+    fun coverlessGradient(): Pair<Color, Color> {
+        val spec = CoverlessGradient.spec
+        val first = PaletteColorMath.clampHsl(spec.thumbHueA, spec.thumbSatA, spec.thumbLightA)
+        val second = PaletteColorMath.clampHsl(spec.thumbHueB, spec.thumbSatB, spec.thumbLightB)
         return Color.hsl(first.hueDegrees, first.saturation, first.lightness) to
             Color.hsl(second.hueDegrees, second.saturation, second.lightness)
     }
