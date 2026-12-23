@@ -31,6 +31,14 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
+        // Profileable twin of release for CPU stack sampling (Perfetto linux.perf):
+        // identical code/signing/applicationId, R8 stays on (mapping.txt emitted),
+        // only <profileable android:shell="true"/> (benchmark source set) differs.
+        create("benchmark") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 }
 

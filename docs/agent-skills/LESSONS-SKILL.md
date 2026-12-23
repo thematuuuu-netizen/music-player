@@ -641,3 +641,4 @@ phases are never rolled back.
 - Acceptance (phone + trace, NOT claimed): first-morph HALO shader_compile <=30ms,
   worst Drawing <=16.7ms, morph <=550ms, colours/layout/motion unchanged except
   softer bands. Colour shift/washout = rejection.
+- 2026-12-23: benchmark variant did not exist in repo (no build type, no profileable manifest, CI release-only); created for profileable CPU stack sampling (release-identical benchmark build type + shell profileable overlay + CI artifact with APK+mapping.txt). Evidence only; phone trace pending.

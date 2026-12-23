@@ -26,3 +26,13 @@ jobs:
         with:
           name: glass-spike-release
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Build benchmark APK (profileable, for CPU stack sampling)
+        run: gradle :app:assembleBenchmark --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glass-benchmark-mapping
+          path: |
+            app/build/outputs/apk/benchmark/*.apk
+            app/build/outputs/mapping/benchmark/mapping.txt
